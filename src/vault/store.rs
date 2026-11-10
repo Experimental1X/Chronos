@@ -254,7 +254,10 @@ mod tests {
         let other = VaultStore::open_in_memory(VaultKey::random().expect("key")).expect("store");
         // The row is invisible to the other store because it is a different
         // database; the sealed bytes still cannot be forged.
-        assert!(other.get(credential.id.expect("id")).expect("get").is_none());
+        assert!(other
+            .get(credential.id.expect("id"))
+            .expect("get")
+            .is_none());
     }
 
     #[test]

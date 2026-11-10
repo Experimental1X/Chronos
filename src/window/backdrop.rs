@@ -39,8 +39,8 @@ impl BackdropKind {
     /// The `DWMSBT_*` value for this material.
     pub fn native_value(self) -> u32 {
         match self {
-            BackdropKind::None => 1, // DWMSBT_NONE
-            BackdropKind::Mica => 2, // DWMSBT_MAIN
+            BackdropKind::None => 1,    // DWMSBT_NONE
+            BackdropKind::Mica => 2,    // DWMSBT_MAIN
             BackdropKind::MicaAlt => 4, // DWMSBT_TAB
             BackdropKind::Acrylic => 3, // DWMSBT_TRANSIENT
         }
