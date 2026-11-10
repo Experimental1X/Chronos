@@ -119,7 +119,7 @@ impl VaultStore {
             None => None,
         };
 
-        let mut credential = Credential {
+        let credential = Credential {
             id: Some(id),
             origin,
             username,

@@ -9,6 +9,12 @@
 //! | [`bindings`] | The C ABI surface of the native surface wrapper |
 //! | [`process`] | Launching and supervising the renderer processes |
 //! | [`viewport`] | Hosting the native surface inside the visual tree |
+//!
+//! The surface API is complete, but it is not wired into the shell until the
+//! vendored engine lands in phase 2. This is a binary crate, so the
+//! unreachable `pub` items of a private module would otherwise be reported
+//! as dead code on every build.
+#![allow(dead_code)]
 
 pub mod bindings;
 pub mod process;

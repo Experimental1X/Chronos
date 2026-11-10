@@ -107,15 +107,21 @@ impl VaultKey {
     ///
     /// Returns `nonce || ciphertext || tag`.
     pub fn seal(&self, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, VaultError> {
-        let cipher = Aes256Gcm::new(self.as_bytes());
+        // `KeyInit::new` takes `&Key<Self>`, and `Key<Aes256Gcm>` is an
+        // `Array<u8, U32>`; `&[u8; 32]` converts into it.
+        let cipher = Aes256Gcm::new(self.as_bytes().into());
 
         let mut nonce_bytes = [0u8; NONCE_LEN];
         getrandom::fill(&mut nonce_bytes)?;
-        let nonce = Nonce::from_slice(&nonce_bytes);
+
+        // The nonce is owned rather than borrowed: `Array::from_slice` is
+        // deprecated in favour of `TryFrom`, and `[u8; 12]` converts into
+        // the nonce array directly.
+        let nonce: Nonce<Aes256Gcm> = nonce_bytes.into();
 
         let ciphertext = cipher
             .encrypt(
-                nonce,
+                &nonce,
                 Payload {
                     msg: plaintext,
                     aad,
@@ -135,13 +141,20 @@ impl VaultKey {
             return Err(VaultError::MalformedPayload);
         }
 
-        let cipher = Aes256Gcm::new(self.as_bytes());
-        let nonce = Nonce::from_slice(&sealed[..NONCE_LEN]);
+        let cipher = Aes256Gcm::new(self.as_bytes().into());
+
+        // The nonce is recovered as a fixed-size array and then converted,
+        // which keeps `Array::from_slice` (deprecated) out of the build.
+        let nonce_bytes: [u8; NONCE_LEN] = sealed[..NONCE_LEN]
+            .try_into()
+            .map_err(|_| VaultError::MalformedPayload)?;
+        let nonce: Nonce<Aes256Gcm> = nonce_bytes.into();
+
         let body = &sealed[NONCE_LEN..];
 
         cipher
             .decrypt(
-                nonce,
+                &nonce,
                 Payload {
                     msg: body,
                     aad,

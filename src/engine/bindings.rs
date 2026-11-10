@@ -122,6 +122,10 @@ pub mod stub {
     use super::{SurfaceHandle, status};
 
     /// See the real implementation in the `engine-chromium` configuration.
+    ///
+    /// # Safety
+    ///
+    /// `user_data_dir` must be a valid, NUL-terminated C string.
     pub unsafe fn surface_create(
         _renderer_process_id: u32,
         _width: i32,
@@ -132,14 +136,28 @@ pub mod stub {
     }
 
     /// See the real implementation in the `engine-chromium` configuration.
+    ///
+    /// # Safety
+    ///
+    /// `surface` must have been produced by [`surface_create`] and must not
+    /// be used afterwards.
     pub unsafe fn surface_destroy(_surface: SurfaceHandle) {}
 
     /// See the real implementation in the `engine-chromium` configuration.
+    ///
+    /// # Safety
+    ///
+    /// `surface` must be a live handle and `url` a valid NUL-terminated C
+    /// string.
     pub unsafe fn surface_navigate(_surface: SurfaceHandle, _url: *const std::ffi::c_char) -> i32 {
         status::ENGINE_UNAVAILABLE
     }
 
     /// See the real implementation in the `engine-chromium` configuration.
+    ///
+    /// # Safety
+    ///
+    /// `surface` must be a live handle.
     pub unsafe fn surface_set_bounds(
         _surface: SurfaceHandle,
         _x: i32,
@@ -150,6 +168,10 @@ pub mod stub {
     }
 
     /// See the real implementation in the `engine-chromium` configuration.
+    ///
+    /// # Safety
+    ///
+    /// `surface` must be a live handle.
     pub unsafe fn surface_child_window(_surface: SurfaceHandle) -> SurfaceHandle {
         std::ptr::null_mut()
     }
