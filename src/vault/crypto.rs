@@ -8,8 +8,8 @@
 //! Sealed payloads are laid out as `nonce || ciphertext || tag` so that a row
 //! can be stored as a single opaque BLOB.
 
-use aes_gcm::aead::Aead;
-use aes_gcm::{Aes256Gcm, KeyInit, Nonce, Payload};
+use aes_gcm::aead::{Aead, Nonce, Payload};
+use aes_gcm::{Aes256Gcm, Key, KeyInit};
 use argon2::{Algorithm, Argon2, Params, Version};
 use zeroize::Zeroizing;
 
@@ -102,26 +102,37 @@ impl VaultKey {
         &self.0
     }
 
+    /// Builds the AEAD cipher for this key.
+    ///
+    /// `Key<Aes256Gcm>` is an `Array<u8, U32>` -- the 32 byte key AES-256
+    /// requires. The conversion is written with an explicit target type and
+    /// goes through `TryInto`, the supported replacement for the deprecated
+    /// `Array::from_slice`, so the compiler never has to infer the array
+    /// size.
+    fn cipher(&self) -> Result<Aes256Gcm, VaultError> {
+        let key: &Key<Aes256Gcm> = self
+            .as_bytes()
+            .as_slice()
+            .try_into()
+            .map_err(|_| VaultError::InvalidKeyLength(KEY_LEN))?;
+
+        Ok(Aes256Gcm::new(key))
+    }
+
     /// Seals `plaintext` under this key, binding `aad` as additional
     /// authenticated data.
     ///
     /// Returns `nonce || ciphertext || tag`.
     pub fn seal(&self, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, VaultError> {
-        // `KeyInit::new` takes `&Key<Self>`, and `Key<Aes256Gcm>` is an
-        // `Array<u8, U32>`; `&[u8; 32]` converts into it.
-        let cipher = Aes256Gcm::new(self.as_bytes().into());
+        let cipher = self.cipher()?;
 
         let mut nonce_bytes = [0u8; NONCE_LEN];
         getrandom::fill(&mut nonce_bytes)?;
-
-        // The nonce is owned rather than borrowed: `Array::from_slice` is
-        // deprecated in favour of `TryFrom`, and `[u8; 12]` converts into
-        // the nonce array directly.
-        let nonce: Nonce<Aes256Gcm> = nonce_bytes.into();
+        let nonce = to_nonce(&nonce_bytes)?;
 
         let ciphertext = cipher
             .encrypt(
-                &nonce,
+                nonce,
                 Payload {
                     msg: plaintext,
                     aad,
@@ -141,20 +152,13 @@ impl VaultKey {
             return Err(VaultError::MalformedPayload);
         }
 
-        let cipher = Aes256Gcm::new(self.as_bytes().into());
-
-        // The nonce is recovered as a fixed-size array and then converted,
-        // which keeps `Array::from_slice` (deprecated) out of the build.
-        let nonce_bytes: [u8; NONCE_LEN] = sealed[..NONCE_LEN]
-            .try_into()
-            .map_err(|_| VaultError::MalformedPayload)?;
-        let nonce: Nonce<Aes256Gcm> = nonce_bytes.into();
-
+        let cipher = self.cipher()?;
+        let nonce = to_nonce(&sealed[..NONCE_LEN])?;
         let body = &sealed[NONCE_LEN..];
 
         cipher
             .decrypt(
-                &nonce,
+                nonce,
                 Payload {
                     msg: body,
                     aad,
@@ -162,6 +166,14 @@ impl VaultKey {
             )
             .map_err(|_| VaultError::Unauthenticated)
     }
+}
+
+/// Converts a byte slice into the AEAD nonce.
+///
+/// `Nonce<Aes256Gcm>` is an `Array<u8, U12>` -- the 96 bit nonce AES-GCM
+/// requires. The target type is explicit, so the size is never inferred.
+fn to_nonce(bytes: &[u8]) -> Result<&Nonce<Aes256Gcm>, VaultError> {
+    bytes.try_into().map_err(|_| VaultError::MalformedPayload)
 }
 
 /// Generates a fresh salt for a new vault.

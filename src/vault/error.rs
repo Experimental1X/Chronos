@@ -35,4 +35,8 @@ pub enum VaultError {
     /// A record violated a domain invariant.
     #[error("invalid credential: {0}")]
     Invalid(String),
+
+    /// The key material did not have the expected length.
+    #[error("the vault key must be {0} bytes")]
+    InvalidKeyLength(usize),
 }
