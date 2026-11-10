@@ -40,9 +40,12 @@ impl ViewportHost {
     }
 
     /// Attaches an engine surface.
+    ///
+    /// The surface is inspected before it is stored: storing it moves it, and
+    /// the state has to be read from it first.
     pub fn attach(&mut self, surface: NativeSurface) {
-        self.surface = Some(surface);
         self.state.attached = surface.is_attached();
+        self.surface = Some(surface);
     }
 
     /// Detaches the engine surface.
@@ -62,6 +65,14 @@ impl ViewportHost {
     /// The current viewport state.
     pub fn state(&self) -> &ViewportState {
         &self.state
+    }
+
+    /// The attached surface, if any.
+    ///
+    /// The surface is shared, so a clone of it can be handed to another
+    /// component without transferring ownership away from the viewport.
+    pub fn surface(&self) -> Option<&NativeSurface> {
+        self.surface.as_ref()
     }
 }
 

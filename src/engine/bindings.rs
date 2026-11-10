@@ -9,6 +9,7 @@
 //! keeps the tree buildable without the vendored engine present.
 
 use std::ffi::c_char;
+use std::sync::Arc;
 
 /// A handle to a native surface owned by the engine.
 pub type SurfaceHandle = *mut core::ffi::c_void;
@@ -154,12 +155,42 @@ pub mod stub {
     }
 }
 
-/// A thin, safe wrapper around a native surface handle.
+/// A cloneable handle to a native surface.
 ///
-/// The wrapper owns the handle and destroys it on drop, which keeps the
-/// lifetime rules of the C ABI in one place.
+/// The native handle is owned by an [`Arc`], so a surface can be shared
+/// between the viewport and the navigation controller without risking a
+/// double free: the handle is destroyed exactly once, when the last clone
+/// is dropped.
+///
+/// A plain `#[derive(Clone)]` straight over the raw handle would be unsound
+/// -- two owners would each destroy the same native surface on drop -- which
+/// is why the ownership lives one level down, in [`SurfaceInner`].
+#[derive(Clone)]
 pub struct NativeSurface {
+    inner: Arc<SurfaceInner>,
+}
+
+/// Owns the native handle and destroys it on drop.
+struct SurfaceInner {
     handle: SurfaceHandle,
+}
+
+impl Drop for SurfaceInner {
+    fn drop(&mut self) {
+        if self.handle.is_null() {
+            return;
+        }
+
+        #[cfg(feature = "engine-chromium")]
+        unsafe {
+            self::surface_destroy(self.handle);
+        }
+
+        #[cfg(not(feature = "engine-chromium"))]
+        unsafe {
+            self::stub::surface_destroy(self.handle);
+        }
+    }
 }
 
 impl NativeSurface {
@@ -170,12 +201,12 @@ impl NativeSurface {
 
         #[cfg(feature = "engine-chromium")]
         let handle = unsafe {
-            bindings::surface_create(renderer_process_id, width, height, path.as_ptr() as *const c_char)
+            self::surface_create(renderer_process_id, width, height, path.as_ptr() as *const c_char)
         };
 
         #[cfg(not(feature = "engine-chromium"))]
         let handle = unsafe {
-            bindings::stub::surface_create(
+            self::stub::surface_create(
                 renderer_process_id,
                 width,
                 height,
@@ -183,17 +214,19 @@ impl NativeSurface {
             )
         };
 
-        Self { handle }
+        Self {
+            inner: Arc::new(SurfaceInner { handle }),
+        }
     }
 
     /// The raw handle, or null when no engine is attached.
     pub fn handle(&self) -> SurfaceHandle {
-        self.handle
+        self.inner.handle
     }
 
     /// Whether a live engine surface is attached.
     pub fn is_attached(&self) -> bool {
-        !self.handle.is_null()
+        !self.inner.handle.is_null()
     }
 
     /// Navigates the surface.
@@ -203,30 +236,41 @@ impl NativeSurface {
 
         #[cfg(feature = "engine-chromium")]
         {
-            unsafe { bindings::surface_navigate(self.handle, url.as_ptr() as *const c_char) }
+            unsafe { self::surface_navigate(self.inner.handle, url.as_ptr() as *const c_char) }
         }
 
         #[cfg(not(feature = "engine-chromium"))]
         {
-            unsafe { bindings::stub::surface_navigate(self.handle, url.as_ptr() as *const c_char) }
+            unsafe {
+                self::stub::surface_navigate(self.inner.handle, url.as_ptr() as *const c_char)
+            }
         }
     }
 }
 
-impl Drop for NativeSurface {
-    fn drop(&mut self) {
-        if self.handle.is_null() {
-            return;
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        #[cfg(feature = "engine-chromium")]
-        unsafe {
-            bindings::surface_destroy(self.handle);
-        }
+    #[test]
+    fn a_surface_without_an_engine_is_not_attached() {
+        let surface = NativeSurface::new(0, 800, 600, "profile");
+        assert!(!surface.is_attached());
+        assert!(surface.handle().is_null());
+    }
 
-        #[cfg(not(feature = "engine-chromium"))]
-        unsafe {
-            bindings::stub::surface_destroy(self.handle);
-        }
+    #[test]
+    fn cloning_a_surface_shares_one_ownership() {
+        let surface = NativeSurface::new(0, 800, 600, "profile");
+        let handle = surface.handle();
+        let clone = surface.clone();
+
+        assert_eq!(clone.handle(), handle);
+
+        drop(surface);
+
+        // The clone still owns the surface, so the handle survives the drop
+        // of the original.
+        assert_eq!(clone.handle(), handle);
     }
 }

@@ -14,4 +14,5 @@ pub mod bindings;
 pub mod process;
 pub mod viewport;
 
+pub use bindings::NativeSurface;
 pub use viewport::{ViewportState, placeholder_view};
