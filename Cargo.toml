@@ -19,19 +19,22 @@ categories = ["gui"]
 # Mica/Acrylic system backdrop and the WebView2 / SwapChainPanel surfaces.
 windows-reactor = "0.100.0"
 
-# `windows-core` at the same version as `windows-reactor` so that
+# `windows-core` at exactly the version `windows-reactor` resolves, so that
 # `windows_core::Result` / `windows_core::Error` are the *same* types.
+#
+# The umbrella `windows` crate is deliberately absent. Its newest release
+# (0.62.2) belongs to the previous generation of the windows-rs project --
+# it requires `windows-core ^0.62.2`, `windows-collections ^0.3.2`,
+# `windows-future ^0.3.2` and `windows-numerics ^0.3.1`, while
+# `windows-reactor` requires the same crates at `^0.100.0`. The two
+# generations cannot be pinned into one resolution, and there is no 0.100
+# release of the umbrella crate to align with.
+#
+# Nothing is lost: the Win32 and DWM calls this shell needs (window
+# enumeration, the system backdrop) are hand-written FFI in `src/window/`,
+# and the raw `Windows.UI.Composition` WinRT calls are isolated behind
+# `src/platform/composition.rs` for phase 2.
 windows-core = "0.100.0"
-
-# Raw WinRT projections for the Windows.UI.Composition layer.
-windows = { version = "0.62", default-features = false, features = [
-    "Foundation",
-    "Foundation_Numerics",
-    "Foundation_Collections",
-    "UI_Composition",
-    "UI_Composition_Effects",
-    "UI_Composition_Interop",
-] }
 
 # --- Vault ---------------------------------------------------------------
 rusqlite = { version = "0.41.1", features = ["bundled"] }

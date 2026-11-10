@@ -193,7 +193,7 @@ impl Component for SafariApp {
         context.use_effect("composition", (), move || {
             if let Ok(mut guard) = composition.lock() {
                 if guard.is_none() {
-                    *guard = platform::composition::CompositionContext::new().ok();
+                    *guard = Some(platform::composition::CompositionContext::new());
                 }
             }
             None

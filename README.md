@@ -20,7 +20,7 @@ src/
 ├── error.rs              Application-wide error type
 ├── platform/
 │   ├── runtime.rs        Process-wide setup (DPI awareness) before the UI thread
-│   └── composition.rs    Windows.UI.Composition: compositor + scale animation
+│   └── composition.rs    Animation policy: easing curves + scale bookkeeping
 ├── window/
 │   ├── host.rs           Native HWND resolution (raw Win32 FFI)
 │   ├── backdrop.rs       Mica / Mica Alt / Acrylic policy (WinUI + DWM)
@@ -82,6 +82,38 @@ original brief, and it is handled explicitly rather than papered over:
 This keeps a single source of truth for layout (the XAML), keeps the markup
 unit-testable on any machine, and confines the `windows-reactor` API surface
 that has to track upstream to exactly one file.
+
+### Two generations of windows-rs
+
+`windows-reactor` 0.100 belongs to the current generation of the windows-rs
+project, whose plumbing crates are all at `0.100` (`windows-core`,
+`windows-collections`, `windows-future`, `windows-numerics`,
+`windows-reference`, `windows-threading`, `windows-time`).
+
+The umbrella `windows` crate is the *previous* generation. Its newest release
+ever is **0.62.2**, and it pins the same underlying crates at incompatible
+versions:
+
+| Crate | `windows` 0.62.2 wants | `windows-reactor` 0.100 wants |
+|-------|----------------------|-------------------------------|
+| `windows-core` | `^0.62.2` | `^0.100.0` |
+| `windows-collections` | `^0.3.2` | `^0.100.0` |
+| `windows-future` | `^0.3.2` | `^0.100.0` |
+| `windows-numerics` | `^0.3.1` | `^0.100.0` |
+
+There is no 0.100 release of the umbrella crate to align with, so declaring it
+alongside `windows-reactor` is an unresolvable dependency graph — that is what
+broke the first CI run. The umbrella crate is therefore **not** a dependency
+of this project.
+
+Nothing is lost by that. The Win32 and DWM calls the shell needs — window
+enumeration and the system backdrop — were already hand-written FFI in
+`src/window/`, with no dependency on the umbrella crate. The only casualty is
+the raw `Windows.UI.Composition` WinRT calls, which are isolated behind
+`src/platform/composition.rs`: the easing curves, durations and per-frame
+sampling live there now, and the direct compositor drive returns in phase 2
+through `windows-bindgen`, which emits `windows-core` 0.100 bindings and
+resolves cleanly.
 
 ## Prerequisites
 
