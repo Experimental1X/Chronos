@@ -161,6 +161,11 @@ Photos, Find My and Apple ID onto local, offline equivalents.
 `windows-latest` and uploads the release binary as an artifact. Pushing to
 `main` triggers it.
 
+The formatting check (`cargo fmt --all -- --check`) is a real gate: the tree
+is rustfmt clean, and the step prints an exact diff if it ever stops being
+so. Because the authoring machine has no Rust toolchain, that diff is the
+fastest way to find a formatting slip.
+
 ## Roadmap
 
 | Phase | Scope |

@@ -33,11 +33,9 @@ jobs:
         with:
           workspaces: . -> target
 
-      # Advisory for now: the tree has not been normalised by a real rustfmt
-      # yet, so a style-only diff must not mask a compile failure. Re-enable
-      # it as a gate once `cargo fmt --all` has been run on a toolchain.
-      - name: Check formatting (advisory)
-        continue-on-error: true
+      # A real gate: the tree is rustfmt clean, and the diff is printed here
+      # if it ever stops being so.
+      - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Build

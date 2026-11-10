@@ -16,5 +16,5 @@ pub mod backdrop;
 pub mod chrome;
 pub mod host;
 
-pub use backdrop::{apply_backdrop, BackdropKind};
+pub use backdrop::{BackdropKind, apply_backdrop};
 pub use host::{NativeWindow, resolve_current_window};

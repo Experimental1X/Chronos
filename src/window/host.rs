@@ -57,7 +57,10 @@ struct SearchState {
 /// # Safety
 ///
 /// `parameter` must point to a live [`SearchState`].
-unsafe extern "system" fn enumerate_callback(window: *mut core::ffi::c_void, parameter: isize) -> i32 {
+unsafe extern "system" fn enumerate_callback(
+    window: *mut core::ffi::c_void,
+    parameter: isize,
+) -> i32 {
     // SAFETY: the caller guarantees `parameter` points at a `SearchState`.
     let state = unsafe { &mut *(parameter as *mut SearchState) };
 
@@ -98,10 +101,7 @@ pub fn resolve_current_window() -> Option<NativeWindow> {
         // SAFETY: the callback is a valid `WNDENUMPROC` and `state` outlives
         // the call because `EnumWindows` is synchronous.
         unsafe {
-            EnumWindows(
-                Some(enumerate_callback),
-                (&raw mut state) as isize,
-            );
+            EnumWindows(Some(enumerate_callback), (&raw mut state) as isize);
         }
 
         if !state.found.is_null() {

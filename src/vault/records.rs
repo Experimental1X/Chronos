@@ -28,7 +28,11 @@ pub struct Credential {
 
 impl Credential {
     /// Creates a credential for `origin` with the current timestamp.
-    pub fn new(origin: impl Into<String>, username: impl Into<String>, password: impl Into<String>) -> Self {
+    pub fn new(
+        origin: impl Into<String>,
+        username: impl Into<String>,
+        password: impl Into<String>,
+    ) -> Self {
         let now = unix_now();
         Self {
             id: None,
