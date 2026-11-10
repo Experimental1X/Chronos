@@ -4,13 +4,13 @@
 //! it isolated means the XAML loader and the layout templates stay portable,
 //! and the surface that has to track `windows-reactor` stays small.
 
+use crate::ui::{Actions, node::UiNode};
+
 use windows_reactor::{
-    Border, Brush, Button, Color, Component, ContentControl, ChildrenControl, CornerRadius,
+    Border, Brush, Button, ChildrenControl, Color, Component, ContentControl, CornerRadius,
     FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Key, LayoutControl,
     Orientation, StackPanel, TextBlock, Thickness, TitleBar, VerticalAlignment, View, ViewContext,
 };
-
-use crate::ui::{node::UiNode, Actions};
 
 /// Renders `node` and its descendants into a WinUI view.
 pub fn render<C, M>(node: &UiNode, context: &mut ViewContext<C>, actions: &Actions<M>) -> View
@@ -194,39 +194,42 @@ where
     C: Component<Message = M>,
     M: Clone,
 {
-    node.children
-        .iter()
-        .enumerate()
-        .filter(|(_, child)| {
-            !matches!(
-                child.element.as_str(),
-                "Grid.RowDefinitions" | "Grid.ColumnDefinitions"
-            )
-        })
-        .map(|(index, child)| {
-            let key = match child.id() {
-                Some(id) => Key::from(id),
-                None => Key::from(index),
-            };
+    let mut rendered = Vec::new();
 
-            let mut view = render(child, context, actions);
+    for (index, child) in node.children.iter().enumerate() {
+        if is_track_definition(&child.element) {
+            continue;
+        }
 
-            if let Some(row) = integer(child, "Grid.Row") {
-                view = view.grid_row(row);
-            }
-            if let Some(column) = integer(child, "Grid.Column") {
-                view = view.grid_column(column);
-            }
-            if let Some(span) = integer(child, "Grid.RowSpan") {
-                view = view.grid_row_span(span);
-            }
-            if let Some(span) = integer(child, "Grid.ColumnSpan") {
-                view = view.grid_column_span(span);
-            }
+        let key = match child.id() {
+            Some(id) => Key::from(id),
+            None => Key::from(index),
+        };
 
-            (key, view)
-        })
-        .collect()
+        let mut view = render(child, context, actions);
+
+        if let Some(row) = integer(child, "Grid.Row") {
+            view = view.grid_row(row);
+        }
+        if let Some(column) = integer(child, "Grid.Column") {
+            view = view.grid_column(column);
+        }
+        if let Some(span) = integer(child, "Grid.RowSpan") {
+            view = view.grid_row_span(span);
+        }
+        if let Some(span) = integer(child, "Grid.ColumnSpan") {
+            view = view.grid_column_span(span);
+        }
+
+        rendered.push((key, view));
+    }
+
+    rendered
+}
+
+/// Whether an element declares grid tracks rather than content.
+fn is_track_definition(element: &str) -> bool {
+    matches!(element, "Grid.RowDefinitions" | "Grid.ColumnDefinitions")
 }
 
 /// Applies the layout attributes shared by every control.
@@ -300,7 +303,8 @@ fn integer(node: &UiNode, name: &str) -> Option<i32> {
 
 /// Parses a boolean attribute.
 fn boolean(node: &UiNode, name: &str) -> Option<bool> {
-    match node.attr(name)?.trim().to_ascii_lowercase().as_str() {
+    let value = node.attr(name)?;
+    match value.trim().to_ascii_lowercase().as_str() {
         "true" | "1" => Some(true),
         "false" | "0" => Some(false),
         _ => None,
@@ -395,7 +399,8 @@ fn weight(node: &UiNode) -> Option<FontWeight> {
 
 /// Parses an orientation attribute.
 fn orientation(node: &UiNode) -> Option<Orientation> {
-    match node.attr("Orientation")?.trim().to_ascii_lowercase().as_str() {
+    let value = node.attr("Orientation")?;
+    match value.trim().to_ascii_lowercase().as_str() {
         "horizontal" => Some(Orientation::Horizontal),
         "vertical" => Some(Orientation::Vertical),
         _ => None,
@@ -404,7 +409,8 @@ fn orientation(node: &UiNode) -> Option<Orientation> {
 
 /// Parses a horizontal alignment attribute.
 fn horizontal_alignment(node: &UiNode) -> Option<HorizontalAlignment> {
-    match node.attr("HorizontalAlignment")?.trim().to_ascii_lowercase().as_str() {
+    let value = node.attr("HorizontalAlignment")?;
+    match value.trim().to_ascii_lowercase().as_str() {
         "left" => Some(HorizontalAlignment::Left),
         "center" | "centre" => Some(HorizontalAlignment::Center),
         "right" => Some(HorizontalAlignment::Right),
@@ -415,7 +421,8 @@ fn horizontal_alignment(node: &UiNode) -> Option<HorizontalAlignment> {
 
 /// Parses a vertical alignment attribute.
 fn vertical_alignment(node: &UiNode) -> Option<VerticalAlignment> {
-    match node.attr("VerticalAlignment")?.trim().to_ascii_lowercase().as_str() {
+    let value = node.attr("VerticalAlignment")?;
+    match value.trim().to_ascii_lowercase().as_str() {
         "top" => Some(VerticalAlignment::Top),
         "center" | "centre" => Some(VerticalAlignment::Center),
         "bottom" => Some(VerticalAlignment::Bottom),
@@ -442,7 +449,12 @@ mod tests {
 
     #[test]
     fn parses_colours() {
-        let element = node(r#"<Border Background="#FF102030" />"#);
+        // NOTE: the colour literals use `r##"..."##` and not `r#"..."#`.
+        // A raw string ends at the first `"#` sequence, and
+        // `Background="#FF102030"` contains exactly that, so the single-`#`
+        // form terminates the literal in the middle of the attribute and
+        // leaves the colour as a bare integer token.
+        let element = node(r##"<Border Background="#FF102030" />"##);
         assert_eq!(
             color(&element, "Background"),
             Some(Color::argb(255, 0x10, 0x20, 0x30))
@@ -451,7 +463,7 @@ mod tests {
 
     #[test]
     fn parses_six_digit_colours() {
-        let element = node(r#"<Border Background="#102030" />"#);
+        let element = node(r##"<Border Background="#102030" />"##);
         assert_eq!(
             color(&element, "Background"),
             Some(Color::rgb(0x10, 0x20, 0x30))
