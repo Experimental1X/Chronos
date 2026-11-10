@@ -9,6 +9,11 @@ use crate::vault::error::VaultError;
 use crate::vault::records::{unix_now, Credential};
 use crate::vault::schema;
 
+/// A row of the `credentials` table.
+///
+/// The tuple is `(id, origin, username, secret, notes, created_at, updated_at)`.
+type CredentialRow = (i64, String, String, Vec<u8>, Option<Vec<u8>>, i64, i64);
+
 /// A credential store backed by a SQLite database.
 ///
 /// The connection is deliberately not `Send`: SQLite handles are cheap but
@@ -98,6 +103,36 @@ impl VaultStore {
         Ok(id)
     }
 
+    /// Decrypts a database row into a credential.
+    ///
+    /// The row is decrypted *before* the record is assembled. The origin is
+    /// the additional authenticated data of both sealed fields, so it has to
+    /// be borrowed for the decryption and only then moved into the record;
+    /// building the struct first would move the origin out from under the
+    /// borrow.
+    fn decrypt_row(&self, row: CredentialRow) -> Result<Credential, VaultError> {
+        let (id, origin, username, secret, notes, created_at, updated_at) = row;
+
+        let password = self.key.open(&secret, origin.as_bytes())?;
+        let notes = match notes {
+            Some(bytes) => Some(self.key.open(&bytes, origin.as_bytes())?),
+            None => None,
+        };
+
+        let mut credential = Credential {
+            id: Some(id),
+            origin,
+            username,
+            password: String::from_utf8_lossy(&password).into_owned(),
+            notes: notes.map(|notes| String::from_utf8_lossy(&notes).into_owned()),
+            created_at,
+            updated_at,
+        };
+        credential.validate()?;
+
+        Ok(credential)
+    }
+
     /// Loads a single credential by row id.
     pub fn get(&self, id: i64) -> Result<Option<Credential>, VaultError> {
         let row = self
@@ -123,26 +158,7 @@ impl VaultStore {
 
         match row {
             None => Ok(None),
-            Some((id, origin, username, secret, notes, created_at, updated_at)) => {
-                let mut credential = Credential {
-                    id: Some(id),
-                    origin,
-                    username,
-                    password: String::from_utf8_lossy(&self.key.open(&secret, origin.as_bytes())?)
-                        .into_owned(),
-                    notes: match notes {
-                        Some(bytes) => Some(
-                            String::from_utf8_lossy(&self.key.open(&bytes, origin.as_bytes())?)
-                                .into_owned(),
-                        ),
-                        None => None,
-                    },
-                    created_at,
-                    updated_at,
-                };
-                credential.validate()?;
-                Ok(Some(credential))
-            }
+            Some(row) => Ok(Some(self.decrypt_row(row)?)),
         }
     }
 
@@ -169,22 +185,7 @@ impl VaultStore {
 
         let mut credentials = Vec::new();
         for row in rows {
-            let (id, origin, username, secret, notes, created_at, updated_at) = row?;
-            credentials.push(Credential {
-                id: Some(id),
-                origin,
-                username,
-                password: String::from_utf8_lossy(&self.key.open(&secret, origin.as_bytes())?)
-                    .into_owned(),
-                notes: match notes {
-                    Some(bytes) => Some(
-                        String::from_utf8_lossy(&self.key.open(&bytes, origin.as_bytes())?).into_owned(),
-                    ),
-                    None => None,
-                },
-                created_at,
-                updated_at,
-            });
+            credentials.push(self.decrypt_row(row?)?);
         }
 
         Ok(credentials)
@@ -254,6 +255,27 @@ mod tests {
         // The row is invisible to the other store because it is a different
         // database; the sealed bytes still cannot be forged.
         assert!(other.get(credential.id.expect("id")).expect("get").is_none());
+    }
+
+    #[test]
+    fn find_by_origin_returns_every_credential_for_that_origin() {
+        let store = store();
+
+        let mut first = Credential::new("https://example.com", "ada", "one");
+        store.upsert(&mut first).expect("upsert");
+
+        let mut second = Credential::new("https://example.com", "grace", "two");
+        store.upsert(&mut second).expect("upsert");
+
+        let mut elsewhere = Credential::new("https://other.test", "alan", "three");
+        store.upsert(&mut elsewhere).expect("upsert");
+
+        let found = store.find_by_origin("https://example.com").expect("find");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].username, "ada");
+        assert_eq!(found[1].username, "grace");
+        assert_eq!(found[0].password, "one");
+        assert_eq!(found[1].password, "two");
     }
 
     #[test]
