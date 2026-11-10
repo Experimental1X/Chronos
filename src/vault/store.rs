@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::vault::crypto::VaultKey;
 use crate::vault::error::VaultError;
-use crate::vault::records::{unix_now, Credential};
+use crate::vault::records::{Credential, unix_now};
 use crate::vault::schema;
 
 /// A row of the `credentials` table.
