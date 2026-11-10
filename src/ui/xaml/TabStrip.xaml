@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Tab strip. Safari 27 folds the tabs into the unified top bar; this
+  template keeps the tab presentation in one place so it can be merged into
+  the toolbar without touching the toolbar markup.
+-->
+<Grid x:Name="TabStripRoot" Height="36" Background="Transparent">
+  <Grid.ColumnDefinitions>
+    <ColumnDefinition Width="*" />
+    <ColumnDefinition Width="Auto" />
+  </Grid.ColumnDefinitions>
+
+  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+    <Border Width="190" Height="28" CornerRadius="8" Background="#0AFFFFFF">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <TextBlock Text="🌐" FontSize="11" />
+        <TextBlock x:Name="TabStripTitleText" Text="Start Page" FontSize="12" />
+      </StackPanel>
+    </Border>
+  </StackPanel>
+
+  <Button x:Name="TabStripNewTabButton" Grid.Column="1" Width="28" Height="26">
+    <TextBlock Text="+" FontSize="14" />
+  </Button>
+</Grid>

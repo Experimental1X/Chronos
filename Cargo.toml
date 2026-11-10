@@ -1,0 +1,61 @@
+[package]
+name = "safari-winclone"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Safari 27 WinClone - a hardware-accelerated, privacy-first WinUI 3 browser shell for Windows"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Experimental1X/Safari_CLone"
+readme = "README.md"
+default-run = "safari-winclone"
+keywords = ["winui3", "windows", "browser", "winapp-sdk"]
+categories = ["gui"]
+
+[dependencies]
+# --- WinUI 3 host -------------------------------------------------------
+# `windows-reactor` is the maintained, Microsoft-authored Rust binding for the
+# Windows App SDK. It owns the WinAppSDK runtime bootstrap, the
+# `Microsoft.UI.Xaml.Application` subclass, the WinUI message loop, the
+# Mica/Acrylic system backdrop and the WebView2 / SwapChainPanel surfaces.
+windows-reactor = "0.100.0"
+
+# `windows-core` at the same version as `windows-reactor` so that
+# `windows_core::Result` / `windows_core::Error` are the *same* types.
+windows-core = "0.100.0"
+
+# Raw WinRT projections for the Windows.UI.Composition layer.
+windows = { version = "0.62", default-features = false, features = [
+    "Foundation",
+    "Foundation_Numerics",
+    "Foundation_Collections",
+    "UI_Composition",
+    "UI_Composition_Effects",
+    "UI_Composition_Interop",
+] }
+
+# --- Vault ---------------------------------------------------------------
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+aes-gcm = "0.11.1"
+argon2 = "0.6.0"
+getrandom = "0.3"
+zeroize = { version = "1", features = ["derive"] }
+
+# --- Shared --------------------------------------------------------------
+thiserror = "2.0.21"
+
+[features]
+default = []
+
+# Links the native Chromium ("Vanadium") surface library. Off by default so
+# that the tree builds without the vendored engine present; the FFI surface
+# is declared behind this flag in `src/engine/bindings.rs`.
+engine-chromium = []
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.dev]
+opt-level = 1

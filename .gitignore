@@ -1,0 +1,15 @@
+/target
+**/*.rs.bk
+*.pdb
+*.ilk
+
+# Local runtime state (vault databases, browser profiles, caches)
+/.runtime
+/.vault
+
+# Editor / OS noise
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini

@@ -1,0 +1,20 @@
+//! Native window handling.
+//!
+//! `windows-reactor` deliberately hides the HWND: it is a declarative
+//! framework, and handing out raw window handles would break its model. The
+//! shell still needs the handle for three things that WinUI cannot express:
+//!
+//! * applying the system backdrop through DWM on builds where the WinUI
+//!   backdrop controller is unavailable,
+//! * hosting the engine's child window,
+//! * hit-testing the custom caption.
+//!
+//! This module resolves the handle by enumerating the top level windows that
+//! belong to the current process.
+
+pub mod backdrop;
+pub mod chrome;
+pub mod host;
+
+pub use backdrop::{apply_backdrop, BackdropKind};
+pub use host::{NativeWindow, resolve_current_window};

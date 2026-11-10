@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Safari 27 unified top bar.
+
+  The markup is a strict subset of WinUI XAML: it parses both with the
+  crate's own loader and, unchanged, with Microsoft.UI.Xaml.Markup.XamlReader
+  once the raw Windows App SDK projection is available.
+
+  Colours are given as #AARRGGBB. The low alpha values keep the bar
+  translucent so that the Mica Alt backdrop reads through it.
+-->
+<Grid x:Name="TopBarRoot" Height="52" Background="Transparent">
+  <Grid.ColumnDefinitions>
+    <ColumnDefinition Width="Auto" />
+    <ColumnDefinition Width="*" />
+    <ColumnDefinition Width="Auto" />
+  </Grid.ColumnDefinitions>
+
+  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4">
+    <Button x:Name="TopBarSidebarButton" Width="34" Height="26">
+      <TextBlock Text="☰" FontSize="13" />
+    </Button>
+    <Button x:Name="TopBarBackButton" Width="30" Height="26" IsEnabled="False">
+      <TextBlock Text="‹" FontSize="16" />
+    </Button>
+    <Button x:Name="TopBarForwardButton" Width="30" Height="26" IsEnabled="False">
+      <TextBlock Text="›" FontSize="16" />
+    </Button>
+    <Button x:Name="TopBarReloadButton" Width="30" Height="26">
+      <TextBlock Text="⟳" FontSize="14" />
+    </Button>
+  </StackPanel>
+
+  <Border Grid.Column="1" Height="30" CornerRadius="15" Background="#14FFFFFF" Margin="12,0" Padding="12,0">
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <TextBlock x:Name="TopBarSecurityGlyph" Text="🔒" FontSize="11" />
+      <TextBlock x:Name="TopBarAddressText" Text="" FontSize="12" />
+    </StackPanel>
+  </Border>
+
+  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+    <Button x:Name="TopBarVaultButton" Width="34" Height="26">
+      <TextBlock Text="🔒" FontSize="12" />
+    </Button>
+    <Button x:Name="TopBarSettingsButton" Width="34" Height="26">
+      <TextBlock Text="⋯" FontSize="15" />
+    </Button>
+  </StackPanel>
+</Grid>

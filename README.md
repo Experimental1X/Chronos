@@ -1,0 +1,158 @@
+# Safari 27 WinClone
+
+A hardware-accelerated, privacy-first browser shell for Windows, written in
+pure Rust on top of WinUI 3 (Windows App SDK) and the Windows.UI.Composition
+layer.
+
+> **Phase 1 — Initialization & Architecture Scaffolding.**
+> This tree delivers the module boundaries, the working WinUI 3 window with a
+> Mica Alt backdrop, the XAML-driven chrome, the encrypted vault and the
+> engine seams. The Chromium engine itself is a phase 2 item.
+
+---
+
+## Architecture
+
+```
+src/
+├── main.rs               Entry point: options, process setup, message loop
+├── app.rs                Root component (MVU): owns chrome state and layout
+├── error.rs              Application-wide error type
+├── platform/
+│   ├── runtime.rs        Process-wide setup (DPI awareness) before the UI thread
+│   └── composition.rs    Windows.UI.Composition: compositor + scale animation
+├── window/
+│   ├── host.rs           Native HWND resolution (raw Win32 FFI)
+│   ├── backdrop.rs       Mica / Mica Alt / Acrylic policy (WinUI + DWM)
+│   └── chrome.rs         Safari 27 chrome metrics and caption hit-testing
+├── engine/
+│   ├── bindings.rs       C ABI of the native Chromium surface wrapper
+│   ├── process.rs        Launching and supervising the engine processes
+│   └── viewport.rs       Hosting the engine surface in the visual tree
+├── vault/
+│   ├── crypto.rs         Argon2id KDF + AES-256-GCM sealing
+│   ├── schema.rs         DDL and forward-only migrations
+│   ├── records.rs        Credential model
+│   ├── store.rs          Encrypted CRUD over SQLite
+│   ├── policy.rs         Apple-cloud interception (iCloud -> local vault)
+│   └── error.rs          Vault error type
+└── ui/
+    ├── node.rs           Platform-neutral layout tree
+    ├── xaml_loader.rs    Dependency-free parser for the XAML subset
+    ├── render.rs         Layout tree -> live WinUI controls
+    ├── topbar.rs         The unified Safari 27 top bar
+    ├── tabstrip.rs       The tab strip
+    ├── dropdown.rs       The settings popover
+    └── xaml/             The markup templates (TopBar, TabStrip, SettingsDropdown)
+```
+
+## The load-bearing decision: which WinUI 3 binding
+
+WinUI 3 from Rust is, today, a narrow door. The search that produced this
+design:
+
+| Option | State | Verdict |
+|--------|-------|---------|
+| `windows-app` (Microsoft's WinAppSDK projection) | **Yanked**; last release 0.17.2 (Jul 2021), pins `windows` 0.17.2 | Unusable — the whole `windows` API was reshaped after 0.48 |
+| `windows-ui-xaml` | UWP-era `Windows.UI.Xaml` only, 2021 vintage | Wrong namespace; not the WinUI 3 desktop framework |
+| Hand-written COM vtables for `Microsoft.UI.Xaml` | Doable, but thousands of lines of unverifiable ABI | Rejected: silent corruption risk, no compile-time checking |
+| Build-time `windows-bindgen` over the WinAppSDK `.winmd` | Viable, but needs a NuGet download + SHA-256 verification + an experimental codegen tool at every build | Deferred to phase 2, behind a feature flag |
+| **`windows-reactor`** | **Published 0.100.0 (Apr 2026), Microsoft-authored, inside `microsoft/windows-rs`** | **Chosen** |
+
+`windows-reactor` is the maintained, Rust-native path to the Windows App SDK.
+It owns the hard parts that have no Rust projection:
+
+* the WinAppSDK runtime bootstrap for unpackaged apps,
+* the `Microsoft.UI.Xaml.Application` subclass and `Application::Start`,
+* the WinUI message loop (`Pump` / `LivePump`),
+* the system backdrop (`WindowVisuals::backdrop` -> `WindowBackdrop::MicaAlt`),
+* `WebView2` and `SwapChainPanel` surfaces.
+
+It is, however, **XAML-less by design** — it is a declarative Rust UI
+framework. That is the one place where this project does not match the
+original brief, and it is handled explicitly rather than papered over:
+
+* the markup in `src/ui/xaml/` is a **strict subset of WinUI XAML** and is
+  written to be loadable by `Microsoft.UI.Xaml.Markup.XamlReader` unchanged;
+* `src/ui/xaml_loader.rs` parses that subset with no dependencies, and
+  `src/ui/render.rs` binds the tree to WinUI controls;
+* when the raw WinAppSDK projection lands (phase 2), the loader is replaced
+  by `XamlReader::Load` and the templates do not change.
+
+This keeps a single source of truth for layout (the XAML), keeps the markup
+unit-testable on any machine, and confines the `windows-reactor` API surface
+that has to track upstream to exactly one file.
+
+## Prerequisites
+
+* Windows 11 22H2 or newer (Mica/Acrylic require it)
+* Rust 1.95+ (edition 2024; `rust-toolchain.toml` pins stable)
+* Visual Studio Build Tools with the MSVC v143 toolset and the Windows 11 SDK
+* The Windows App SDK runtime — **not** a manual prerequisite: `windows-reactor`
+  bootstraps it automatically for unpackaged apps
+
+## Build and run
+
+```bash
+cargo build --release
+cargo run --release
+cargo test
+```
+
+Pass a URL to open it directly:
+
+```bash
+cargo run --release -- https://example.com
+```
+
+## The vault
+
+The vault is the local replacement for iCloud Keychain. Nothing leaves the
+machine.
+
+* SQLite via `rusqlite` (`bundled`, so no external SQLite is needed),
+* secrets sealed with **AES-256-GCM**; the sealed blob is
+  `nonce || ciphertext || tag`,
+* the key derived from the master password with **Argon2id** (default
+  parameters: 256 MiB, t=3, p=1) and a per-vault random salt,
+* the record origin is bound as **additional authenticated data**, so a
+  ciphertext cannot be replayed against a different origin,
+* key material is held in a `Zeroizing` buffer and wiped on drop.
+
+Apple-cloud URLs are intercepted before they reach the network stack by
+`src/vault/policy.rs`, which maps iCloud Keychain, iCloud Drive, iCloud
+Photos, Find My and Apple ID onto local, offline equivalents.
+
+## Continuous integration
+
+`.github/workflows/build.yml` builds and tests the project on
+`windows-latest` and uploads the release binary as an artifact. Pushing to
+`main` triggers it.
+
+## Roadmap
+
+| Phase | Scope |
+|-------|-------|
+| 1 | **This tree.** Module boundaries, Mica Alt window, XAML-driven chrome, encrypted vault, engine seams. |
+| 2 | Vendor the Ungoogled Chromium build; implement the `engine-chromium` FFI surface; host the child window in the visual tree; bind the composition layer to WinUI elements. |
+| 3 | Custom caption and hit-testing (`WM_NCHITTEST`), tab model and session restore, real navigation history. |
+| 4 | The macOS-style keychain UI: a pixel-matched, animated copy of the Keychain window over the local vault. |
+
+## Status of verification
+
+This scaffold was authored on a machine **without a Rust toolchain, the MSVC
+toolchain or the Windows SDK**, so it has **not been compiled**. The API
+surface was written against the published documentation of
+`windows-reactor` 0.100.0 (its `App`, `Component`, `View`, `ViewContext`,
+`WindowVisuals`, `WindowBackdrop`, `TitleBar` and the control builders) and
+of `windows` 0.62. The first `cargo build` on a provisioned machine is
+expected to surface a small number of signature-level mismatches; the module
+structure is not expected to change.
+
+The parts that are *not* dependent on WinUI — the vault (crypto, schema,
+store, policy) and the XAML loader — are covered by unit tests and can be
+verified with `cargo test` alone.
+
+## Licence
+
+MIT OR Apache-2.0.

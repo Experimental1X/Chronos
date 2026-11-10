@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Settings popover. The panel is translucent so that it floats over the
+  content with the same material language as the top bar.
+-->
+<Border x:Name="SettingsDropdownRoot" Width="264" CornerRadius="12" Background="#F2FFFFFF" BorderThickness="1" BorderBrush="#22000000" Padding="12">
+  <StackPanel Spacing="8">
+    <TextBlock Text="Settings" FontSize="13" FontWeight="600" />
+    <TextBlock x:Name="SettingsVaultStatusText" Text="Vault locked" FontSize="11" />
+    <TextBlock x:Name="SettingsEngineStatusText" Text="Engine not attached" FontSize="11" />
+    <Button x:Name="SettingsVaultButton" Height="28">
+      <TextBlock Text="Unlock vault" FontSize="12" />
+    </Button>
+  </StackPanel>
+</Border>
