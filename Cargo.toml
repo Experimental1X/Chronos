@@ -38,9 +38,22 @@ windows-core = "0.100.0"
 
 # --- Vault ---------------------------------------------------------------
 rusqlite = { version = "0.41.1", features = ["bundled"] }
+
+# AES-256-GCM and Argon2id, both at their latest releases. Their default
+# `getrandom` feature is what keeps the tree on a single getrandom version:
+# it pulls rand_core, which resolves getrandom 0.3.
 aes-gcm = "0.11.1"
 argon2 = "0.6.0"
-getrandom = "0.3"
+
+# The `std` feature is NOT enabled by default, and without it
+# `getrandom::Error` does not implement `std::error::Error`. `thiserror`
+# needs that trait to derive `#[from] getrandom::Error` on `VaultError`,
+# because the generated `source()` requires `AsDynError<'_>`. The feature
+# therefore has to be requested explicitly; Cargo unifies it across the
+# whole graph, so the copy the crypto crates reach through rand_core gets
+# it too.
+getrandom = { version = "0.3", features = ["std"] }
+
 zeroize = { version = "1", features = ["derive"] }
 
 # --- Shared --------------------------------------------------------------

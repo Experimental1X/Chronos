@@ -172,18 +172,20 @@ Photos, Find My and Apple ID onto local, offline equivalents.
 
 ## Status of verification
 
-This scaffold was authored on a machine **without a Rust toolchain, the MSVC
-toolchain or the Windows SDK**, so it has **not been compiled**. The API
-surface was written against the published documentation of
-`windows-reactor` 0.100.0 (its `App`, `Component`, `View`, `ViewContext`,
-`WindowVisuals`, `WindowBackdrop`, `TitleBar` and the control builders) and
-of `windows` 0.62. The first `cargo build` on a provisioned machine is
-expected to surface a small number of signature-level mismatches; the module
-structure is not expected to change.
+The scaffold was authored on a machine **without a Rust toolchain, the MSVC
+toolchain or the Windows SDK**, so **GitHub Actions is the verification
+path** — nothing here has been checked by a local `cargo build`.
+
+CI has since carried the tree through dependency resolution and type
+checking, which is what verifies the `windows-reactor` API usage: the
+`App`, `Component`, `View`, `ViewContext`, `WindowVisuals`,
+`WindowBackdrop`, `TitleBar` and control builders all type-check against
+the real 0.100.0 crate. The stages still ahead are linking (which needs the
+Windows App SDK native libraries on the runner) and the test run.
 
 The parts that are *not* dependent on WinUI — the vault (crypto, schema,
-store, policy) and the XAML loader — are covered by unit tests and can be
-verified with `cargo test` alone.
+store, policy), the XAML loader and the animation policy — are covered by
+unit tests.
 
 ## Licence
 
