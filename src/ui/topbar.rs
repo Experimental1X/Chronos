@@ -8,8 +8,8 @@ use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
     ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontWeight, Grid,
     GridChildExt, GridLength, HorizontalAlignment, Key, KeyAccelerator, KeyAccelerators,
-    LayoutControl, Orientation, PathIcon, PointerEventInfo, ResourceOverrides, ResourceValue,
-    StackPanel, TextBlock, TextBox, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
+    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, StackPanel, TextBlock,
+    TextBox, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
 };
 
 use crate::tabs::{TabBarMode, TabId, ToolbarConfig, ToolbarItemId};
@@ -129,7 +129,6 @@ pub struct TopBarCallbacks {
     pub on_minimize: Callback<()>,
     pub on_maximize_restore: Callback<()>,
     pub on_close: Callback<()>,
-    pub on_drag: Callback<PointerEventInfo>,
     pub compact_tabs: Vec<CompactTabEntry>,
 }
 
@@ -197,7 +196,7 @@ pub fn compute_drag_layout(
 /// Builds the live, interactive Liquid Glass top bar for Compact or Separate mode.
 pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> View {
     let mut left_items: Vec<View> = Vec::new();
-    left_items.push(brand_badge(model.is_private, callbacks.on_drag.clone()));
+    left_items.push(brand_badge(model.is_private));
     if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
         left_items.push(accent_path_button(
             ICON_SIDEBAR,
@@ -250,7 +249,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         Grid::new()
             .columns([GridLength::Auto, GridLength::Star(1.0)])
             .grid_column(1)
-            .children((strip, drag_spacer(callbacks.on_drag.clone(), 1)))
+            .children((strip, drag_spacer(1)))
             .into()
     } else {
         let pill_wrap = Border::new()
@@ -267,11 +266,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
                 GridLength::Star(1.0),
             ])
             .grid_column(1)
-            .children((
-                drag_spacer(callbacks.on_drag.clone(), 0),
-                pill_wrap,
-                drag_spacer(callbacks.on_drag.clone(), 2),
-            ))
+            .children((drag_spacer(0), pill_wrap, drag_spacer(2)))
             .into()
     };
 
@@ -625,17 +620,16 @@ fn privacy_shield_button(blocked: u64, active: bool, on_click: Callback<()>) -> 
     wrap_active_tint(btn, active)
 }
 
-fn drag_spacer(on_drag: Callback<PointerEventInfo>, col: i32) -> View {
+fn drag_spacer(col: i32) -> View {
     Border::new()
-        .background(Brush::from(Color::argb(0x01, 0, 0, 0)))
+        .background(Brush::from(Color::argb(0, 0, 0, 0)))
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .grid_column(col)
-        .on_pointer_pressed(on_drag)
         .into()
 }
 
-fn brand_badge(is_private: bool, on_drag: Callback<PointerEventInfo>) -> View {
+fn brand_badge(is_private: bool) -> View {
     let bg = if is_private {
         Color::argb(0x36, 0x8E, 0x62, 0xFF)
     } else {
@@ -655,7 +649,6 @@ fn brand_badge(is_private: bool, on_drag: Callback<PointerEventInfo>) -> View {
         .border_brush(Brush::from(border))
         .margin(Thickness::new(0.0, 0.0, 4.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
-        .on_pointer_pressed(on_drag)
         .content(
             TextBlock::new()
                 .text("Chronos Navi")

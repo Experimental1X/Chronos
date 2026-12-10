@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use windows_reactor::{
     App, ChildrenControl, Component, ComponentContext, CompositionHostEvent, ElementRef, Grid,
-    GridChildExt, GridLength, PointerEventInfo, TextBox, View, ViewContext, WindowBackdrop,
-    WindowSize, WindowTheme, WindowVisuals,
+    GridChildExt, GridLength, TextBox, View, ViewContext, WindowBackdrop, WindowSize, WindowTheme,
+    WindowVisuals,
 };
 
 use crate::engine::{CefController, ChildBounds, EngineEvent, WindowId, viewport};
@@ -152,7 +152,6 @@ pub enum Message {
     WindowMinimize,
     WindowMaximizeRestore,
     WindowClose,
-    StartWindowDrag,
     Shortcut(ShortcutAction),
     WindowResized(WindowSize),
     ViewportMetrics { width: f64, height: f64, scale: f64 },
@@ -770,7 +769,6 @@ impl Component for ChronosNaviApp {
                 on_minimize: context.message(Message::WindowMinimize),
                 on_maximize_restore: context.message(Message::WindowMaximizeRestore),
                 on_close: context.message(Message::WindowClose),
-                on_drag: context.callback(|_: PointerEventInfo| Message::StartWindowDrag),
                 compact_tabs,
             },
         );
@@ -1086,11 +1084,6 @@ impl Component for ChronosNaviApp {
             Message::WindowClose => {
                 if let Some(win) = self.native_window {
                     window::host::close_window(win);
-                }
-            }
-            Message::StartWindowDrag => {
-                if let Some(win) = self.native_window {
-                    window::host::begin_window_drag(win);
                 }
             }
             Message::Shortcut(action) => self.handle_shortcut(action, context),

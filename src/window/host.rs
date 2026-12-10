@@ -5,9 +5,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use windows_subset::Graphics::RectInt32;
+use winui3::Microsoft::UI::Input::{InputNonClientPointerSource, NonClientRegionKind};
+use winui3::Microsoft::UI::WindowId as WinUiWindowId;
+
 use crate::window::backdrop::{BackdropKind, apply_liquid_glass_frame};
 use crate::window::chrome::{
-    CHRONOS_METRICS, HitTestInput, TopBarDragLayout, hit_test_window_with_layout,
+    CHRONOS_METRICS, HitTestInput, TopBarDragLayout, compute_top_bar_drag_rects,
+    hit_test_window_with_layout,
 };
 
 /// `GW_OWNER`.
@@ -49,19 +54,15 @@ const HWND_TOP: *mut core::ffi::c_void = core::ptr::null_mut();
 /// `HWND_BOTTOM`.
 const HWND_BOTTOM: *mut core::ffi::c_void = 1usize as *mut core::ffi::c_void;
 
+const WM_SIZE: u32 = 0x0005;
 const WM_CLOSE: u32 = 0x0010;
 const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_NCDESTROY: u32 = 0x0082;
 const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
-const WM_NCLBUTTONDOWN: u32 = 0x00A1;
-const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
-const WM_LBUTTONDOWN: u32 = 0x0201;
-const WM_LBUTTONDBLCLK: u32 = 0x0203;
+const SIZE_MINIMIZED: usize = 1;
 const HTTRANSPARENT: isize = -1;
-const HTCAPTION: usize = 2;
 const SPI_GETWORKAREA: u32 = 0x0030;
-const VK_LBUTTON: i32 = 0x01;
 const SM_CXSIZEFRAME: i32 = 32;
 const SM_CYSIZEFRAME: i32 = 33;
 const SM_CXPADDEDBORDER: i32 = 92;
@@ -220,15 +221,6 @@ unsafe extern "system" {
         l_param: isize,
     ) -> isize;
     fn PostMessageW(hwnd: *mut core::ffi::c_void, msg: u32, w_param: usize, l_param: isize) -> i32;
-    fn SendMessageW(
-        hwnd: *mut core::ffi::c_void,
-        msg: u32,
-        w_param: usize,
-        l_param: isize,
-    ) -> isize;
-    fn ReleaseCapture() -> i32;
-    fn GetAsyncKeyState(v_key: i32) -> i16;
-    fn GetCursorPos(point: *mut WinPoint) -> i32;
     fn SystemParametersInfoW(
         ui_action: u32,
         ui_param: u32,
@@ -571,17 +563,49 @@ pub fn close_window(window: NativeWindow) {
     }
 }
 
-/// Initiates native Win32 caption dragging (`ReleaseCapture` + `WM_NCLBUTTONDOWN`)
-/// when the left mouse button is pressed on the top toolbar background.
-pub fn begin_window_drag(window: NativeWindow) {
+/// Registers native WinUI 3 `NonClientRegionKind::Caption` drag rectangles in
+/// physical pixels on `InputNonClientPointerSource` so dragging the top bar
+/// uses the OS compositor's non-client hit-testing and releases cleanly on
+/// mouse-up with zero XAML pointer-capture interference.
+pub fn apply_non_client_caption_rects(window: NativeWindow, layout: &TopBarDragLayout) {
     if !window.is_valid() {
         return;
     }
-    // SAFETY: standard Win32 caption drag initiation on a live top-level HWND.
-    unsafe {
-        if GetAsyncKeyState(VK_LBUTTON) < 0 {
-            let _ = ReleaseCapture();
-            SendMessageW(window.as_raw(), WM_NCLBUTTONDOWN, HTCAPTION, 0);
+    let Some((px_w, _px_h)) = client_rect_pixels(window) else {
+        return;
+    };
+    if px_w <= 0 {
+        return;
+    }
+    let scale = window_scale_factor(window).max(1.0);
+    let client_width_dips = f64::from(px_w) / scale;
+    let is_maximized = is_window_maximized(window);
+    let dip_rects =
+        compute_top_bar_drag_rects(layout, client_width_dips, is_maximized, &CHRONOS_METRICS);
+    let physical_rects: Vec<RectInt32> = dip_rects
+        .into_iter()
+        .filter_map(|r| {
+            let x = (r.x * scale).round() as i32;
+            let y = (r.y * scale).round() as i32;
+            let width = (r.width * scale).round() as i32;
+            let height = (r.height * scale).round() as i32;
+            (width > 0 && height > 0).then_some(RectInt32 {
+                X: x,
+                Y: y,
+                Width: width,
+                Height: height,
+            })
+        })
+        .collect();
+
+    let window_id = WinUiWindowId {
+        Value: window.as_isize() as usize as u64,
+    };
+    if let Ok(source) = InputNonClientPointerSource::GetForWindowId(window_id) {
+        if physical_rects.is_empty() {
+            let _ = source.ClearRegionRects(NonClientRegionKind::Caption);
+        } else {
+            let _ = source.SetRegionRects(NonClientRegionKind::Caption, &physical_rects);
         }
     }
 }
@@ -940,6 +964,7 @@ pub fn install_borderless_chrome(window: NativeWindow, top_bar_height_dips: f64)
 
     let _ = apply_liquid_glass_frame(window, BackdropKind::Acrylic);
     center_and_fit_window_to_work_area(window);
+    apply_non_client_caption_rects(window, &layout);
 }
 
 /// Updates the live top-bar drag layout used by `WM_NCHITTEST` and subclasses
@@ -955,6 +980,7 @@ pub fn update_borderless_chrome_layout(window: NativeWindow, layout: TopBarDragL
             entry.bridge_hwnds.extend(newly_attached);
         }
     });
+    apply_non_client_caption_rects(window, &layout);
 }
 
 /// Updates the top bar DIP height used by the borderless `WM_NCHITTEST` subclass.
@@ -964,12 +990,18 @@ pub fn update_borderless_chrome_height(window: NativeWindow, top_bar_height_dips
         return;
     }
     let newly_attached = subclass_winui_descendants(window);
-    BORDERLESS_SUBCLASSES.with(|cell| {
+    let updated_layout = BORDERLESS_SUBCLASSES.with(|cell| {
         if let Some(entry) = cell.borrow_mut().get_mut(&window.as_isize()) {
             entry.layout.top_bar_height = top_bar_height_dips;
             entry.bridge_hwnds.extend(newly_attached);
+            Some(entry.layout)
+        } else {
+            None
         }
     });
+    if let Some(layout) = updated_layout {
+        apply_non_client_caption_rects(window, &layout);
+    }
 }
 
 /// Restores original Win32 window procedures when a borderless window closes.
@@ -1101,7 +1133,12 @@ unsafe extern "system" fn borderless_wndproc(
     }
 
     // SAFETY: forwarding unhandled messages to the original WinUI WNDPROC.
-    unsafe { CallWindowProcW(prev_proc, hwnd, msg, w_param, l_param) }
+    let result = unsafe { CallWindowProcW(prev_proc, hwnd, msg, w_param, l_param) };
+    if msg == WM_SIZE && w_param != SIZE_MINIMIZED {
+        // SAFETY: `hwnd` is the live top-level window receiving `WM_SIZE`.
+        apply_non_client_caption_rects(unsafe { NativeWindow::from_raw(hwnd) }, &layout);
+    }
+    result
 }
 
 unsafe extern "system" fn bridge_nchittest_wndproc(
@@ -1131,34 +1168,6 @@ unsafe extern "system" fn bridge_nchittest_wndproc(
         let region = evaluate_nchittest_for_parent(parent_raw, l_param, &layout);
         if region.is_non_client_passthrough() {
             return HTTRANSPARENT;
-        }
-    } else if msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK {
-        let layout = BORDERLESS_SUBCLASSES.with(|cell| {
-            cell.borrow()
-                .get(&parent_key)
-                .map(|e| e.layout)
-                .unwrap_or_default()
-        });
-        let mut cursor = WinPoint { x: 0, y: 0 };
-        // SAFETY: reading live cursor screen coordinates during mouse event.
-        if unsafe { GetCursorPos(&raw mut cursor) } != 0 {
-            let screen_lparam =
-                ((cursor.y as i16 as u16 as isize) << 16) | (cursor.x as i16 as u16 as isize);
-            let parent_raw = parent_key as *mut core::ffi::c_void;
-            let region = evaluate_nchittest_for_parent(parent_raw, screen_lparam, &layout);
-            if region == crate::window::chrome::HitTestRegion::Caption {
-                let nc_msg = if msg == WM_LBUTTONDBLCLK {
-                    WM_NCLBUTTONDBLCLK
-                } else {
-                    WM_NCLBUTTONDOWN
-                };
-                // SAFETY: forwarding caption click/double-click to parent HWND.
-                unsafe {
-                    let _ = ReleaseCapture();
-                    SendMessageW(parent_raw, nc_msg, HTCAPTION, screen_lparam);
-                }
-                return 0;
-            }
         }
     } else if msg == WM_NCDESTROY {
         BRIDGE_SUBCLASSES.with(|cell| {

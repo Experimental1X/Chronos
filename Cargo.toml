@@ -36,6 +36,11 @@ windows-reactor = "0.100.0"
 # `src/platform/composition.rs` for phase 2.
 windows-core = "0.100.0"
 
+# Native WinUI 3 `InputNonClientPointerSource` (`NonClientRegionKind::Caption`)
+# bindings aligned with `windows-core = "0.100.0"`.
+winio-winui3 = { version = "0.7.0-alpha.8", features = ["UI", "UI_Input"] }
+winio-windows-subset = { version = "0.3.0-alpha.3", features = ["Graphics"] }
+
 # --- Vault ---------------------------------------------------------------
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 
