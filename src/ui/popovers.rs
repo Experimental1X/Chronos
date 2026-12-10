@@ -621,7 +621,11 @@ fn tab_overview_card(tab: TabOverviewCard, col: i32) -> View {
                             .children((
                                 domain_label,
                                 TextBlock::new()
-                                    .text(if tab.is_active { "Active Tab" } else { "Switch" })
+                                    .text(if tab.is_active {
+                                        "Active Tab"
+                                    } else {
+                                        "Switch"
+                                    })
                                     .font_size(10.0)
                                     .foreground(Brush::from(Color::rgb(0x64, 0xD2, 0xFF))),
                             )),

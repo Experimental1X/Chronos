@@ -15,10 +15,9 @@ use windows_reactor::{
 use crate::engine::process;
 use crate::state::{
     AppServices, AutoCloseTabs, AutoPlayPolicy, BrowserConfigData, CrossWindowCommand,
-    ExtensionEntry, MinimumFontSize, NewPageBehavior, NotifyInterval, NotifyWatcher,
-    PageZoomLevel, PopupPolicy, ProfileRecord, START_PAGE_TOKEN, SearchEngine, SettingsPane,
-    SitePermissionPolicy, StartupBehavior, TabOpenBehavior, ThemePreference,
-    discover_extensions_in_dir,
+    ExtensionEntry, MinimumFontSize, NewPageBehavior, NotifyInterval, NotifyWatcher, PageZoomLevel,
+    PopupPolicy, ProfileRecord, START_PAGE_TOKEN, SearchEngine, SettingsPane, SitePermissionPolicy,
+    StartupBehavior, TabOpenBehavior, ThemePreference, discover_extensions_in_dir,
 };
 use crate::tabs::{TabBarMode, ToolbarItemId};
 use crate::vault::{VaultStatus, records::Credential};
@@ -1597,9 +1596,8 @@ impl SettingsWindow {
                 list_rows.push(toggle_setting(
                     name,
                     enabled,
-                    context.callback(move |v| {
-                        SettingsMessage::ToggleExtension(name_owned.clone(), v)
-                    }),
+                    context
+                        .callback(move |v| SettingsMessage::ToggleExtension(name_owned.clone(), v)),
                 ));
             }
         }
@@ -1721,7 +1719,11 @@ impl SettingsWindow {
         stack_cards(vec![setting_card(rows), create_card])
     }
 
-    fn render_notifications(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+    fn render_notifications(
+        &self,
+        cfg: &BrowserConfigData,
+        context: &mut ViewContext<Self>,
+    ) -> View {
         let perm_opts: Vec<&str> = SitePermissionPolicy::ALL
             .iter()
             .map(|p| p.display_name())
