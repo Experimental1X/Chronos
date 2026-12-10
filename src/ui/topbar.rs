@@ -459,44 +459,42 @@ fn build_address_pill(
         .grid_column(0)
         .keyed_children(leading_items);
 
-    let address_center: View = if !model.show_full_url
-        && !model.address_editing
-        && model.has_active_url
-    {
-        Button::new()
-            .min_width(0.0)
-            .min_height(0.0)
-            .height(28.0)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
-            .horizontal_content_alignment(HorizontalAlignment::Left)
-            .vertical_alignment(VerticalAlignment::Center)
-            .style(ButtonStyle::Subtle)
-            .resource_overrides(zero_padding_overrides())
-            .on_click(on_begin_address_edit)
-            .grid_column(1)
-            .content(
-                TextBlock::new()
-                    .text(model.url.clone())
-                    .font_size(13.0)
-                    .max_lines(1)
-                    .text_trimming(TextTrimming::CharacterEllipsis)
-                    .margin(Thickness::new(4.0, 0.0, 4.0, 0.0))
-                    .vertical_alignment(VerticalAlignment::Center),
-            )
-            .into()
-    } else {
-        TextBox::new()
-            .element_ref(address_ref)
-            .text(model.url.clone())
-            .placeholder_text(placeholder)
-            .background(Brush::from(Color::argb(0, 0, 0, 0)))
-            .border_thickness(Thickness::uniform(0.0))
-            .vertical_alignment(VerticalAlignment::Center)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
-            .on_text_changed(on_address_changed)
-            .grid_column(1)
-            .into()
-    };
+    let address_center: View =
+        if !model.show_full_url && !model.address_editing && model.has_active_url {
+            Button::new()
+                .min_width(0.0)
+                .min_height(0.0)
+                .height(28.0)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .horizontal_content_alignment(HorizontalAlignment::Left)
+                .vertical_alignment(VerticalAlignment::Center)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding_overrides())
+                .on_click(on_begin_address_edit)
+                .grid_column(1)
+                .content(
+                    TextBlock::new()
+                        .text(model.url.clone())
+                        .font_size(13.0)
+                        .max_lines(1)
+                        .text_trimming(TextTrimming::CharacterEllipsis)
+                        .margin(Thickness::new(4.0, 0.0, 4.0, 0.0))
+                        .vertical_alignment(VerticalAlignment::Center),
+                )
+                .into()
+        } else {
+            TextBox::new()
+                .element_ref(address_ref)
+                .text(model.url.clone())
+                .placeholder_text(placeholder)
+                .background(Brush::from(Color::argb(0, 0, 0, 0)))
+                .border_thickness(Thickness::uniform(0.0))
+                .vertical_alignment(VerticalAlignment::Center)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .on_text_changed(on_address_changed)
+                .grid_column(1)
+                .into()
+        };
 
     let reload_button = compact_button(38.0, 28.0, true, on_reload)
         .grid_column(2)
