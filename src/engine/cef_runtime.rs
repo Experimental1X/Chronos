@@ -209,7 +209,7 @@ impl CefController {
         let exp_lit = js_string_literal(&format!("{exp_month}/{exp_year}"));
         let cvc_lit = js_string_literal(cvc);
         let script = format!(
-            "(() => {{
+            r#"(() => {{
                 const setVal = (sel, val) => {{
                     if (!val) return;
                     const el = document.querySelector(sel);
@@ -225,7 +225,7 @@ impl CefController {
                 setVal('input[autocomplete="cc-exp-year"],input[name*="exp_year" i],input[name*="expyear" i]', {yy_lit});
                 setVal('input[autocomplete="cc-exp"],input[name*="exp" i]', {exp_lit});
                 setVal('input[autocomplete="cc-csc"],input[name*="cvc" i],input[name*="cvv" i]', {cvc_lit});
-            }})();"
+            }})();"#
         );
         self.inner.execute_script(tab_id, &script);
     }
@@ -292,7 +292,52 @@ impl CefController {
         );
         self.inner.execute_script(tab_id, &script);
     }
+
+    /// Opens a floating in-page Find bar inside `tab_id` (Safari Page Menu -> Find on Page).
+    pub fn open_find_on_page(&self, tab_id: TabId) {
+        self.inner.execute_script(tab_id, FIND_ON_PAGE_JS);
+    }
 }
+
+const FIND_ON_PAGE_JS: &str = r#"(() => {
+    const id = '__chronos_find_bar__';
+    let bar = document.getElementById(id);
+    if (bar) {
+        const inp = bar.querySelector('input');
+        if (inp) { inp.focus(); inp.select(); }
+        return;
+    }
+    bar = document.createElement('div');
+    bar.id = id;
+    bar.style.cssText = 'position:fixed;top:14px;right:16px;z-index:2147483647;display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:12px;background:rgba(28,30,36,0.94);border:1px solid rgba(255,255,255,0.22);box-shadow:0 10px 28px rgba(0,0,0,0.45);font:13px system-ui,sans-serif;color:#fff;backdrop-filter:blur(16px);';
+    const input = document.createElement('input');
+    input.type = 'search';
+    input.placeholder = 'Find on page...';
+    input.style.cssText = 'width:190px;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.1);color:#fff;outline:none;font-size:12px;';
+    const mkBtn = (label, fn) => {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.style.cssText = 'padding:4px 8px;border-radius:6px;border:none;background:rgba(255,255,255,0.14);color:#fff;cursor:pointer;font-size:12px;';
+        b.onclick = fn;
+        return b;
+    };
+    const doFind = (backwards) => {
+        if (!input.value) return;
+        window.find(input.value, false, backwards, true, false, false, false);
+    };
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); doFind(e.shiftKey); }
+        if (e.key === 'Escape') { bar.remove(); }
+    });
+    bar.append(
+        input,
+        mkBtn('Prev', () => doFind(true)),
+        mkBtn('Next', () => doFind(false)),
+        mkBtn('Done', () => bar.remove())
+    );
+    document.body.appendChild(bar);
+    input.focus();
+})();"#;
 
 /// Encodes an arbitrary UTF-8 string safely for inline JavaScript execution.
 pub fn js_string_literal(input: &str) -> String {
