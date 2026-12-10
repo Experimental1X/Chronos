@@ -321,7 +321,8 @@ impl Component for SettingsWindow {
             SettingsMessage::SetSearchEngine(None) => {}
             SettingsMessage::SetStartupBehavior(Some(idx)) => {
                 let behavior = StartupBehavior::from_index(idx);
-                self.services.update_config(|c| c.startup_behavior = behavior);
+                self.services
+                    .update_config(|c| c.startup_behavior = behavior);
                 self.status_message = Some(format!(
                     "Chronos Navi opens with: {}",
                     behavior.display_name()
@@ -330,12 +331,14 @@ impl Component for SettingsWindow {
             SettingsMessage::SetStartupBehavior(None) => {}
             SettingsMessage::SetNewWindowBehavior(Some(idx)) => {
                 let behavior = NewPageBehavior::from_index(idx);
-                self.services.update_config(|c| c.new_window_opens_with = behavior);
+                self.services
+                    .update_config(|c| c.new_window_opens_with = behavior);
             }
             SettingsMessage::SetNewWindowBehavior(None) => {}
             SettingsMessage::SetNewTabBehavior(Some(idx)) => {
                 let behavior = NewPageBehavior::from_index(idx);
-                self.services.update_config(|c| c.new_tab_opens_with = behavior);
+                self.services
+                    .update_config(|c| c.new_tab_opens_with = behavior);
             }
             SettingsMessage::SetNewTabBehavior(None) => {}
             SettingsMessage::HomeUrlDraft(draft) => {
@@ -353,7 +356,8 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::ResetHomeUrl => {
                 self.home_draft = START_PAGE_TOKEN.to_owned();
-                self.services.update_config(|c| c.home_url = START_PAGE_TOKEN.to_owned());
+                self.services
+                    .update_config(|c| c.home_url = START_PAGE_TOKEN.to_owned());
                 self.status_message = Some("Homepage reset to Chronos Navi Start Page.".into());
             }
             SettingsMessage::ToggleAskForEachDownload(v) => {
@@ -370,10 +374,12 @@ impl Component for SettingsWindow {
                 self.status_message = Some(format!("Theme set to {}.", theme.display_name()));
             }
             SettingsMessage::ToggleShowColorInCompact(v) => {
-                self.services.update_config(|c| c.show_color_in_compact_tab_bar = v);
+                self.services
+                    .update_config(|c| c.show_color_in_compact_tab_bar = v);
             }
             SettingsMessage::ToggleAlwaysShowTitles(v) => {
-                self.services.update_config(|c| c.always_show_website_titles = v);
+                self.services
+                    .update_config(|c| c.always_show_website_titles = v);
             }
             SettingsMessage::SetTabBarMode(mode) => {
                 self.services.update_config(|c| c.tab_bar_mode = mode);
@@ -381,15 +387,18 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::SetTabOpenBehavior(Some(idx)) => {
                 let behavior = TabOpenBehavior::from_index(idx);
-                self.services.update_config(|c| c.tab_open_behavior = behavior);
+                self.services
+                    .update_config(|c| c.tab_open_behavior = behavior);
             }
             SettingsMessage::SetTabOpenBehavior(None) => {}
             SettingsMessage::ToggleCtrlClickNewTab(v) => {
-                self.services.update_config(|c| c.ctrl_click_opens_new_tab = v);
+                self.services
+                    .update_config(|c| c.ctrl_click_opens_new_tab = v);
             }
             SettingsMessage::SetAutoCloseTabs(Some(idx)) => {
                 let schedule = AutoCloseTabs::from_index(idx);
-                self.services.update_config(|c| c.auto_close_tabs = schedule);
+                self.services
+                    .update_config(|c| c.auto_close_tabs = schedule);
             }
             SettingsMessage::SetAutoCloseTabs(None) => {}
             SettingsMessage::ToggleToolbarItem(item, enabled) => {
@@ -523,7 +532,8 @@ impl Component for SettingsWindow {
                 self.services.update_config(|c| c.blocker_enabled = v);
             }
             SettingsMessage::TogglePreventCrossSiteTracking(v) => {
-                self.services.update_config(|c| c.prevent_cross_site_tracking = v);
+                self.services
+                    .update_config(|c| c.prevent_cross_site_tracking = v);
             }
             SettingsMessage::ToggleHttpsOnly(v) => {
                 self.services.ledger.set_https_only_enabled(v);
@@ -538,7 +548,8 @@ impl Component for SettingsWindow {
                     Some("Cleared website data and reset Privacy Report counters.".into());
             }
             SettingsMessage::ToggleSearchSuggestions(v) => {
-                self.services.update_config(|c| c.include_search_suggestions = v);
+                self.services
+                    .update_config(|c| c.include_search_suggestions = v);
             }
             SettingsMessage::TogglePreloadTopHit(v) => {
                 self.services.update_config(|c| c.preload_top_hit = v);
@@ -568,17 +579,20 @@ impl Component for SettingsWindow {
             SettingsMessage::SetPageZoom(None) => {}
             SettingsMessage::SetCameraPermission(Some(idx)) => {
                 let policy = SitePermissionPolicy::from_index(idx);
-                self.services.update_config(|c| c.camera_permission = policy);
+                self.services
+                    .update_config(|c| c.camera_permission = policy);
             }
             SettingsMessage::SetCameraPermission(None) => {}
             SettingsMessage::SetMicrophonePermission(Some(idx)) => {
                 let policy = SitePermissionPolicy::from_index(idx);
-                self.services.update_config(|c| c.microphone_permission = policy);
+                self.services
+                    .update_config(|c| c.microphone_permission = policy);
             }
             SettingsMessage::SetMicrophonePermission(None) => {}
             SettingsMessage::SetLocationPermission(Some(idx)) => {
                 let policy = SitePermissionPolicy::from_index(idx);
-                self.services.update_config(|c| c.location_permission = policy);
+                self.services
+                    .update_config(|c| c.location_permission = policy);
             }
             SettingsMessage::SetLocationPermission(None) => {}
             SettingsMessage::ToggleFullUrl(v) => {
@@ -1286,7 +1300,10 @@ impl SettingsWindow {
             .map(|p| p.display_name())
             .collect();
         let popup_opts: Vec<&str> = PopupPolicy::ALL.iter().map(|p| p.display_name()).collect();
-        let zoom_opts: Vec<&str> = PageZoomLevel::ALL.iter().map(|z| z.display_name()).collect();
+        let zoom_opts: Vec<&str> = PageZoomLevel::ALL
+            .iter()
+            .map(|z| z.display_name())
+            .collect();
         let perm_opts: Vec<&str> = SitePermissionPolicy::ALL
             .iter()
             .map(|p| p.display_name())

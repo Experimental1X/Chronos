@@ -533,7 +533,8 @@ impl ChronosNaviApp {
         match self.tabs.close_tab(id) {
             CloseTabOutcome::LastTabClosed => {
                 let new_id = alloc_tab_id();
-                self.tabs.push_created_tab(new_id, START_PAGE_TOKEN.to_owned(), None, true);
+                self.tabs
+                    .push_created_tab(new_id, START_PAGE_TOKEN.to_owned(), None, true);
                 self.active_popover = PopoverKind::None;
                 self.address_editing = false;
                 self.sync_address_from_active();
