@@ -210,12 +210,7 @@ unsafe extern "system" {
         w_param: usize,
         l_param: isize,
     ) -> isize;
-    fn PostMessageW(
-        hwnd: *mut core::ffi::c_void,
-        msg: u32,
-        w_param: usize,
-        l_param: isize,
-    ) -> i32;
+    fn PostMessageW(hwnd: *mut core::ffi::c_void, msg: u32, w_param: usize, l_param: isize) -> i32;
     fn SetWindowPos(
         window: *mut core::ffi::c_void,
         insert_after: *mut core::ffi::c_void,

@@ -99,15 +99,15 @@ impl HitTestRegion {
     /// Converts this region into its Win32 `HT*` return code.
     pub fn to_win32_ht(self) -> isize {
         match self {
-            Self::Client => 1, // HTCLIENT
-            Self::Caption => 2, // HTCAPTION
-            Self::ResizeLeft => 10, // HTLEFT
-            Self::ResizeRight => 11, // HTRIGHT
-            Self::ResizeTop => 12, // HTTOP
-            Self::ResizeTopLeft => 13, // HTTOPLEFT
-            Self::ResizeTopRight => 14, // HTTOPRIGHT
-            Self::ResizeBottom => 15, // HTBOTTOM
-            Self::ResizeBottomLeft => 16, // HTBOTTOMLEFT
+            Self::Client => 1,             // HTCLIENT
+            Self::Caption => 2,            // HTCAPTION
+            Self::ResizeLeft => 10,        // HTLEFT
+            Self::ResizeRight => 11,       // HTRIGHT
+            Self::ResizeTop => 12,         // HTTOP
+            Self::ResizeTopLeft => 13,     // HTTOPLEFT
+            Self::ResizeTopRight => 14,    // HTTOPRIGHT
+            Self::ResizeBottom => 15,      // HTBOTTOM
+            Self::ResizeBottomLeft => 16,  // HTBOTTOMLEFT
             Self::ResizeBottomRight => 17, // HTBOTTOMRIGHT
         }
     }
