@@ -599,7 +599,7 @@ mod tests {
         assert_eq!(
             blocker.evaluate(
                 "https://connect.facebook.net/sdk.js",
-                "https://www.facebook.com/"
+                "https://www.facebook.net/"
             ),
             BlockDecision::Allow
         );
