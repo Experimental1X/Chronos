@@ -429,8 +429,8 @@ fn build_compact_strip(
                     .children((dot_view, label)),
             );
 
-        let close_btn = compact_button(38.0, 26.0, true, tab.on_close)
-            .content(centered_icon("\u{E711}"));
+        let close_btn =
+            compact_button(38.0, 26.0, true, tab.on_close).content(centered_icon("\u{E711}"));
 
         let pill = Border::new()
             .height(32.0)
