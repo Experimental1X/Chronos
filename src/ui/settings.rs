@@ -868,8 +868,10 @@ impl Component for SettingsWindow {
                 let lang = TranslationLanguage::from_index(idx);
                 self.services
                     .update_config(|c| c.translation_target_lang = lang);
-                self.status_message =
-                    Some(format!("Translation target set to {}.", lang.display_name()));
+                self.status_message = Some(format!(
+                    "Translation target set to {}.",
+                    lang.display_name()
+                ));
             }
             SettingsMessage::SetTranslationLanguage(None) => {}
             SettingsMessage::TabSyncFolderDraft(v) => {
@@ -1031,10 +1033,8 @@ impl Component for SettingsWindow {
                     Ok(alias) => {
                         let _ = host::copy_text_to_clipboard(&alias.alias);
                         self.alias_site_draft.clear();
-                        self.status_message = Some(format!(
-                            "Generated & copied local alias: {}",
-                            alias.alias
-                        ));
+                        self.status_message =
+                            Some(format!("Generated & copied local alias: {}", alias.alias));
                     }
                     Err(err) => {
                         self.status_message = Some(format!("Alias generator error: {err}"));
@@ -1592,7 +1592,12 @@ impl SettingsWindow {
                 .into(),
         ]);
 
-        stack_cards(vec![layout_card, behavior_card, tab_sync_card, toolbar_card])
+        stack_cards(vec![
+            layout_card,
+            behavior_card,
+            tab_sync_card,
+            toolbar_card,
+        ])
     }
 
     fn render_autofill(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
@@ -1801,7 +1806,11 @@ impl SettingsWindow {
                 let mut pk_rows: Vec<View> = vec![
                     section_title("WebAuthn & Windows Hello Passkeys"),
                     Grid::new()
-                        .columns([GridLength::Star(1.0), GridLength::Star(1.0), GridLength::Auto])
+                        .columns([
+                            GridLength::Star(1.0),
+                            GridLength::Star(1.0),
+                            GridLength::Auto,
+                        ])
                         .column_spacing(8.0)
                         .children((
                             TextBox::new()
@@ -1866,9 +1875,11 @@ impl SettingsWindow {
                                             Button::new()
                                                 .height(26.0)
                                                 .grid_column(1)
-                                                .on_click(context.message(
-                                                    SettingsMessage::DeletePasskey(pk_id),
-                                                ))
+                                                .on_click(
+                                                    context.message(
+                                                        SettingsMessage::DeletePasskey(pk_id),
+                                                    ),
+                                                )
                                                 .content(
                                                     TextBlock::new().text("Delete").font_size(11.0),
                                                 ),
@@ -2031,7 +2042,11 @@ impl SettingsWindow {
                         .text_wrapping(TextWrapping::Wrap)
                         .into(),
                     Grid::new()
-                        .columns([GridLength::Star(1.2), GridLength::Star(1.0), GridLength::Auto])
+                        .columns([
+                            GridLength::Star(1.2),
+                            GridLength::Star(1.0),
+                            GridLength::Auto,
+                        ])
                         .column_spacing(8.0)
                         .children((
                             TextBox::new()
@@ -2099,9 +2114,11 @@ impl SettingsWindow {
                                             Button::new()
                                                 .height(26.0)
                                                 .grid_column(1)
-                                                .on_click(context.message(
-                                                    SettingsMessage::CopyAlias(copy_addr),
-                                                ))
+                                                .on_click(
+                                                    context.message(
+                                                        SettingsMessage::CopyAlias(copy_addr),
+                                                    ),
+                                                )
                                                 .content(
                                                     TextBlock::new().text("Copy").font_size(11.0),
                                                 ),

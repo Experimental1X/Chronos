@@ -57,6 +57,7 @@ pub struct PageMenuPopoverModel {
     pub on_toggle_zapper: Callback<()>,
     pub translation_target_label: String,
     pub on_translate_page: Callback<()>,
+    pub on_find_on_page: Callback<()>,
     pub on_restore_hidden: Callback<()>,
     pub on_website_settings: Callback<()>,
     pub on_close: Callback<()>,
@@ -146,6 +147,9 @@ pub struct ActionsPopoverModel {
     pub on_new_tab: Callback<()>,
     pub on_duplicate_tab: Callback<()>,
     pub on_new_private_window: Callback<()>,
+    pub on_open_history: Callback<()>,
+    pub on_open_bookmarks: Callback<()>,
+    pub on_open_downloads: Callback<()>,
     pub on_toggle_tab_mode: Callback<()>,
     pub on_toggle_split_view: Callback<()>,
     pub on_open_settings: Callback<()>,
@@ -398,7 +402,10 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
                                                 .font_size(12.0)
                                                 .font_weight(FontWeight::SEMI_BOLD),
                                             TextBlock::new()
-                                                .text(format!("{}  ·  {}", card.masked, card.expiry))
+                                                .text(format!(
+                                                    "{}  ·  {}",
+                                                    card.masked, card.expiry
+                                                ))
                                                 .font_size(10.0)
                                                 .foreground(Brush::from(Color::argb(
                                                     0x99, 0xFF, 0xFF, 0xFF,
@@ -535,11 +542,12 @@ pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
             &format!("Translate Page (to {})", model.translation_target_label),
             model.on_translate_page,
         ),
+        action_btn("Find on Page", model.on_find_on_page),
         action_btn("Restore Hidden Items", model.on_restore_hidden),
         action_btn("Website Settings...", model.on_website_settings),
     ];
 
-    wrap_popover_card_with_width(rows, HorizontalAlignment::Left, 340.0)
+    wrap_popover_card_with_width(rows, HorizontalAlignment::Right, 340.0)
 }
 
 pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
@@ -731,9 +739,15 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
         );
     }
 
-    rows.push(accent_action_btn("Windows Native Share", model.on_native_share));
+    rows.push(accent_action_btn(
+        "Windows Native Share",
+        model.on_native_share,
+    ));
     rows.push(action_btn("Copy Page Link", model.on_copy_link));
-    rows.push(action_btn("Save .url Shortcut to Downloads", model.on_save_shortcut));
+    rows.push(action_btn(
+        "Save .url Shortcut to Downloads",
+        model.on_save_shortcut,
+    ));
 
     if let Some(notice) = model.status_notice {
         rows.push(
@@ -815,12 +829,19 @@ fn render_offline_qr_card(payload: &str) -> Option<View> {
 pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
     let _ = model.engine_connected;
     let mut rows: Vec<View> = vec![
-        popover_header("Page & Window Menu", "", model.on_close),
+        popover_header("Browser Menu", "", model.on_close),
         action_btn("New Tab (Ctrl+T)", model.on_new_tab),
-        action_btn("Duplicate Active Tab", model.on_duplicate_tab),
         action_btn(
             "New Private Window (Ctrl+Shift+N)",
             model.on_new_private_window,
+        ),
+        action_btn("Duplicate Active Tab", model.on_duplicate_tab),
+        action_btn("History", model.on_open_history),
+        action_btn("Bookmarks", model.on_open_bookmarks),
+        action_btn("Downloads", model.on_open_downloads),
+        action_btn(
+            "Toggle Split View (Ctrl+Shift+S)",
+            model.on_toggle_split_view,
         ),
         action_btn(
             &format!(
@@ -828,10 +849,6 @@ pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
                 model.tab_bar_mode.label()
             ),
             model.on_toggle_tab_mode,
-        ),
-        action_btn(
-            "Toggle Split View (Ctrl+Shift+S)",
-            model.on_toggle_split_view,
         ),
         action_btn("Open Start Page", model.on_open_start_page),
         action_btn("Inspect Element (DevTools)", model.on_open_devtools),

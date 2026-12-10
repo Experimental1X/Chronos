@@ -129,6 +129,10 @@ pub enum Message {
     ToggleDistractionZapper,
     RestoreHiddenItems,
     TranslateActivePage,
+    FindOnPage,
+    OpenHistoryPanel,
+    OpenBookmarksPanel,
+    OpenDownloadsFolder,
     AutofillPaymentCard {
         cardholder: String,
         number: String,
@@ -165,13 +169,20 @@ pub enum Message {
     VaultNewPassDraft(String),
     VaultSaveCredential,
     VaultLock,
-    AutofillCredential { username: String, password: String },
+    AutofillCredential {
+        username: String,
+        password: String,
+    },
     WindowMinimize,
     WindowMaximizeRestore,
     WindowClose,
     Shortcut(ShortcutAction),
     WindowResized(WindowSize),
-    ViewportMetrics { width: f64, height: f64, scale: f64 },
+    ViewportMetrics {
+        width: f64,
+        height: f64,
+        scale: f64,
+    },
     EngineEvents(Vec<EngineEvent>),
     ExternalSync,
 }
@@ -245,8 +256,9 @@ impl ChronosNaviApp {
         let popover_px = (self.active_popover.drawer_width() * scale).round() as i32;
         let (left_inset_px, right_inset_px) = match self.active_popover {
             PopoverKind::None => (sidebar_px, 0),
-            PopoverKind::PrivacyReport | PopoverKind::PageMenu => (sidebar_px + popover_px, 0),
-            PopoverKind::VaultQuick
+            PopoverKind::PrivacyReport => (sidebar_px + popover_px, 0),
+            PopoverKind::PageMenu
+            | PopoverKind::VaultQuick
             | PopoverKind::TabOverview
             | PopoverKind::ShareHandoff
             | PopoverKind::ActionsAndCustomize => (sidebar_px, popover_px),
@@ -1048,6 +1060,26 @@ impl Component for ChronosNaviApp {
                 self.active_popover = PopoverKind::None;
                 self.sync_viewports(context);
             }
+            Message::FindOnPage => {
+                let active_id = self.tabs.active_tab_id();
+                self.cef.open_find_on_page(active_id);
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+            }
+            Message::OpenHistoryPanel | Message::OpenBookmarksPanel => {
+                self.sidebar_visible = true;
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+            }
+            Message::OpenDownloadsFolder => {
+                let cfg = self.services.snapshot_config();
+                let _ = std::fs::create_dir_all(&cfg.download_dir);
+                let _ = std::process::Command::new("explorer")
+                    .arg(&cfg.download_dir)
+                    .spawn();
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+            }
             Message::AutofillPaymentCard {
                 cardholder,
                 number,
@@ -1497,6 +1529,7 @@ impl ChronosNaviApp {
                     on_toggle_zapper: context.message(Message::ToggleDistractionZapper),
                     translation_target_label: cfg.translation_target_lang.display_name().to_owned(),
                     on_translate_page: context.message(Message::TranslateActivePage),
+                    on_find_on_page: context.message(Message::FindOnPage),
                     on_restore_hidden: context.message(Message::RestoreHiddenItems),
                     on_website_settings: context
                         .message(Message::OpenSettings(SettingsPane::Websites)),
