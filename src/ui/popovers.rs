@@ -603,7 +603,6 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
                 .text(model.search_query)
                 .placeholder_text("Search Tabs")
                 .height(32.0)
-                .font_size(12.5)
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .vertical_alignment(VerticalAlignment::Center)
                 .on_text_changed(model.on_search_changed),
@@ -644,9 +643,10 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
     let usable_w = (model.viewport_width_dips - 64.0).max(260.0);
     let cols = ((usable_w + 18.0) / 278.0).floor().clamp(1.0, 5.0) as usize;
 
-    let mut grid_rows: Vec<View> = Vec::new();
+    let mut grid_rows: Vec<(Key, View)> = Vec::new();
     if model.tabs.is_empty() {
-        grid_rows.push(
+        grid_rows.push((
+            Key::from(0usize),
             Border::new()
                 .corner_radius(CornerRadius::uniform(12.0))
                 .background(Brush::from(Color::argb(0x18, 0xFF, 0xFF, 0xFF)))
@@ -661,14 +661,15 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
                         .foreground(Brush::from(Color::argb(0xB8, 0xFF, 0xFF, 0xFF))),
                 )
                 .into(),
-        );
+        ));
     } else {
         let mut iter = model.tabs.into_iter();
+        let mut row_idx = 0usize;
         loop {
-            let mut row_cards: Vec<View> = Vec::with_capacity(cols);
-            for _ in 0..cols {
+            let mut row_cards: Vec<(Key, View)> = Vec::with_capacity(cols);
+            for col_idx in 0..cols {
                 if let Some(card) = iter.next() {
-                    row_cards.push(tab_overview_card(card));
+                    row_cards.push((Key::from(col_idx), tab_overview_card(card)));
                 } else {
                     break;
                 }
@@ -676,13 +677,14 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
             if row_cards.is_empty() {
                 break;
             }
-            grid_rows.push(
+            grid_rows.push((
+                Key::from(row_idx),
                 StackPanel::new()
                     .orientation(Orientation::Horizontal)
                     .spacing(18.0)
-                    .children(row_cards)
-                    .into(),
-            );
+                    .keyed_children(row_cards),
+            ));
+            row_idx += 1;
         }
     }
 
@@ -690,8 +692,8 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .orientation(Orientation::Vertical)
         .spacing(18.0)
         .horizontal_alignment(HorizontalAlignment::Center)
-        .padding(Thickness::new(0.0, 8.0, 0.0, 24.0))
-        .children(grid_rows);
+        .margin(Thickness::new(0.0, 8.0, 0.0, 24.0))
+        .keyed_children(grid_rows);
 
     let scroll = ScrollViewer::new()
         .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
@@ -740,19 +742,10 @@ fn tab_overview_card(tab: TabOverviewCard) -> View {
         "M 8,1.5 A 6.5,6.5 0 1 0 8,14.5 A 6.5,6.5 0 1 0 8,1.5 Z M 2,8 L 14,8 M 8,1.8 C 9.8,4 9.8,12 8,14.2 M 8,1.8 C 6.2,4 6.2,12 8,14.2"
     };
 
-    let favicon_tint = if tab.is_active {
-        Color::rgb(0x5A, 0xAD, 0xFF)
-    } else if tab.is_private {
-        Color::rgb(0xC2, 0x99, 0xFF)
-    } else {
-        Color::argb(0xCC, 0xFF, 0xFF, 0xFF)
-    };
-
     let favicon = PathIcon::new()
         .data(favicon_glyph)
         .width(13.0)
         .height(13.0)
-        .foreground(Brush::from(favicon_tint))
         .vertical_alignment(VerticalAlignment::Center)
         .grid_column(0);
 
