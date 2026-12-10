@@ -411,10 +411,11 @@ impl ChronosNaviApp {
                 } else {
                     url
                 };
+                let is_private = self.tabs.is_private_window();
                 if let Some(tab) = self.tabs.tab_by_id_mut(tab_id) {
                     tab.url = normalized.clone();
                     if normalized == START_PAGE_TOKEN && tab.title.is_empty() {
-                        tab.title = if self.tabs.is_private_window() {
+                        tab.title = if is_private {
                             "Private Browsing".to_owned()
                         } else {
                             "Start Page".to_owned()
@@ -1299,7 +1300,23 @@ impl ChronosNaviApp {
                     .tabs
                     .active_tab()
                     .is_some_and(|t| t.cef_window.is_some());
-                let c_toggle = context.sender();
+                let toolbar_toggles = [
+                    (ToolbarItemId::Sidebar, "Show Sidebar Button"),
+                    (ToolbarItemId::PrivacyShield, "Show Privacy Shield"),
+                    (ToolbarItemId::SplitView, "Show Split View Button"),
+                    (ToolbarItemId::ReaderMode, "Show Reader Mode Button"),
+                    (ToolbarItemId::Pip, "Show Picture-in-Picture Button"),
+                    (ToolbarItemId::PasswordVault, "Show Passwords Vault Button"),
+                ]
+                .into_iter()
+                .map(|(id, label)| {
+                    (
+                        id,
+                        label,
+                        context.callback(move |v| Message::ToggleToolbarItem(id, v)),
+                    )
+                })
+                .collect();
                 ui::popovers::build_actions_customize(ui::popovers::ActionsPopoverModel {
                     engine_connected: any_connected,
                     tab_bar_mode: cfg.tab_bar_mode,
@@ -1316,12 +1333,7 @@ impl ChronosNaviApp {
                         .message(Message::NavigateActive(START_PAGE_TOKEN.into())),
                     on_open_youtube: context
                         .message(Message::NavigateActive("https://www.youtube.com".into())),
-                    on_toggle_toolbar_item: Box::new(move |id| {
-                        let s = c_toggle.clone();
-                        windows_reactor::Callback::from(move |v| {
-                            let _ = s.send(Message::ToggleToolbarItem(id, v));
-                        })
-                    }),
+                    toolbar_toggles,
                     on_reset_toolbar: context.message(Message::ResetToolbar),
                     on_close: context.message(Message::DismissOverlay),
                 })

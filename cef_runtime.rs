@@ -1,0 +1,1305 @@
+//! Multi-tab, privacy-hardened Chromium Embedded Framework (CEF) runtime integration
+//! for Chronos Navi.
+//!
+//! Uses `tauri-apps/cef-rs` (`multi_threaded_message_loop = 1`) hosting Alloy-style
+//! Chromium child `HWND`s inside normal and Private Browsing WinUI 3 windows, with
+//! EasyList/EasyPrivacy filtering, HTTPS-Only request upgrading, Split View sizing,
+//! Reader Mode / Picture-in-Picture / Autofill JS bridges, and global shortcuts.
+
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+
+use crate::app::Options;
+use crate::error::{AppError, AppResult};
+use crate::privacy::{PrivacyBlocker, PrivacyLedger};
+use crate::tabs::TabId;
+use crate::window::{NativeWindow, ShortcutAction};
+
+/// Logical browser window identifier inside CEF event routing.
+pub type WindowId = u64;
+
+/// Events emitted by CEF threads and delivered to owning browser windows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EngineEvent {
+    /// A tab's Chromium child `HWND` was created and attached.
+    TabCreated { tab_id: TabId, hwnd: NativeWindow },
+    /// A tab's main frame URL changed.
+    AddressChanged { tab_id: TabId, url: String },
+    /// A tab's document title changed.
+    TitleChanged { tab_id: TabId, title: String },
+    /// Navigation loading state and history stack availability changed.
+    LoadingStateChanged {
+        tab_id: TabId,
+        is_loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+    },
+    /// A link or popup requested a new tab inside the same window.
+    OpenTabRequested { url: String },
+    /// Apple-cloud authentication URL was blocked by offline vault policy.
+    AppleCloudBlocked { tab_id: TabId, url: String },
+    /// A global Safari keyboard shortcut was pressed while CEF held focus.
+    Shortcut { action: ShortcutAction },
+}
+
+/// Physical pixel bounds for an embedded browser child `HWND`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChildBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Thread-safe handle shared across all Chronos Navi browser windows.
+pub struct CefController {
+    inner: Arc<imp::CefShared>,
+}
+
+impl CefController {
+    /// Registers a browser window event channel and returns `(window_id, rx)`.
+    pub fn register_window(&self) -> (WindowId, Receiver<EngineEvent>) {
+        self.inner.register_window()
+    }
+
+    /// Unregisters a closing window and requests closure of any remaining tabs.
+    pub fn unregister_window(&self, window_id: WindowId) {
+        self.inner.unregister_window(window_id);
+    }
+
+    /// Spawns or attaches the Chromium browser for `(window_id, tab_id)`.
+    pub fn ensure_tab(
+        &self,
+        window_id: WindowId,
+        tab_id: TabId,
+        parent: NativeWindow,
+        bounds: ChildBounds,
+        initial_url: &str,
+        is_private: bool,
+    ) {
+        self.inner
+            .ensure_tab(window_id, tab_id, parent, bounds, initial_url, is_private);
+    }
+
+    /// Atomically positions visible tabs (single or Split View) and hides all others
+    /// belonging to `window_id`. When `overlay_open` is true, every tab HWND is hidden.
+    pub fn sync_window_viewports(
+        &self,
+        window_id: WindowId,
+        parent: NativeWindow,
+        visible_specs: &[(TabId, ChildBounds)],
+        overlay_open: bool,
+    ) {
+        self.inner
+            .sync_window_viewports(window_id, parent, visible_specs, overlay_open);
+    }
+
+    /// Closes a single tab's underlying CEF browser instance.
+    pub fn close_tab(&self, tab_id: TabId) {
+        self.inner.close_tab(tab_id);
+    }
+
+    /// Navigates `tab_id` to `url`.
+    pub fn navigate(&self, tab_id: TabId, url: &str) {
+        self.inner.navigate(tab_id, url);
+    }
+
+    /// Navigates back in `tab_id`.
+    pub fn go_back(&self, tab_id: TabId) {
+        self.inner.go_back(tab_id);
+    }
+
+    /// Navigates forward in `tab_id`.
+    pub fn go_forward(&self, tab_id: TabId) {
+        self.inner.go_forward(tab_id);
+    }
+
+    /// Reloads `tab_id`, or cancels load if `stop` is true.
+    pub fn reload_or_stop(&self, tab_id: TabId, stop: bool) {
+        self.inner.reload_or_stop(tab_id, stop);
+    }
+
+    /// Toggles Safari-style Reader Mode typography overlay on `tab_id`.
+    pub fn set_reader_mode(&self, tab_id: TabId, enable: bool) {
+        self.inner.execute_script(
+            tab_id,
+            if enable {
+                READER_MODE_ENABLE_JS
+            } else {
+                READER_MODE_DISABLE_JS
+            },
+        );
+    }
+
+    /// Toggles Picture-in-Picture on the active HTML5 `<video>` element in `tab_id`.
+    pub fn toggle_picture_in_picture(&self, tab_id: TabId) {
+        self.inner.execute_script(tab_id, PIP_TOGGLE_JS);
+    }
+
+    /// Autofills username and password fields in `tab_id` using safe string literals.
+    pub fn autofill_credentials(&self, tab_id: TabId, username: &str, password: &str) {
+        let user_lit = js_string_literal(username);
+        let pass_lit = js_string_literal(password);
+        let script = format!(
+            "(() => {{
+                const u = {user_lit};
+                const p = {pass_lit};
+                const pwInputs = Array.from(document.querySelectorAll('input[type=\"password\"]'));
+                const userInputs = Array.from(document.querySelectorAll(
+                    'input[type=\"email\"],input[type=\"text\"],input[name*=\"user\" i],input[name*=\"login\" i]'
+                )).filter(el => el.offsetParent !== null);
+                const setVal = (el, val) => {{
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+                    if (setter) setter.call(el, val); else el.value = val;
+                    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                }};
+                if (userInputs.length > 0 && u) setVal(userInputs[0], u);
+                if (pwInputs.length > 0 && p) setVal(pwInputs[0], p);
+            }})();"
+        );
+        self.inner.execute_script(tab_id, &script);
+    }
+
+    /// Opens Chromium DevTools inspector for `tab_id`.
+    pub fn show_dev_tools(&self, tab_id: TabId) {
+        self.inner.show_dev_tools(tab_id);
+    }
+}
+
+/// Encodes an arbitrary UTF-8 string safely for inline JavaScript execution.
+pub fn js_string_literal(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 2);
+    out.push('"');
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+const READER_MODE_ENABLE_JS: &str = r#"(() => {
+    if (document.getElementById('__chronos_reader_overlay')) return;
+    const src = document.querySelector('article, main, [role="main"]') || document.body;
+    if (!src) return;
+    const title = document.title || location.hostname;
+    const overlay = document.createElement('div');
+    overlay.id = '__chronos_reader_overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow:auto;' +
+        'background:#fbf7ef;color:#1c1917;padding:56px 24px 96px;' +
+        'font-family:"Georgia","Times New Roman",serif;font-size:19px;line-height:1.72;';
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'max-width:700px;margin:0 auto;';
+    const h = document.createElement('h1');
+    h.textContent = title;
+    h.style.cssText = 'font-size:34px;line-height:1.25;margin-bottom:24px;font-weight:700;';
+    const body = document.createElement('div');
+    const blocks = src.querySelectorAll('h1,h2,h3,p,blockquote,pre,li');
+    if (blocks.length > 0) {
+        blocks.forEach(n => {
+            const t = (n.innerText || '').trim();
+            if (t.length > 2) {
+                const p = document.createElement(n.tagName === 'PRE' ? 'pre' : 'p');
+                p.textContent = t;
+                p.style.cssText = 'margin:0 0 16px;';
+                body.appendChild(p);
+            }
+        });
+    } else {
+        const p = document.createElement('p');
+        p.textContent = src.innerText || '';
+        body.appendChild(p);
+    }
+    wrap.appendChild(h);
+    wrap.appendChild(body);
+    overlay.appendChild(wrap);
+    document.body.appendChild(overlay);
+})();"#;
+
+const READER_MODE_DISABLE_JS: &str = r#"(() => {
+    const el = document.getElementById('__chronos_reader_overlay');
+    if (el) el.remove();
+})();"#;
+
+const PIP_TOGGLE_JS: &str = r#"(() => {
+    if (document.pictureInPictureElement) {
+        document.exitPictureInPicture().catch(() => {});
+        return;
+    }
+    const videos = Array.from(document.querySelectorAll('video'))
+        .filter(v => v.readyState >= 1 || v.src || v.currentSrc);
+    if (videos.length > 0 && videos[0].requestPictureInPicture) {
+        videos[0].requestPictureInPicture().catch(() => {});
+    }
+})();"#;
+
+#[cfg(feature = "engine-chromium")]
+mod imp {
+    use std::collections::HashMap;
+    use std::sync::Condvar;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    use cef::*;
+
+    use super::*;
+    use crate::engine::process;
+    use crate::privacy::BlockDecision;
+    use crate::vault::policy::{self, GuardDecision};
+    use crate::window::host::{
+        classify_shortcut, prepare_host_window_multi, set_child_bounds, set_child_visible,
+    };
+
+    const EVENTFLAG_SHIFT_DOWN: u32 = 1 << 1;
+    const EVENTFLAG_CONTROL_DOWN: u32 = 1 << 2;
+    const EVENTFLAG_ALT_DOWN: u32 = 1 << 3;
+
+    struct PendingTab {
+        window_id: WindowId,
+        tab_id: TabId,
+        parent: NativeWindow,
+        bounds: ChildBounds,
+        url: String,
+        is_private: bool,
+    }
+
+    struct ManagedBrowser {
+        window_id: WindowId,
+        parent: NativeWindow,
+        bounds: ChildBounds,
+        visible: bool,
+        is_private: bool,
+        browser: Option<Browser>,
+        hwnd: Option<NativeWindow>,
+        url: String,
+    }
+
+    struct CefState {
+        context_ready: bool,
+        browsers: HashMap<TabId, ManagedBrowser>,
+        pending: Vec<PendingTab>,
+        visible_by_window: HashMap<WindowId, (NativeWindow, Vec<(TabId, ChildBounds)>, bool)>,
+        private_contexts: HashMap<WindowId, RequestContext>,
+    }
+
+    pub(super) struct CefShared {
+        state: Mutex<CefState>,
+        cv: Condvar,
+        listeners: Mutex<HashMap<WindowId, Sender<EngineEvent>>>,
+        next_window_id: AtomicU64,
+        blocker: Arc<PrivacyBlocker>,
+        ledger: Arc<PrivacyLedger>,
+    }
+
+    impl CefShared {
+        fn new(blocker: Arc<PrivacyBlocker>, ledger: Arc<PrivacyLedger>) -> Arc<Self> {
+            Arc::new(Self {
+                state: Mutex::new(CefState {
+                    context_ready: false,
+                    browsers: HashMap::new(),
+                    pending: Vec::new(),
+                    visible_by_window: HashMap::new(),
+                    private_contexts: HashMap::new(),
+                }),
+                cv: Condvar::new(),
+                listeners: Mutex::new(HashMap::new()),
+                next_window_id: AtomicU64::new(1),
+                blocker,
+                ledger,
+            })
+        }
+
+        pub(super) fn register_window(&self) -> (WindowId, Receiver<EngineEvent>) {
+            let id = self.next_window_id.fetch_add(1, Ordering::Relaxed);
+            let (tx, rx) = mpsc::channel();
+            if let Ok(mut guard) = self.listeners.lock() {
+                guard.insert(id, tx);
+            }
+            (id, rx)
+        }
+
+        pub(super) fn unregister_window(self: &Arc<Self>, window_id: WindowId) {
+            if let Ok(mut listeners) = self.listeners.lock() {
+                listeners.remove(&window_id);
+            }
+            let to_close: Vec<Browser> = {
+                let mut guard = self.state.lock().expect("cef state lock");
+                guard.visible_by_window.remove(&window_id);
+                guard.private_contexts.remove(&window_id);
+                guard.pending.retain(|p| p.window_id != window_id);
+                guard
+                    .browsers
+                    .values()
+                    .filter(|b| b.window_id == window_id)
+                    .filter_map(|b| b.browser.clone())
+                    .collect()
+            };
+            if !to_close.is_empty() {
+                let mut task = CloseBrowsersTask::new(to_close);
+                post_task(ThreadId::UI, Some(&mut task));
+            }
+        }
+
+        fn emit(&self, window_id: WindowId, event: EngineEvent) {
+            if let Ok(guard) = self.listeners.lock()
+                && let Some(tx) = guard.get(&window_id)
+            {
+                let _ = tx.send(event);
+            }
+        }
+
+        fn tab_url(&self, tab_id: TabId) -> String {
+            self.state
+                .lock()
+                .ok()
+                .and_then(|g| g.browsers.get(&tab_id).map(|b| b.url.clone()))
+                .unwrap_or_default()
+        }
+
+        fn mark_context_ready(self: &Arc<Self>) {
+            let pending = {
+                let mut guard = self.state.lock().expect("cef state lock");
+                guard.context_ready = true;
+                std::mem::take(&mut guard.pending)
+            };
+            for req in pending {
+                self.create_browser_on_ui(req);
+            }
+        }
+
+        fn create_browser_on_ui(self: &Arc<Self>, req: PendingTab) {
+            prepare_host_window_multi(req.parent, &[], true);
+            let parent = cef::sys::HWND(req.parent.as_raw().cast());
+            let bounds = cef::Rect {
+                x: req.bounds.x,
+                y: req.bounds.y,
+                width: req.bounds.width.max(1),
+                height: req.bounds.height.max(1),
+            };
+            let window_info = WindowInfo {
+                runtime_style: cef::sys::cef_runtime_style_t::CEF_RUNTIME_STYLE_ALLOY.into(),
+                ..Default::default()
+            }
+            .set_as_child(parent, &bounds);
+
+            let browser_settings = BrowserSettings {
+                background_color: 0xFF16_171D,
+                ..Default::default()
+            };
+
+            let mut private_ctx = if req.is_private {
+                let mut guard = self.state.lock().expect("cef state lock");
+                let existing = guard.private_contexts.get(&req.window_id).cloned();
+                if let Some(ctx) = existing {
+                    Some(ctx)
+                } else {
+                    let ctx_settings = RequestContextSettings {
+                        persist_session_cookies: 0,
+                        ..Default::default()
+                    };
+                    let created = request_context_create_context(Some(&ctx_settings), None);
+                    if let Some(ref c) = created {
+                        guard.private_contexts.insert(req.window_id, c.clone());
+                    }
+                    created
+                }
+            } else {
+                None
+            };
+
+            let mut client = ChronosClient::new(Arc::clone(self), req.window_id, req.tab_id);
+            let url = CefString::from(req.url.as_str());
+            browser_host_create_browser(
+                Some(&window_info),
+                Some(&mut client),
+                Some(&url),
+                Some(&browser_settings),
+                None,
+                private_ctx.as_mut(),
+            );
+        }
+
+        fn sync_window_on_ui(&self, window_id: WindowId) {
+            let (parent, specs, overlay_open, tabs_snapshot) = {
+                let mut guard = self.state.lock().expect("cef state lock");
+                let Some((parent, specs, overlay_open)) =
+                    guard.visible_by_window.get(&window_id).cloned()
+                else {
+                    return;
+                };
+                for (tab_id, entry) in &mut guard.browsers {
+                    if entry.window_id != window_id {
+                        continue;
+                    }
+                    if let Some((_, b)) = specs.iter().find(|(id, _)| id == tab_id) {
+                        entry.bounds = *b;
+                        entry.visible = !overlay_open;
+                    } else {
+                        entry.visible = false;
+                    }
+                    entry.parent = parent;
+                }
+                let list: Vec<(TabId, Option<Browser>, ChildBounds, bool)> = guard
+                    .browsers
+                    .iter()
+                    .filter(|(_, e)| e.window_id == window_id)
+                    .map(|(&id, e)| (id, e.browser.clone(), e.bounds, e.visible))
+                    .collect();
+                (parent, specs, overlay_open, list)
+            };
+
+            let active_cefs: Vec<NativeWindow> = tabs_snapshot
+                .iter()
+                .filter(|(id, _, _, vis)| *vis && specs.iter().any(|(s, _)| s == id))
+                .filter_map(|(_, b, _, _)| {
+                    b.as_ref()
+                        .and_then(|br| br.host())
+                        .map(|h| unsafe { NativeWindow::from_raw(h.window_handle().0.cast()) })
+                })
+                .filter(|w| w.is_valid())
+                .collect();
+
+            for (id, browser_opt, bounds, visible) in tabs_snapshot {
+                let Some(browser) = browser_opt else {
+                    continue;
+                };
+                let Some(host) = browser.host() else {
+                    continue;
+                };
+                let hwnd = unsafe { NativeWindow::from_raw(host.window_handle().0.cast()) };
+                if !hwnd.is_valid() {
+                    continue;
+                }
+                if visible
+                    && !overlay_open
+                    && let Some((_, spec)) = specs.iter().find(|(s, _)| *s == id)
+                {
+                    set_child_bounds(
+                        hwnd,
+                        parent,
+                        spec.x,
+                        spec.y,
+                        spec.width.max(1),
+                        spec.height.max(1),
+                        true,
+                        &active_cefs,
+                    );
+                    host.was_resized();
+                } else {
+                    let _ = bounds;
+                    set_child_visible(hwnd, false);
+                }
+            }
+        }
+
+        pub(super) fn ensure_tab(
+            self: &Arc<Self>,
+            window_id: WindowId,
+            tab_id: TabId,
+            parent: NativeWindow,
+            bounds: ChildBounds,
+            initial_url: &str,
+            is_private: bool,
+        ) {
+            if !parent.is_valid() {
+                return;
+            }
+            prepare_host_window_multi(parent, &[], false);
+
+            let mut guard = self.state.lock().expect("cef state lock");
+            if guard.browsers.contains_key(&tab_id) {
+                return;
+            }
+            guard.browsers.insert(
+                tab_id,
+                ManagedBrowser {
+                    window_id,
+                    parent,
+                    bounds,
+                    visible: true,
+                    is_private,
+                    browser: None,
+                    hwnd: None,
+                    url: initial_url.to_owned(),
+                },
+            );
+
+            let req = PendingTab {
+                window_id,
+                tab_id,
+                parent,
+                bounds,
+                url: initial_url.to_owned(),
+                is_private,
+            };
+
+            if !guard.context_ready {
+                guard.pending.push(req);
+                return;
+            }
+            drop(guard);
+
+            let pending = Arc::new(Mutex::new(Some(req)));
+            let mut task = CreateTabTask::new(Arc::clone(self), pending);
+            post_task(ThreadId::UI, Some(&mut task));
+        }
+
+        pub(super) fn sync_window_viewports(
+            self: &Arc<Self>,
+            window_id: WindowId,
+            parent: NativeWindow,
+            visible_specs: &[(TabId, ChildBounds)],
+            overlay_open: bool,
+        ) {
+            if !parent.is_valid() {
+                return;
+            }
+            {
+                let mut guard = self.state.lock().expect("cef state lock");
+                guard
+                    .visible_by_window
+                    .insert(window_id, (parent, visible_specs.to_vec(), overlay_open));
+            }
+            let mut task = SyncWindowTask::new(Arc::clone(self), window_id);
+            post_task(ThreadId::UI, Some(&mut task));
+        }
+
+        pub(super) fn close_tab(self: &Arc<Self>, tab_id: TabId) {
+            let browser = {
+                let mut guard = self.state.lock().expect("cef state lock");
+                guard.pending.retain(|p| p.tab_id != tab_id);
+                guard.browsers.get(&tab_id).and_then(|e| {
+                    if let Some(hwnd) = e.hwnd {
+                        set_child_visible(hwnd, false);
+                    }
+                    e.browser.clone()
+                })
+            };
+            if let Some(browser) = browser {
+                let mut task = CloseBrowsersTask::new(vec![browser]);
+                post_task(ThreadId::UI, Some(&mut task));
+            }
+        }
+
+        pub(super) fn navigate(&self, tab_id: TabId, url: &str) {
+            let mut guard = self.state.lock().expect("cef state lock");
+            if let Some(entry) = guard.browsers.get_mut(&tab_id) {
+                entry.url = url.to_owned();
+                if let Some(browser) = &entry.browser
+                    && let Some(frame) = browser.main_frame()
+                {
+                    let target = CefString::from(url);
+                    frame.load_url(Some(&target));
+                }
+            }
+            if let Some(pending) = guard.pending.iter_mut().find(|p| p.tab_id == tab_id) {
+                pending.url = url.to_owned();
+            }
+        }
+
+        pub(super) fn go_back(&self, tab_id: TabId) {
+            let guard = self.state.lock().expect("cef state lock");
+            if let Some(browser) = guard.browsers.get(&tab_id).and_then(|e| e.browser.as_ref())
+                && browser.can_go_back() != 0
+            {
+                browser.go_back();
+            }
+        }
+
+        pub(super) fn go_forward(&self, tab_id: TabId) {
+            let guard = self.state.lock().expect("cef state lock");
+            if let Some(browser) = guard.browsers.get(&tab_id).and_then(|e| e.browser.as_ref())
+                && browser.can_go_forward() != 0
+            {
+                browser.go_forward();
+            }
+        }
+
+        pub(super) fn reload_or_stop(&self, tab_id: TabId, stop: bool) {
+            let guard = self.state.lock().expect("cef state lock");
+            if let Some(browser) = guard.browsers.get(&tab_id).and_then(|e| e.browser.as_ref()) {
+                if stop {
+                    browser.stop_load();
+                } else {
+                    browser.reload();
+                }
+            }
+        }
+
+        pub(super) fn execute_script(&self, tab_id: TabId, code: &str) {
+            let guard = self.state.lock().expect("cef state lock");
+            if let Some(browser) = guard.browsers.get(&tab_id).and_then(|e| e.browser.as_ref())
+                && let Some(frame) = browser.main_frame()
+            {
+                let script = CefString::from(code);
+                let empty_url = CefString::from("chronos://internal/script");
+                frame.execute_java_script(Some(&script), Some(&empty_url), 1);
+            }
+        }
+
+        pub(super) fn show_dev_tools(&self, tab_id: TabId) {
+            let browser = self
+                .state
+                .lock()
+                .ok()
+                .and_then(|g| g.browsers.get(&tab_id).and_then(|e| e.browser.clone()));
+            if let Some(browser) = browser {
+                let mut task = ShowDevToolsTask::new(browser);
+                post_task(ThreadId::UI, Some(&mut task));
+            }
+        }
+
+        fn close_all_and_wait(self: &Arc<Self>) {
+            let browsers: Vec<Browser> = {
+                let guard = self.state.lock().expect("cef state lock");
+                guard
+                    .browsers
+                    .values()
+                    .filter_map(|b| b.browser.clone())
+                    .collect()
+            };
+            if browsers.is_empty() {
+                return;
+            }
+            let mut task = CloseBrowsersTask::new(browsers);
+            post_task(ThreadId::UI, Some(&mut task));
+
+            let mut guard = self.state.lock().expect("cef state lock");
+            while guard.browsers.values().any(|b| b.browser.is_some()) {
+                let (new_guard, timeout) = self
+                    .cv
+                    .wait_timeout(guard, Duration::from_secs(3))
+                    .expect("cef condvar wait");
+                guard = new_guard;
+                if timeout.timed_out() {
+                    break;
+                }
+            }
+        }
+    }
+
+    wrap_app! {
+        struct ChronosCefApp {
+            shared: Option<Arc<CefShared>>,
+        }
+
+        impl App {
+            fn on_before_command_line_processing(
+                &self,
+                _process_type: Option<&CefString>,
+                command_line: Option<&mut CommandLine>,
+            ) {
+                let Some(cmd) = command_line else {
+                    return;
+                };
+
+                for (name, value) in process::engine_switches() {
+                    let key = CefString::from(name);
+                    match value {
+                        Some(val) => {
+                            let val_str = CefString::from(val);
+                            cmd.append_switch_with_value(Some(&key), Some(&val_str));
+                        }
+                        None => cmd.append_switch(Some(&key)),
+                    }
+                }
+                cmd.append_switch(Some(&CefString::from("no-sandbox")));
+            }
+
+            fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+                self.shared
+                    .as_ref()
+                    .map(|shared| ChronosBrowserProcessHandler::new(Arc::clone(shared)))
+            }
+        }
+    }
+
+    wrap_browser_process_handler! {
+        struct ChronosBrowserProcessHandler {
+            shared: Arc<CefShared>,
+        }
+
+        impl BrowserProcessHandler {
+            fn on_context_initialized(&self) {
+                self.shared.mark_context_ready();
+            }
+        }
+    }
+
+    wrap_client! {
+        struct ChronosClient {
+            shared: Arc<CefShared>,
+            window_id: WindowId,
+            tab_id: TabId,
+        }
+
+        impl Client {
+            fn display_handler(&self) -> Option<DisplayHandler> {
+                Some(ChronosDisplayHandler::new(
+                    Arc::clone(&self.shared),
+                    self.window_id,
+                    self.tab_id,
+                ))
+            }
+
+            fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+                Some(ChronosLifeSpanHandler::new(
+                    Arc::clone(&self.shared),
+                    self.window_id,
+                    self.tab_id,
+                ))
+            }
+
+            fn load_handler(&self) -> Option<LoadHandler> {
+                Some(ChronosLoadHandler::new(
+                    Arc::clone(&self.shared),
+                    self.window_id,
+                    self.tab_id,
+                ))
+            }
+
+            fn request_handler(&self) -> Option<RequestHandler> {
+                Some(ChronosRequestHandler::new(
+                    Arc::clone(&self.shared),
+                    self.window_id,
+                    self.tab_id,
+                ))
+            }
+
+            fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+                Some(ChronosKeyboardHandler::new(
+                    Arc::clone(&self.shared),
+                    self.window_id,
+                ))
+            }
+        }
+    }
+
+    wrap_display_handler! {
+        struct ChronosDisplayHandler {
+            shared: Arc<CefShared>,
+            window_id: WindowId,
+            tab_id: TabId,
+        }
+
+        impl DisplayHandler {
+            fn on_address_change(
+                &self,
+                _browser: Option<&mut Browser>,
+                frame: Option<&mut Frame>,
+                url: Option<&CefString>,
+            ) {
+                let is_main = frame.is_some_and(|f| f.is_main() != 0);
+                if is_main && let Some(url) = url {
+                    let s = url.to_string();
+                    if let Ok(mut guard) = self.shared.state.lock()
+                        && let Some(entry) = guard.browsers.get_mut(&self.tab_id)
+                    {
+                        entry.url = s.clone();
+                    }
+                    self.shared.emit(
+                        self.window_id,
+                        EngineEvent::AddressChanged {
+                            tab_id: self.tab_id,
+                            url: s,
+                        },
+                    );
+                }
+            }
+
+            fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+                if let Some(title) = title {
+                    self.shared.emit(
+                        self.window_id,
+                        EngineEvent::TitleChanged {
+                            tab_id: self.tab_id,
+                            title: title.to_string(),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    wrap_life_span_handler! {
+        struct ChronosLifeSpanHandler {
+            shared: Arc<CefShared>,
+            window_id: WindowId,
+            tab_id: TabId,
+        }
+
+        impl LifeSpanHandler {
+            fn on_after_created(&self, browser: Option<&mut Browser>) {
+                let Some(browser) = browser.cloned() else {
+                    return;
+                };
+                let hwnd = browser
+                    .host()
+                    .map(|h| unsafe { NativeWindow::from_raw(h.window_handle().0.cast()) })
+                    .unwrap_or(unsafe { NativeWindow::from_raw(std::ptr::null_mut()) });
+
+                if let Ok(mut guard) = self.shared.state.lock()
+                    && let Some(entry) = guard.browsers.get_mut(&self.tab_id)
+                {
+                    entry.browser = Some(browser);
+                    if hwnd.is_valid() {
+                        entry.hwnd = Some(hwnd);
+                    }
+                }
+                self.shared.sync_window_on_ui(self.window_id);
+                self.shared.emit(
+                    self.window_id,
+                    EngineEvent::TabCreated {
+                        tab_id: self.tab_id,
+                        hwnd,
+                    },
+                );
+            }
+
+            fn on_before_popup(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut Frame>,
+                _popup_id: ::std::os::raw::c_int,
+                target_url: Option<&CefString>,
+                _target_frame_name: Option<&CefString>,
+                _target_disposition: WindowOpenDisposition,
+                _user_gesture: ::std::os::raw::c_int,
+                _popup_features: Option<&PopupFeatures>,
+                _window_info: Option<&mut WindowInfo>,
+                _client: Option<&mut Option<Client>>,
+                _settings: Option<&mut BrowserSettings>,
+                _extra_info: Option<&mut Option<DictionaryValue>>,
+                _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+            ) -> ::std::os::raw::c_int {
+                if let Some(url) = target_url {
+                    let s = url.to_string();
+                    if !s.is_empty() {
+                        self.shared
+                            .emit(self.window_id, EngineEvent::OpenTabRequested { url: s });
+                        return 1;
+                    }
+                }
+                0
+            }
+
+            fn on_before_close(&self, _browser: Option<&mut Browser>) {
+                let mut guard = self.shared.state.lock().expect("cef state lock");
+                guard.browsers.remove(&self.tab_id);
+                self.shared.cv.notify_all();
+            }
+        }
+    }
+
+    wrap_load_handler! {
+        struct ChronosLoadHandler {
+            shared: Arc<CefShared>,
+            window_id: WindowId,
+            tab_id: TabId,
+        }
+
+        impl LoadHandler {
+            fn on_loading_state_change(
+                &self,
+                _browser: Option<&mut Browser>,
+                is_loading: ::std::os::raw::c_int,
+                can_go_back: ::std::os::raw::c_int,
+                can_go_forward: ::std::os::raw::c_int,
+            ) {
+                self.shared.emit(
+                    self.window_id,
+                    EngineEvent::LoadingStateChanged {
+                        tab_id: self.tab_id,
+                        is_loading: is_loading != 0,
+                        can_go_back: can_go_back != 0,
+                        can_go_forward: can_go_forward != 0,
+                    },
+                );
+            }
+        }
+    }
+
+    wrap_request_handler! {
+        struct ChronosRequestHandler {
+            shared: Arc<CefShared>,
+            window_id: WindowId,
+            tab_id: TabId,
+        }
+
+        impl RequestHandler {
+            fn resource_request_handler(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut Frame>,
+                _request: Option<&mut Request>,
+                _is_navigation: ::std::os::raw::c_int,
+                _is_download: ::std::os::raw::c_int,
+                _request_initiator: Option<&CefString>,
+                _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+            ) -> Option<ResourceRequestHandler> {
+                Some(ChronosResourceRequestHandler::new(
+                    Arc::clone(&self.shared),
+                    self.window_id,
+                    self.tab_id,
+                ))
+            }
+        }
+    }
+
+    wrap_resource_request_handler! {
+        struct ChronosResourceRequestHandler {
+            shared: Arc<CefShared>,
+            window_id: WindowId,
+            tab_id: TabId,
+        }
+
+        impl ResourceRequestHandler {
+            fn on_before_resource_load(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut Frame>,
+                request: Option<&mut Request>,
+                _callback: Option<&mut Callback>,
+            ) -> ReturnValue {
+                let Some(req) = request else {
+                    return ReturnValue::CONTINUE;
+                };
+                let url = CefString::from(&req.url()).to_string();
+                let res_type = req.resource_type();
+
+                if res_type == ResourceType::MAIN_FRAME {
+                    if let GuardDecision::Redirect { .. } = policy::evaluate(&url) {
+                        self.shared.emit(
+                            self.window_id,
+                            EngineEvent::AppleCloudBlocked {
+                                tab_id: self.tab_id,
+                                url,
+                            },
+                        );
+                        return ReturnValue::CANCEL;
+                    }
+                    if req.is_read_only() == 0
+                        && let Some(upgraded) = self.shared.ledger.maybe_upgrade_https(&url)
+                    {
+                        let target = CefString::from(upgraded.as_str());
+                        req.set_url(Some(&target));
+                    }
+                    return ReturnValue::CONTINUE;
+                }
+
+                if self.shared.ledger.is_blocker_enabled() {
+                    let first_party = {
+                        let fp = CefString::from(&req.first_party_for_cookies()).to_string();
+                        if fp.is_empty() {
+                            self.shared.tab_url(self.tab_id)
+                        } else {
+                            fp
+                        }
+                    };
+                    if let BlockDecision::Block {
+                        domain, category, ..
+                    } = self.shared.blocker.evaluate(&url, &first_party)
+                    {
+                        self.shared
+                            .ledger
+                            .record_block(&first_party, &domain, category);
+                        return ReturnValue::CANCEL;
+                    }
+                }
+
+                ReturnValue::CONTINUE
+            }
+        }
+    }
+
+    wrap_keyboard_handler! {
+        struct ChronosKeyboardHandler {
+            shared: Arc<CefShared>,
+            window_id: WindowId,
+        }
+
+        impl KeyboardHandler {
+            fn on_pre_key_event(
+                &self,
+                _browser: Option<&mut Browser>,
+                event: Option<&KeyEvent>,
+                _os_event: Option<&mut cef::sys::MSG>,
+                is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
+            ) -> ::std::os::raw::c_int {
+                let Some(ev) = event else {
+                    return 0;
+                };
+                if ev.type_ != KeyEventType::RAWKEYDOWN {
+                    return 0;
+                }
+                let ctrl = (ev.modifiers & EVENTFLAG_CONTROL_DOWN) != 0;
+                let shift = (ev.modifiers & EVENTFLAG_SHIFT_DOWN) != 0;
+                let alt = (ev.modifiers & EVENTFLAG_ALT_DOWN) != 0;
+                if let Some(action) =
+                    classify_shortcut(ctrl, shift, alt, ev.windows_key_code as u32)
+                {
+                    if let Some(flag) = is_keyboard_shortcut {
+                        *flag = 1;
+                    }
+                    self.shared
+                        .emit(self.window_id, EngineEvent::Shortcut { action });
+                    return 1;
+                }
+                0
+            }
+        }
+    }
+
+    wrap_task! {
+        struct CreateTabTask {
+            shared: Arc<CefShared>,
+            pending: Arc<Mutex<Option<PendingTab>>>,
+        }
+
+        impl Task {
+            fn execute(&self) {
+                let req = self.pending.lock().expect("pending lock").take();
+                if let Some(req) = req {
+                    self.shared.create_browser_on_ui(req);
+                }
+            }
+        }
+    }
+
+    wrap_task! {
+        struct SyncWindowTask {
+            shared: Arc<CefShared>,
+            window_id: WindowId,
+        }
+
+        impl Task {
+            fn execute(&self) {
+                self.shared.sync_window_on_ui(self.window_id);
+            }
+        }
+    }
+
+    wrap_task! {
+        struct CloseBrowsersTask {
+            browsers: Vec<Browser>,
+        }
+
+        impl Task {
+            fn execute(&self) {
+                for browser in &self.browsers {
+                    if let Some(host) = browser.host() {
+                        host.close_browser(1);
+                    }
+                }
+            }
+        }
+    }
+
+    wrap_task! {
+        struct ShowDevToolsTask {
+            browser: Browser,
+        }
+
+        impl Task {
+            fn execute(&self) {
+                if let Some(host) = self.browser.host() {
+                    let info = WindowInfo::default();
+                    let settings = BrowserSettings::default();
+                    host.show_dev_tools(Some(&info), None, Some(&settings), None);
+                }
+            }
+        }
+    }
+
+    /// Initializes the CEF API hash and executes a CEF subprocess if this
+    /// invocation is a Chromium helper process (`--type=...`).
+    pub fn execute_subprocess_if_needed() -> Option<i32> {
+        let _ = api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+        let args = args::Args::new();
+        let mut app = ChronosCefApp::new(None);
+        let code = execute_process(
+            Some(args.as_main_args()),
+            Some(&mut app),
+            std::ptr::null_mut(),
+        );
+        if code >= 0 { Some(code) } else { None }
+    }
+
+    /// Owns the initialized CEF runtime for the main browser process.
+    pub struct CefRuntime {
+        shared: Arc<CefShared>,
+        controller: Arc<CefController>,
+    }
+
+    impl CefRuntime {
+        /// Starts CEF with `multi_threaded_message_loop = 1`, Ungoogled flags,
+        /// proprietary codec support, and `%LOCALAPPDATA%\Chronos Navi\UserData`.
+        pub fn initialize(
+            options: &Options,
+            blocker: Arc<PrivacyBlocker>,
+            ledger: Arc<PrivacyLedger>,
+        ) -> AppResult<Self> {
+            let _ = api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+            std::fs::create_dir_all(&options.data_dir)?;
+            std::fs::create_dir_all(options.profile_path())?;
+
+            let shared = CefShared::new(blocker, ledger);
+            let args = args::Args::new();
+            let mut app = ChronosCefApp::new(Some(Arc::clone(&shared)));
+
+            let root_cache_str = options.data_dir.to_string_lossy().into_owned();
+            let cache_str = options.profile_path().to_string_lossy().into_owned();
+            let mut settings = Settings {
+                no_sandbox: 1,
+                multi_threaded_message_loop: 1,
+                persist_session_cookies: 1,
+                background_color: 0xFF16_171D,
+                root_cache_path: CefString::from(root_cache_str.as_str()),
+                cache_path: CefString::from(cache_str.as_str()),
+                ..Default::default()
+            };
+
+            if let Ok(exe) = std::env::current_exe()
+                && let Some(dir) = exe.parent()
+            {
+                let dir_str = dir.to_string_lossy().into_owned();
+                let locales_str = dir.join("locales").to_string_lossy().into_owned();
+                settings.resources_dir_path = CefString::from(dir_str.as_str());
+                settings.locales_dir_path = CefString::from(locales_str.as_str());
+            }
+
+            let ok = initialize(
+                Some(args.as_main_args()),
+                Some(&settings),
+                Some(&mut app),
+                std::ptr::null_mut(),
+            );
+            if ok != 1 {
+                return Err(AppError::Engine("cef::initialize returned failure".into()));
+            }
+
+            let controller = Arc::new(CefController {
+                inner: Arc::clone(&shared),
+            });
+
+            Ok(Self { shared, controller })
+        }
+
+        pub fn controller(&self) -> Arc<CefController> {
+            Arc::clone(&self.controller)
+        }
+
+        pub fn shutdown(self) {
+            self.shared.close_all_and_wait();
+            shutdown();
+        }
+    }
+}
+
+#[cfg(not(feature = "engine-chromium"))]
+mod imp {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    pub(super) struct CefShared {
+        next_window_id: AtomicU64,
+    }
+
+    impl CefShared {
+        pub(super) fn register_window(&self) -> (WindowId, Receiver<EngineEvent>) {
+            let id = self.next_window_id.fetch_add(1, Ordering::Relaxed);
+            let (_tx, rx) = mpsc::channel();
+            (id, rx)
+        }
+
+        pub(super) fn unregister_window(&self, _window_id: WindowId) {}
+
+        pub(super) fn ensure_tab(
+            &self,
+            _window_id: WindowId,
+            _tab_id: TabId,
+            _parent: NativeWindow,
+            _bounds: ChildBounds,
+            _initial_url: &str,
+            _is_private: bool,
+        ) {
+        }
+
+        pub(super) fn sync_window_viewports(
+            &self,
+            _window_id: WindowId,
+            _parent: NativeWindow,
+            _visible_specs: &[(TabId, ChildBounds)],
+            _overlay_open: bool,
+        ) {
+        }
+
+        pub(super) fn close_tab(&self, _tab_id: TabId) {}
+        pub(super) fn navigate(&self, _tab_id: TabId, _url: &str) {}
+        pub(super) fn go_back(&self, _tab_id: TabId) {}
+        pub(super) fn go_forward(&self, _tab_id: TabId) {}
+        pub(super) fn reload_or_stop(&self, _tab_id: TabId, _stop: bool) {}
+        pub(super) fn execute_script(&self, _tab_id: TabId, _code: &str) {}
+        pub(super) fn show_dev_tools(&self, _tab_id: TabId) {}
+    }
+
+    /// No-op when compiled without `engine-chromium`.
+    pub fn execute_subprocess_if_needed() -> Option<i32> {
+        None
+    }
+
+    /// Inert CEF runtime placeholder when compiled without `engine-chromium`.
+    pub struct CefRuntime {
+        controller: Arc<CefController>,
+    }
+
+    impl CefRuntime {
+        pub fn initialize(
+            _options: &Options,
+            _blocker: Arc<PrivacyBlocker>,
+            _ledger: Arc<PrivacyLedger>,
+        ) -> AppResult<Self> {
+            Ok(Self {
+                controller: Arc::new(CefController {
+                    inner: Arc::new(CefShared {
+                        next_window_id: AtomicU64::new(1),
+                    }),
+                }),
+            })
+        }
+
+        pub fn controller(&self) -> Arc<CefController> {
+            Arc::clone(&self.controller)
+        }
+
+        pub fn shutdown(self) {}
+    }
+}
+
+pub use imp::{CefRuntime, execute_subprocess_if_needed};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn js_string_literal_escapes_control_and_html_chars() {
+        let escaped = js_string_literal("a\"b\\c<script>\n");
+        assert_eq!(escaped, "\"a\\\"b\\\\c\\u003cscript\\u003e\\n\"");
+    }
+}

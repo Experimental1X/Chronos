@@ -388,7 +388,7 @@ fn build_compact_strip(
             children.push((Key::from(format!("active-{}", tab.id)), active_pill.clone()));
             continue;
         }
-        let dot_view = if let Some((r, g, b)) = tab.group_rgb {
+        let dot_view: View = if let Some((r, g, b)) = tab.group_rgb {
             Border::new()
                 .width(7.0)
                 .height(7.0)

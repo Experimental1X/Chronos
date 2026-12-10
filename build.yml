@@ -1,0 +1,260 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CEF_DIR: C:\cef
+  CEF_TAG: 150.0.25+g326fdac+chromium-150.0.7871.290
+  CEF_COMPAT_VERSION: 150.0.14+g326fdac+chromium-150.0.7871.290
+
+jobs:
+  build:
+    name: Build (windows-latest, MSVC)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC developer command prompt (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          $out = & cargo fmt --all -- --check 2>&1
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            @('### cargo fmt failed', '```diff') + ($out | Select-Object -First 120) + @('```') |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit $LASTEXITCODE
+          }
+
+      - name: Cache proprietary-codec CEF
+        id: cef-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\cef
+          key: cef-bocefwpc-150.0.25-g326fdac-150.0.7871.290-v1
+
+      - name: Fetch & prepare proprietary-codec CEF (BoCEFwPC)
+        if: steps.cef-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+
+          $tag = $env:CEF_TAG
+          $encTag = [uri]::EscapeDataString($tag)
+          $archiveName = "cef_binary_${tag}_windows64_minimal.tar.bz2"
+          $encArchive = [uri]::EscapeDataString($archiveName)
+          $baseUrl = "https://github.com/KodeinKoders/BoCEFwPC/releases/download/$encTag"
+
+          $tmp = Join-Path $env:RUNNER_TEMP "cef_stage"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $archivePath = Join-Path $tmp $archiveName
+          $shaPath = "$archivePath.sha256"
+
+          Write-Host "Downloading proprietary-codec CEF release $tag ..."
+          curl.exe -fSL --retry 3 "$baseUrl/$encArchive" -o $archivePath
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download CEF archive" }
+          curl.exe -fSL --retry 3 "$baseUrl/$encArchive.sha256" -o $shaPath
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download CEF sha256" }
+
+          $expectedSha256 = ((Get-Content $shaPath -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualSha256 = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "SHA-256 mismatch: expected $expectedSha256, got $actualSha256"
+          }
+          $archiveSha1 = (Get-FileHash -Path $archivePath -Algorithm SHA1).Hash.ToLowerInvariant()
+
+          Write-Host "Extracting CEF archive..."
+          tar.exe -xjf $archivePath -C $tmp
+          if ($LASTEXITCODE -ne 0) { throw "tar extraction failed" }
+          Remove-Item -Force $archivePath, $shaPath
+
+          $extractedRoot = Join-Path $tmp ("cef_binary_" + $tag + "_windows64_minimal")
+          if (-not (Test-Path $extractedRoot)) {
+            $extractedRoot = (Get-ChildItem -Path $tmp -Directory | Select-Object -First 1).FullName
+          }
+
+          if (Test-Path $env:CEF_DIR) {
+            Remove-Item -Recurse -Force $env:CEF_DIR
+          }
+          New-Item -ItemType Directory -Force -Path $env:CEF_DIR | Out-Null
+
+          Move-Item -Path (Join-Path $extractedRoot "Release\*") -Destination $env:CEF_DIR
+          Move-Item -Path (Join-Path $extractedRoot "Resources\*") -Destination $env:CEF_DIR
+          foreach ($item in @("CMakeLists.txt", "cmake", "include", "libcef_dll", "CREDITS.html")) {
+            Move-Item -Path (Join-Path $extractedRoot $item) -Destination $env:CEF_DIR
+          }
+
+          Remove-Item -Recurse -Force $tmp
+
+          $apiHeader = Get-Content (Join-Path $env:CEF_DIR "include\cef_api_versions.h") -Raw
+          if ($apiHeader -notmatch 'CEF_API_VERSION_LAST\s+CEF_API_VERSION_15000') {
+            $line = ($apiHeader -split "`n" | Where-Object { $_ -match 'CEF_API_VERSION_LAST' } | Select-Object -First 1)
+            Write-Warning "CEF_API_VERSION_LAST check: $line"
+          }
+
+          # Write archive.json matching cef-dll-sys expected version while preserving the real archive SHA-1.
+          $archiveMeta = @{
+            type = "minimal"
+            name = "cef_binary_$($env:CEF_COMPAT_VERSION)_windows64_minimal.tar.bz2"
+            sha1 = $archiveSha1
+          } | ConvertTo-Json
+          Set-Content -Path (Join-Path $env:CEF_DIR "archive.json") -Value $archiveMeta -Encoding ascii
+
+      - name: Configure CEF environment
+        shell: pwsh
+        run: |
+          "CEF_PATH=$($env:CEF_DIR)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $env:CEF_DIR | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Ensure WinAppSDK runtime staging runs on cache restore
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "target/release/Microsoft.WindowsAppRuntime.dll")) {
+            (Get-Item build.rs).LastWriteTimeUtc = [DateTime]::UtcNow
+          }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $out = & cargo build --release --all-targets 2>&1
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            @('### cargo build failed', '```text') + ($out | Select-Object -Last 120) + @('```') |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit $LASTEXITCODE
+          }
+
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          $out = & cargo test --release 2>&1
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            @('### cargo test failed', '```text') + ($out | Select-Object -Last 120) + @('```') |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit $LASTEXITCODE
+          }
+
+      - name: Clippy
+        shell: pwsh
+        run: |
+          $out = & cargo clippy --release --all-targets --all-features 2>&1
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            @('### cargo clippy failed', '```text') + ($out | Select-Object -Last 120) + @('```') |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit $LASTEXITCODE
+          }
+
+      - name: Package portable release archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
+
+          # Copy CEF 150 (BoCEFwPC proprietary-codec build) runtime files directly from $CEF_DIR
+          # because Cargo split OUT_DIR nests cef-dll-sys one level deeper than expected.
+          foreach ($pattern in @("*.dll", "*.bin", "*.dat", "*.pak")) {
+            Get-ChildItem $env:CEF_DIR -Filter $pattern -File -ErrorAction SilentlyContinue |
+              Copy-Item -Destination dist/stage/
+          }
+          foreach ($extra in @("vk_swiftshader_icd.json", "CREDITS.html")) {
+            $path = Join-Path $env:CEF_DIR $extra
+            if (Test-Path $path) {
+              Copy-Item $path dist/stage/
+            }
+          }
+          if (Test-Path (Join-Path $env:CEF_DIR "locales")) {
+            Copy-Item -Recurse -Force (Join-Path $env:CEF_DIR "locales") dist/stage/locales
+          }
+
+          # Copy chronos-navi.exe and self-contained Windows App SDK runtime assets staged by build.rs.
+          Copy-Item target/release/chronos-navi.exe dist/stage/
+          foreach ($pattern in @("*.dll", "*.pri", "*.bin", "*.dat", "*.pak")) {
+            Get-ChildItem target/release -Filter $pattern -File -ErrorAction SilentlyContinue |
+              Copy-Item -Destination dist/stage/
+          }
+          Get-ChildItem target/release -Directory | Where-Object {
+            $_.Name -notin @('build', 'deps', 'examples', 'incremental', '.fingerprint')
+          } | ForEach-Object {
+            Copy-Item -Recurse -Force $_.FullName (Join-Path dist/stage $_.Name)
+          }
+
+          foreach ($required in @(
+            "chronos-navi.exe",
+            "libcef.dll",
+            "icudtl.dat",
+            "resources.pak",
+            "v8_context_snapshot.bin",
+            "locales",
+            "Microsoft.WindowsAppRuntime.dll",
+            "Microsoft.UI.Xaml.dll",
+            "Microsoft.UI.Xaml",
+            "Microsoft.Web.WebView2.Core.dll",
+            "resources.pri"
+          )) {
+            if (-not (Test-Path (Join-Path "dist/stage" $required))) {
+              $top = (Get-ChildItem dist/stage | Select-Object -ExpandProperty Name) -join ", "
+              throw "Missing required portable runtime entry in dist/stage: $required (present: $top)"
+            }
+          }
+
+          $exePath = (Resolve-Path "dist/stage/chronos-navi.exe").Path
+          $manifestOut = Join-Path $env:RUNNER_TEMP "embedded.manifest"
+          & mt.exe "-inputresource:$exePath;#1" "-out:$manifestOut"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $manifestOut)) {
+            throw "Failed to extract embedded Win32 manifest from chronos-navi.exe"
+          }
+          $manifestXml = Get-Content $manifestOut -Raw
+          if ($manifestXml -notmatch 'windows-reactor-self-contained' -or $manifestXml -notmatch 'activatableClass') {
+            throw "Embedded manifest missing windows-reactor self-contained / reg-free WinRT entries"
+          }
+          if ($manifestXml -notmatch 'Chronos') {
+            throw "Embedded manifest missing Chronos Navi branding metadata"
+          }
+          $activatableCount = ([regex]::Matches($manifestXml, 'activatableClass')).Count
+          Remove-Item -Force $manifestOut
+          Write-Host "Verified embedded reg-free WinRT manifest ($activatableCount activatableClass entries, $($manifestXml.Length) chars)"
+
+          $stagedFiles = (Get-ChildItem dist/stage -Recurse -File).Count
+          $stagedMb = [math]::Round(((Get-ChildItem dist/stage -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 2)
+          Write-Host "Staged portable payload: $stagedFiles files ($stagedMb MB uncompressed)"
+
+          Compress-Archive -Path dist/stage/* -DestinationPath dist/chronos-navi-windows-x64.zip -Force
+          Remove-Item -Recurse -Force dist/stage
+
+          $zipSizeMb = [math]::Round((Get-Item dist/chronos-navi-windows-x64.zip).Length / 1MB, 2)
+          Write-Host "Portable archive size: $zipSizeMb MB"
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name, Used, Free | Format-Table -AutoSize
+
+      - name: Upload portable release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chronos-navi-windows-x64
+          path: dist/chronos-navi-windows-x64.zip
+          if-no-files-found: error
