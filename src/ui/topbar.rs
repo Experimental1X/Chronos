@@ -106,6 +106,9 @@ pub struct TopBarModel {
     pub vault_unlocked: bool,
     pub is_maximized: bool,
     pub active_popover: PopoverKind,
+    pub show_full_url: bool,
+    pub address_editing: bool,
+    pub has_active_url: bool,
 }
 
 /// Interactive callbacks bound into the Chronos Navi toolbar.
@@ -117,6 +120,7 @@ pub struct TopBarCallbacks {
     pub on_reload: Callback<()>,
     pub on_privacy_shield: Callback<()>,
     pub on_address_changed: Callback<String>,
+    pub on_begin_address_edit: Callback<()>,
     pub on_submit: Callback<()>,
     pub on_share: Callback<()>,
     pub on_split_view: Callback<()>,
@@ -172,10 +176,11 @@ pub fn compute_drag_layout(
         + 11.0
         + 3.0 * (TOOLBAR_BTN_W + 2.0);
 
+    let inactive_tabs = total_tabs.saturating_sub(1);
     let compact_content_width = 6.0
         + (COMPACT_ADDRESS_PILL_W + 4.0)
         + 4.0
-        + (total_tabs as f64) * (COMPACT_TAB_PILL_W + 8.0)
+        + (inactive_tabs as f64) * (COMPACT_TAB_PILL_W + 8.0)
         + COMPACT_ADD_BTN_W
         + 6.0;
 
@@ -238,6 +243,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         &callbacks.address_ref,
         callbacks.on_privacy_shield,
         callbacks.on_address_changed,
+        callbacks.on_begin_address_edit,
         callbacks.on_submit,
         callbacks.on_reload,
     );
@@ -400,11 +406,13 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .into()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_address_pill(
     model: &TopBarModel,
     address_ref: &ElementRef<TextBox>,
     on_privacy_shield: Callback<()>,
     on_address_changed: Callback<String>,
+    on_begin_address_edit: Callback<()>,
     on_submit: Callback<()>,
     on_reload: Callback<()>,
 ) -> View {
@@ -451,16 +459,44 @@ fn build_address_pill(
         .grid_column(0)
         .keyed_children(leading_items);
 
-    let address_input = TextBox::new()
-        .element_ref(address_ref)
-        .text(model.url.clone())
-        .placeholder_text(placeholder)
-        .background(Brush::from(Color::argb(0, 0, 0, 0)))
-        .border_thickness(Thickness::uniform(0.0))
-        .vertical_alignment(VerticalAlignment::Center)
-        .horizontal_alignment(HorizontalAlignment::Stretch)
-        .on_text_changed(on_address_changed)
-        .grid_column(1);
+    let address_center: View = if !model.show_full_url
+        && !model.address_editing
+        && model.has_active_url
+    {
+        Button::new()
+            .min_width(0.0)
+            .min_height(0.0)
+            .height(28.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .horizontal_content_alignment(HorizontalAlignment::Left)
+            .vertical_alignment(VerticalAlignment::Center)
+            .style(ButtonStyle::Subtle)
+            .resource_overrides(zero_padding_overrides())
+            .on_click(on_begin_address_edit)
+            .grid_column(1)
+            .content(
+                TextBlock::new()
+                    .text(model.url.clone())
+                    .font_size(13.0)
+                    .max_lines(1)
+                    .text_trimming(TextTrimming::CharacterEllipsis)
+                    .margin(Thickness::new(4.0, 0.0, 4.0, 0.0))
+                    .vertical_alignment(VerticalAlignment::Center),
+            )
+            .into()
+    } else {
+        TextBox::new()
+            .element_ref(address_ref)
+            .text(model.url.clone())
+            .placeholder_text(placeholder)
+            .background(Brush::from(Color::argb(0, 0, 0, 0)))
+            .border_thickness(Thickness::uniform(0.0))
+            .vertical_alignment(VerticalAlignment::Center)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .on_text_changed(on_address_changed)
+            .grid_column(1)
+            .into()
+    };
 
     let reload_button = compact_button(38.0, 28.0, true, on_reload)
         .grid_column(2)
@@ -478,7 +514,7 @@ fn build_address_pill(
             AcceleratorModifiers::None,
             on_submit,
         )]))
-        .children((leading, address_input, reload_button));
+        .children((leading, address_center, reload_button));
 
     let pill_bg = if model.is_private {
         Color::argb(0x34, 0x5E, 0x45, 0x90)
@@ -519,7 +555,13 @@ fn build_compact_strip(
         .into();
     children.push((Key::from("compact-address-capsule"), address_wrap));
 
+    let _ = show_color;
     for tab in tabs {
+        // In true Safari Compact mode, the active tab IS the URL capsule above;
+        // render only inactive tabs as rounded pills beside it.
+        if tab.is_active {
+            continue;
+        }
         let dot_view: View = if let Some((r, g, b)) = tab.group_rgb {
             Border::new()
                 .width(7.0)
@@ -562,24 +604,10 @@ fn build_compact_strip(
         let close_btn =
             compact_button(36.0, 26.0, true, tab.on_close).content(vector_icon(ICON_SMALL_CLOSE));
 
-        let (pill_bg, pill_border) = if tab.is_active {
-            if show_color {
-                (
-                    Color::argb(0x36, 0x0A, 0x84, 0xFF),
-                    Color::argb(0x70, 0x5A, 0xAD, 0xFF),
-                )
-            } else {
-                (
-                    Color::argb(0x32, 0xFF, 0xFF, 0xFF),
-                    Color::argb(0x52, 0xFF, 0xFF, 0xFF),
-                )
-            }
-        } else {
-            (
-                Color::argb(0x18, 0xFF, 0xFF, 0xFF),
-                Color::argb(0x2A, 0xFF, 0xFF, 0xFF),
-            )
-        };
+        let (pill_bg, pill_border) = (
+            Color::argb(0x18, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x2A, 0xFF, 0xFF, 0xFF),
+        );
 
         let pill = Border::new()
             .width(COMPACT_TAB_PILL_W)

@@ -237,6 +237,7 @@ unsafe extern "system" {
         flags: u32,
     ) -> i32;
     fn ShowWindowAsync(window: *mut core::ffi::c_void, cmd: i32) -> i32;
+    fn DestroyWindow(window: *mut core::ffi::c_void) -> i32;
     fn RedrawWindow(
         window: *mut core::ffi::c_void,
         rect_update: *const WinRect,
@@ -888,6 +889,19 @@ pub fn set_child_visible(window: NativeWindow, visible: bool) {
             );
         } else {
             ShowWindowAsync(window.as_raw(), SW_HIDE);
+        }
+    }
+}
+
+/// Destroys a single child CEF HWND without sending `WM_CLOSE` to its parent.
+pub fn destroy_child_window(child: NativeWindow) {
+    if !child.is_valid() {
+        return;
+    }
+    // SAFETY: `IsWindow` validates the handle before tearing down only this child HWND.
+    unsafe {
+        if IsWindow(child.as_raw()) != 0 {
+            DestroyWindow(child.as_raw());
         }
     }
 }

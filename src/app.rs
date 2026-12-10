@@ -110,6 +110,7 @@ impl PartialEq for AppInput {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     AddressDraftChanged(String),
+    BeginAddressEdit,
     SubmitAddress,
     NavigateActive(String),
     NewTab(Option<String>),
@@ -165,6 +166,7 @@ pub struct ChronosNaviApp {
     options: Options,
     tabs: TabManager,
     address_draft: String,
+    address_editing: bool,
     sidebar_visible: bool,
     active_popover: PopoverKind,
     policy_notice: Option<String>,
@@ -199,8 +201,9 @@ fn alloc_tab_id() -> TabId {
 
 impl ChronosNaviApp {
     fn sync_address_from_active(&mut self) {
+        let show_full = self.services.snapshot_config().show_full_url;
         if let Some(tab) = self.tabs.active_tab() {
-            self.address_draft = display_url_for(&tab.url);
+            self.address_draft = display_url_for(&tab.url, show_full, self.address_editing);
         }
     }
 
@@ -368,7 +371,8 @@ impl ChronosNaviApp {
                     tab.is_loading = true;
                 }
                 if tab_id == self.tabs.active_tab_id() {
-                    self.address_draft = display_url_for(&normalized);
+                    self.address_editing = false;
+                    self.address_draft = display_url_for(&normalized, cfg.show_full_url, false);
                 }
                 let engine_url = engine_url_for(
                     &normalized,
@@ -404,6 +408,7 @@ impl ChronosNaviApp {
         let new_id = alloc_tab_id();
         self.tabs.push_created_tab(new_id, target, group_id, true);
         self.active_popover = PopoverKind::None;
+        self.address_editing = false;
         self.sync_address_from_active();
         self.sync_viewports(context);
     }
@@ -439,8 +444,9 @@ impl ChronosNaviApp {
                         };
                     }
                 }
-                if tab_id == self.tabs.active_tab_id() {
-                    self.address_draft = display_url_for(&normalized);
+                if tab_id == self.tabs.active_tab_id() && !self.address_editing {
+                    let show_full = self.services.snapshot_config().show_full_url;
+                    self.address_draft = display_url_for(&normalized, show_full, false);
                 }
             }
             EngineEvent::TitleChanged { tab_id, title } => {
@@ -485,17 +491,21 @@ impl ChronosNaviApp {
             }
             ShortcutAction::NextTab => {
                 if self.tabs.cycle(true).is_some() {
+                    self.address_editing = false;
                     self.sync_address_from_active();
                     self.sync_viewports(context);
                 }
             }
             ShortcutAction::PrevTab => {
                 if self.tabs.cycle(false).is_some() {
+                    self.address_editing = false;
                     self.sync_address_from_active();
                     self.sync_viewports(context);
                 }
             }
             ShortcutAction::FocusAddress => {
+                self.address_editing = true;
+                self.sync_address_from_active();
                 let _ = self.address_ref.request_focus();
             }
             ShortcutAction::Reload => {
@@ -522,9 +532,15 @@ impl ChronosNaviApp {
         self.cef.close_tab(id);
         match self.tabs.close_tab(id) {
             CloseTabOutcome::LastTabClosed => {
-                let _ = context.window().request_close();
+                let new_id = alloc_tab_id();
+                self.tabs.push_created_tab(new_id, START_PAGE_TOKEN.to_owned(), None, true);
+                self.active_popover = PopoverKind::None;
+                self.address_editing = false;
+                self.sync_address_from_active();
+                self.sync_viewports(context);
             }
             CloseTabOutcome::Switched { .. } => {
+                self.address_editing = false;
                 self.sync_address_from_active();
                 self.sync_viewports(context);
             }
@@ -592,7 +608,7 @@ impl Component for ChronosNaviApp {
             cfg.home_url.as_str()
         };
         let initial_url = normalize_input_url(start_src, cfg.search_engine);
-        let address_draft = display_url_for(&initial_url);
+        let address_draft = display_url_for(&initial_url, cfg.show_full_url, false);
 
         spawn_listener(
             context,
@@ -606,6 +622,7 @@ impl Component for ChronosNaviApp {
             options: input.options.clone(),
             tabs: TabManager::new(initial_tab_id, initial_url, input.is_private),
             address_draft,
+            address_editing: false,
             sidebar_visible: cfg.tab_bar_mode == TabBarMode::Vertical,
             active_popover: PopoverKind::None,
             policy_notice: None,
@@ -756,6 +773,9 @@ impl Component for ChronosNaviApp {
             vault_unlocked: self.services.vault.is_unlocked(),
             is_maximized: self.is_maximized,
             active_popover: self.active_popover,
+            show_full_url: cfg.show_full_url,
+            address_editing: self.address_editing,
+            has_active_url: !active_url.is_empty() && active_url != START_PAGE_TOKEN,
         };
 
         let top_bar = ui::topbar::build_interactive(
@@ -769,6 +789,7 @@ impl Component for ChronosNaviApp {
                 on_privacy_shield: context
                     .message(Message::TogglePopover(PopoverKind::PrivacyReport)),
                 on_address_changed: context.callback(Message::AddressDraftChanged),
+                on_begin_address_edit: context.message(Message::BeginAddressEdit),
                 on_submit: context.message(Message::SubmitAddress),
                 on_share: context.message(Message::TogglePopover(PopoverKind::ActionsAndCustomize)),
                 on_split_view: context.message(Message::ToggleSplitView),
@@ -901,9 +922,15 @@ impl Component for ChronosNaviApp {
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
         match message {
             Message::AddressDraftChanged(text) => self.address_draft = text,
+            Message::BeginAddressEdit => {
+                self.address_editing = true;
+                self.sync_address_from_active();
+                let _ = self.address_ref.request_focus();
+            }
             Message::SubmitAddress => {
                 let draft = self.address_draft.clone();
                 let id = self.tabs.active_tab_id();
+                self.address_editing = false;
                 self.navigate_tab(id, &draft, context);
             }
             Message::NavigateActive(target) => {
@@ -919,6 +946,7 @@ impl Component for ChronosNaviApp {
             Message::SelectTab(id) => {
                 if self.tabs.switch_to(id) {
                     self.active_popover = PopoverKind::None;
+                    self.address_editing = false;
                     self.sync_address_from_active();
                     self.sync_viewports(context);
                 }
@@ -1015,8 +1043,14 @@ impl Component for ChronosNaviApp {
             Message::ResetToolbar => {
                 self.services.update_config(|c| c.toolbar.reset_defaults());
             }
-            Message::TogglePrivacyBlocker(v) => self.services.ledger.set_blocker_enabled(v),
-            Message::ToggleHttpsOnly(v) => self.services.ledger.set_https_only_enabled(v),
+            Message::TogglePrivacyBlocker(v) => {
+                self.services.ledger.set_blocker_enabled(v);
+                self.services.update_config(|c| c.blocker_enabled = v);
+            }
+            Message::ToggleHttpsOnly(v) => {
+                self.services.ledger.set_https_only_enabled(v);
+                self.services.update_config(|c| c.https_only_enabled = v);
+            }
             Message::ClearPrivacyStats => self.services.ledger.clear_stats(),
             Message::VaultMasterPasswordDraft(p) => self.vault_pw_draft = p,
             Message::VaultToggleSetupHello(v) => self.vault_setup_hello = v,
@@ -1150,6 +1184,9 @@ impl Component for ChronosNaviApp {
                         if cfg.tab_bar_mode == TabBarMode::Vertical {
                             self.sidebar_visible = true;
                         }
+                    }
+                    if !self.address_editing {
+                        self.sync_address_from_active();
                     }
                     self.sync_viewports(context);
                 }
@@ -1460,11 +1497,38 @@ fn engine_url_for(
     normalized.to_owned()
 }
 
-fn display_url_for(normalized: &str) -> String {
+fn extract_clean_domain(url: &str) -> String {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed == START_PAGE_TOKEN {
+        return String::new();
+    }
+    let after_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"));
+    let Some(rest) = after_scheme else {
+        return trimmed.to_owned();
+    };
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host_port
+        .split('@')
+        .next_back()
+        .unwrap_or(host_port)
+        .strip_prefix("www.")
+        .unwrap_or(host_port);
+    if host.is_empty() {
+        trimmed.to_owned()
+    } else {
+        host.to_owned()
+    }
+}
+
+fn display_url_for(normalized: &str, show_full_url: bool, editing: bool) -> String {
     if normalized == START_PAGE_TOKEN {
         String::new()
-    } else {
+    } else if show_full_url || editing {
         normalized.to_owned()
+    } else {
+        extract_clean_domain(normalized)
     }
 }
 

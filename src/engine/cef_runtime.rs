@@ -261,7 +261,8 @@ mod imp {
     use crate::privacy::BlockDecision;
     use crate::vault::policy::{self, GuardDecision};
     use crate::window::host::{
-        classify_shortcut, prepare_host_window_multi, set_child_bounds, set_child_visible,
+        classify_shortcut, destroy_child_window, prepare_host_window_multi, set_child_bounds,
+        set_child_visible,
     };
 
     const EVENTFLAG_SHIFT_DOWN: u32 = 1 << 1;
@@ -895,6 +896,20 @@ mod imp {
                     }
                 }
                 0
+            }
+
+            fn do_close(&self, browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
+                if let Some(browser) = browser
+                    && let Some(host) = browser.host()
+                {
+                    let hwnd = unsafe { NativeWindow::from_raw(host.window_handle().0.cast()) };
+                    if hwnd.is_valid() {
+                        set_child_visible(hwnd, false);
+                        destroy_child_window(hwnd);
+                    }
+                }
+                // Return 1 (true) so CEF never sends WM_CLOSE to the parent WinUI 3 window.
+                1
             }
 
             fn on_before_close(&self, _browser: Option<&mut Browser>) {

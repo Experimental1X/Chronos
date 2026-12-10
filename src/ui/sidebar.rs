@@ -5,7 +5,8 @@ use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ContentControl,
     CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Key,
     LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, ScrollBarVisibility,
-    ScrollViewer, StackPanel, TextBlock, TextTrimming, Thickness, VerticalAlignment, View,
+    ScrollViewer, StackPanel, Symbol, SymbolIcon, TextBlock, TextTrimming, Thickness,
+    VerticalAlignment, View,
 };
 
 use crate::tabs::{GroupId, TabId};
@@ -227,10 +228,6 @@ pub fn build(model: SidebarModel) -> View {
             .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF)))
             .into(),
     );
-    rows.push(sidebar_action_button(
-        "Navi Settings... (Ctrl+,)",
-        model.on_open_settings,
-    ));
 
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
@@ -241,7 +238,51 @@ pub fn build(model: SidebarModel) -> View {
     let scroll = ScrollViewer::new()
         .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+        .padding(Thickness::new(10.0, 10.0, 10.0, 10.0))
+        .grid_row(0)
         .content(StackPanel::new().spacing(5.0).keyed_children(keyed));
+
+    let settings_footer = Border::new()
+        .border_thickness(Thickness::new(0.0, 1.0, 0.0, 0.0))
+        .border_brush(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+        .padding(Thickness::new(10.0, 8.0, 10.0, 10.0))
+        .grid_row(1)
+        .content(
+            Button::new()
+                .height(34.0)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                .style(ButtonStyle::Subtle)
+                .on_click(model.on_open_settings)
+                .content(
+                    Grid::new()
+                        .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
+                        .column_spacing(8.0)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .children((
+                            Border::new()
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .grid_column(0)
+                                .content(SymbolIcon::new().symbol(Symbol::Setting)),
+                            TextBlock::new()
+                                .text("Navi Settings")
+                                .font_size(12.0)
+                                .font_weight(FontWeight::SEMI_BOLD)
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .grid_column(1),
+                            TextBlock::new()
+                                .text("Ctrl+,")
+                                .font_size(11.0)
+                                .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .grid_column(2),
+                        )),
+                ),
+        );
+
+    let sidebar_layout = Grid::new()
+        .rows([GridLength::Star(1.0), GridLength::Auto])
+        .children((scroll, settings_footer));
 
     let tint = model.glass_tint.clamp(0.0, 1.0);
     // Maps 0.0 (Clear) -> 0x58, 0.75 (Golden Gate default) -> 0xE0, 1.0 (Tinted) -> 0xF4.
@@ -259,11 +300,10 @@ pub fn build(model: SidebarModel) -> View {
         .background(Brush::from(sidebar_bg))
         .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
         .border_brush(Brush::from(Color::argb(0x2E, 0xFF, 0xFF, 0xFF)))
-        .padding(Thickness::new(10.0, 10.0, 10.0, 10.0))
         .grid_row(0)
         .grid_row_span(3)
         .grid_column(0)
-        .content(scroll)
+        .content(sidebar_layout)
         .into()
 }
 

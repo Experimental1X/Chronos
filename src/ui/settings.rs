@@ -1,5 +1,5 @@
 //! Multi-pane macOS 27 Golden Gate Safari Navi Settings window (`General`,
-//! `Appearance`, `Tabs`, `AutoFill & Passwords`, `Privacy`, `Advanced`).
+//! `Appearance`, `Tabs`, `AutoFill`, `Privacy`, `Websites`, `Search`, `Advanced`).
 
 use std::sync::atomic::Ordering;
 
@@ -14,9 +14,9 @@ use windows_reactor::{
 
 use crate::engine::process;
 use crate::state::{
-    AppServices, AutoCloseTabs, BrowserConfigData, CrossWindowCommand, MinimumFontSize,
-    NewPageBehavior, START_PAGE_TOKEN, SearchEngine, SettingsPane, StartupBehavior,
-    TabOpenBehavior, ThemePreference,
+    AppServices, AutoCloseTabs, AutoPlayPolicy, BrowserConfigData, CrossWindowCommand,
+    MinimumFontSize, NewPageBehavior, PageZoomLevel, PopupPolicy, START_PAGE_TOKEN, SearchEngine,
+    SettingsPane, SitePermissionPolicy, StartupBehavior, TabOpenBehavior, ThemePreference,
 };
 use crate::tabs::{TabBarMode, ToolbarItemId};
 use crate::vault::{VaultStatus, records::Credential};
@@ -78,6 +78,15 @@ pub enum SettingsMessage {
     ToggleHttpsOnly(bool),
     ToggleBlockAllCookies(bool),
     ClearWebsiteData,
+    ToggleSearchSuggestions(bool),
+    TogglePreloadTopHit(bool),
+    ToggleQuickWebsiteSearch(bool),
+    SetAutoPlay(Option<usize>),
+    SetPopups(Option<usize>),
+    SetPageZoom(Option<usize>),
+    SetCameraPermission(Option<usize>),
+    SetMicrophonePermission(Option<usize>),
+    SetLocationPermission(Option<usize>),
     ToggleFullUrl(bool),
     SetMinFontSize(Option<usize>),
     ToggleDevMode(bool),
@@ -131,7 +140,7 @@ impl Component for SettingsWindow {
         context.window_visuals(
             WindowVisuals::new()
                 .backdrop(WindowBackdrop::Acrylic)
-                .client_size(900.0, 680.0)
+                .client_size(980.0, 700.0)
                 .theme(cfg.theme.to_window_theme()),
         );
         context.window_title("Navi Settings");
@@ -141,35 +150,67 @@ impl Component for SettingsWindow {
             .map(|pane| {
                 let selected = self.active_pane == pane;
                 let bg = if selected {
-                    Color::argb(0x36, 0x0A, 0x84, 0xFF)
+                    Color::argb(0x34, 0x0A, 0x84, 0xFF)
                 } else {
                     Color::argb(0x0D, 0xFF, 0xFF, 0xFF)
                 };
                 let border = if selected {
-                    Color::argb(0x80, 0x5A, 0xAD, 0xFF)
+                    Color::argb(0x88, 0x5A, 0xAD, 0xFF)
                 } else {
                     Color::argb(0x1E, 0xFF, 0xFF, 0xFF)
                 };
 
-                let icon: View = match pane {
-                    SettingsPane::General => SymbolIcon::new().symbol(Symbol::Setting).into(),
-                    SettingsPane::Appearance => FontIcon::new().glyph("\u{E790}").into(),
-                    SettingsPane::Tabs => SymbolIcon::new().symbol(Symbol::TwoPage).into(),
-                    SettingsPane::AutoFill => FontIcon::new().glyph("\u{E72E}").into(),
-                    SettingsPane::Privacy => FontIcon::new().glyph("\u{EA18}").into(),
-                    SettingsPane::Advanced => SymbolIcon::new().symbol(Symbol::Repair).into(),
+                let (badge_color, glyph_view): (Color, View) = match pane {
+                    SettingsPane::General => (
+                        Color::rgb(0x5E, 0x83, 0xA8),
+                        SymbolIcon::new().symbol(Symbol::Setting).into(),
+                    ),
+                    SettingsPane::Appearance => (
+                        Color::rgb(0xAF, 0x52, 0xDE),
+                        FontIcon::new().glyph("\u{E790}").into(),
+                    ),
+                    SettingsPane::Tabs => (
+                        Color::rgb(0x0A, 0x84, 0xFF),
+                        SymbolIcon::new().symbol(Symbol::TwoPage).into(),
+                    ),
+                    SettingsPane::AutoFill => (
+                        Color::rgb(0xFF, 0x9F, 0x0A),
+                        FontIcon::new().glyph("\u{E72E}").into(),
+                    ),
+                    SettingsPane::Privacy => (
+                        Color::rgb(0x00, 0x7A, 0xFF),
+                        FontIcon::new().glyph("\u{EA18}").into(),
+                    ),
+                    SettingsPane::Websites => (
+                        Color::rgb(0x5E, 0x5C, 0xE6),
+                        FontIcon::new().glyph("\u{E774}").into(),
+                    ),
+                    SettingsPane::Search => (
+                        Color::rgb(0x30, 0xB0, 0xC7),
+                        FontIcon::new().glyph("\u{E721}").into(),
+                    ),
+                    SettingsPane::Advanced => (
+                        Color::rgb(0xE0, 0x7A, 0x38),
+                        SymbolIcon::new().symbol(Symbol::Repair).into(),
+                    ),
                 };
 
-                let tab_width = match pane {
-                    SettingsPane::AutoFill => 156.0,
-                    _ => 118.0,
-                };
+                let squircle_badge = Border::new()
+                    .width(28.0)
+                    .height(28.0)
+                    .corner_radius(CornerRadius::uniform(8.0))
+                    .background(Brush::from(badge_color))
+                    .border_thickness(Thickness::uniform(1.0))
+                    .border_brush(Brush::from(Color::argb(0x40, 0xFF, 0xFF, 0xFF)))
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .content(glyph_view);
 
                 let btn = Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(tab_width)
-                    .height(54.0)
+                    .width(104.0)
+                    .height(60.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(zero_padding_overrides())
                     .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -177,10 +218,13 @@ impl Component for SettingsWindow {
                     .on_click(context.message(SettingsMessage::SelectPane(pane)))
                     .content(
                         StackPanel::new()
-                            .spacing(4.0)
+                            .spacing(5.0)
                             .horizontal_alignment(HorizontalAlignment::Center)
                             .vertical_alignment(VerticalAlignment::Center)
-                            .children((icon, TextBlock::new().text(pane.label()).font_size(11.0))),
+                            .children((
+                                squircle_badge,
+                                TextBlock::new().text(pane.label()).font_size(11.0),
+                            )),
                     );
 
                 let card: View = Border::new()
@@ -195,7 +239,7 @@ impl Component for SettingsWindow {
             .collect();
 
         let top_nav = Border::new()
-            .padding(Thickness::new(16.0, 12.0, 16.0, 12.0))
+            .padding(Thickness::new(14.0, 12.0, 14.0, 12.0))
             .background(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
             .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
             .border_brush(Brush::from(Color::argb(0x20, 0xFF, 0xFF, 0xFF)))
@@ -203,7 +247,7 @@ impl Component for SettingsWindow {
             .content(
                 StackPanel::new()
                     .orientation(Orientation::Horizontal)
-                    .spacing(10.0)
+                    .spacing(8.0)
                     .horizontal_alignment(HorizontalAlignment::Center)
                     .keyed_children(pane_tabs),
             );
@@ -214,6 +258,8 @@ impl Component for SettingsWindow {
             SettingsPane::Tabs => self.render_tabs(&cfg, context),
             SettingsPane::AutoFill => self.render_autofill(&cfg, context),
             SettingsPane::Privacy => self.render_privacy(&cfg, context),
+            SettingsPane::Websites => self.render_websites(&cfg, context),
+            SettingsPane::Search => self.render_search(&cfg, context),
             SettingsPane::Advanced => self.render_advanced(&cfg, context),
         };
 
@@ -275,8 +321,7 @@ impl Component for SettingsWindow {
             SettingsMessage::SetSearchEngine(None) => {}
             SettingsMessage::SetStartupBehavior(Some(idx)) => {
                 let behavior = StartupBehavior::from_index(idx);
-                self.services
-                    .update_config(|c| c.startup_behavior = behavior);
+                self.services.update_config(|c| c.startup_behavior = behavior);
                 self.status_message = Some(format!(
                     "Chronos Navi opens with: {}",
                     behavior.display_name()
@@ -285,14 +330,12 @@ impl Component for SettingsWindow {
             SettingsMessage::SetStartupBehavior(None) => {}
             SettingsMessage::SetNewWindowBehavior(Some(idx)) => {
                 let behavior = NewPageBehavior::from_index(idx);
-                self.services
-                    .update_config(|c| c.new_window_opens_with = behavior);
+                self.services.update_config(|c| c.new_window_opens_with = behavior);
             }
             SettingsMessage::SetNewWindowBehavior(None) => {}
             SettingsMessage::SetNewTabBehavior(Some(idx)) => {
                 let behavior = NewPageBehavior::from_index(idx);
-                self.services
-                    .update_config(|c| c.new_tab_opens_with = behavior);
+                self.services.update_config(|c| c.new_tab_opens_with = behavior);
             }
             SettingsMessage::SetNewTabBehavior(None) => {}
             SettingsMessage::HomeUrlDraft(draft) => {
@@ -310,8 +353,7 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::ResetHomeUrl => {
                 self.home_draft = START_PAGE_TOKEN.to_owned();
-                self.services
-                    .update_config(|c| c.home_url = START_PAGE_TOKEN.to_owned());
+                self.services.update_config(|c| c.home_url = START_PAGE_TOKEN.to_owned());
                 self.status_message = Some("Homepage reset to Chronos Navi Start Page.".into());
             }
             SettingsMessage::ToggleAskForEachDownload(v) => {
@@ -328,12 +370,10 @@ impl Component for SettingsWindow {
                 self.status_message = Some(format!("Theme set to {}.", theme.display_name()));
             }
             SettingsMessage::ToggleShowColorInCompact(v) => {
-                self.services
-                    .update_config(|c| c.show_color_in_compact_tab_bar = v);
+                self.services.update_config(|c| c.show_color_in_compact_tab_bar = v);
             }
             SettingsMessage::ToggleAlwaysShowTitles(v) => {
-                self.services
-                    .update_config(|c| c.always_show_website_titles = v);
+                self.services.update_config(|c| c.always_show_website_titles = v);
             }
             SettingsMessage::SetTabBarMode(mode) => {
                 self.services.update_config(|c| c.tab_bar_mode = mode);
@@ -341,18 +381,15 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::SetTabOpenBehavior(Some(idx)) => {
                 let behavior = TabOpenBehavior::from_index(idx);
-                self.services
-                    .update_config(|c| c.tab_open_behavior = behavior);
+                self.services.update_config(|c| c.tab_open_behavior = behavior);
             }
             SettingsMessage::SetTabOpenBehavior(None) => {}
             SettingsMessage::ToggleCtrlClickNewTab(v) => {
-                self.services
-                    .update_config(|c| c.ctrl_click_opens_new_tab = v);
+                self.services.update_config(|c| c.ctrl_click_opens_new_tab = v);
             }
             SettingsMessage::SetAutoCloseTabs(Some(idx)) => {
                 let schedule = AutoCloseTabs::from_index(idx);
-                self.services
-                    .update_config(|c| c.auto_close_tabs = schedule);
+                self.services.update_config(|c| c.auto_close_tabs = schedule);
             }
             SettingsMessage::SetAutoCloseTabs(None) => {}
             SettingsMessage::ToggleToolbarItem(item, enabled) => {
@@ -483,13 +520,14 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::ToggleBlocker(v) => {
                 self.services.ledger.set_blocker_enabled(v);
+                self.services.update_config(|c| c.blocker_enabled = v);
             }
             SettingsMessage::TogglePreventCrossSiteTracking(v) => {
-                self.services
-                    .update_config(|c| c.prevent_cross_site_tracking = v);
+                self.services.update_config(|c| c.prevent_cross_site_tracking = v);
             }
             SettingsMessage::ToggleHttpsOnly(v) => {
                 self.services.ledger.set_https_only_enabled(v);
+                self.services.update_config(|c| c.https_only_enabled = v);
             }
             SettingsMessage::ToggleBlockAllCookies(v) => {
                 self.services.update_config(|c| c.block_all_cookies = v);
@@ -499,8 +537,57 @@ impl Component for SettingsWindow {
                 self.status_message =
                     Some("Cleared website data and reset Privacy Report counters.".into());
             }
+            SettingsMessage::ToggleSearchSuggestions(v) => {
+                self.services.update_config(|c| c.include_search_suggestions = v);
+            }
+            SettingsMessage::TogglePreloadTopHit(v) => {
+                self.services.update_config(|c| c.preload_top_hit = v);
+            }
+            SettingsMessage::ToggleQuickWebsiteSearch(v) => {
+                self.services.update_config(|c| c.quick_website_search = v);
+            }
+            SettingsMessage::SetAutoPlay(Some(idx)) => {
+                let policy = AutoPlayPolicy::from_index(idx);
+                self.services.update_config(|c| c.auto_play = policy);
+                self.status_message = Some(format!("Auto-Play set to {}.", policy.display_name()));
+            }
+            SettingsMessage::SetAutoPlay(None) => {}
+            SettingsMessage::SetPopups(Some(idx)) => {
+                let policy = PopupPolicy::from_index(idx);
+                self.services.update_config(|c| c.popups = policy);
+                self.status_message =
+                    Some(format!("Pop-up Windows set to {}.", policy.display_name()));
+            }
+            SettingsMessage::SetPopups(None) => {}
+            SettingsMessage::SetPageZoom(Some(idx)) => {
+                let zoom = PageZoomLevel::from_index(idx);
+                self.services.update_config(|c| c.page_zoom = zoom);
+                self.status_message =
+                    Some(format!("Default Page Zoom set to {}.", zoom.display_name()));
+            }
+            SettingsMessage::SetPageZoom(None) => {}
+            SettingsMessage::SetCameraPermission(Some(idx)) => {
+                let policy = SitePermissionPolicy::from_index(idx);
+                self.services.update_config(|c| c.camera_permission = policy);
+            }
+            SettingsMessage::SetCameraPermission(None) => {}
+            SettingsMessage::SetMicrophonePermission(Some(idx)) => {
+                let policy = SitePermissionPolicy::from_index(idx);
+                self.services.update_config(|c| c.microphone_permission = policy);
+            }
+            SettingsMessage::SetMicrophonePermission(None) => {}
+            SettingsMessage::SetLocationPermission(Some(idx)) => {
+                let policy = SitePermissionPolicy::from_index(idx);
+                self.services.update_config(|c| c.location_permission = policy);
+            }
+            SettingsMessage::SetLocationPermission(None) => {}
             SettingsMessage::ToggleFullUrl(v) => {
                 self.services.update_config(|c| c.show_full_url = v);
+                self.status_message = Some(if v {
+                    "Address bar now shows full website addresses.".into()
+                } else {
+                    "Address bar now shows clean domain names when unfocused.".into()
+                });
             }
             SettingsMessage::SetMinFontSize(Some(idx)) => {
                 let floor = MinimumFontSize::from_index(idx);
@@ -1191,6 +1278,105 @@ impl SettingsWindow {
         ]);
 
         stack_cards(vec![tracking_card, ungoogled_card])
+    }
+
+    fn render_websites(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+        let autoplay_opts: Vec<&str> = AutoPlayPolicy::ALL
+            .iter()
+            .map(|p| p.display_name())
+            .collect();
+        let popup_opts: Vec<&str> = PopupPolicy::ALL.iter().map(|p| p.display_name()).collect();
+        let zoom_opts: Vec<&str> = PageZoomLevel::ALL.iter().map(|z| z.display_name()).collect();
+        let perm_opts: Vec<&str> = SitePermissionPolicy::ALL
+            .iter()
+            .map(|p| p.display_name())
+            .collect();
+
+        let media_card = setting_card(vec![
+            section_title("Media, Pop-ups & Zoom"),
+            TextBlock::new()
+                .text("Default policies applied when visiting websites.")
+                .font_size(11.5)
+                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .into(),
+            combo_setting(
+                "Auto-Play",
+                autoplay_opts,
+                cfg.auto_play.to_index(),
+                context.callback(SettingsMessage::SetAutoPlay),
+            ),
+            combo_setting(
+                "Pop-up Windows",
+                popup_opts,
+                cfg.popups.to_index(),
+                context.callback(SettingsMessage::SetPopups),
+            ),
+            combo_setting(
+                "Page Zoom",
+                zoom_opts,
+                cfg.page_zoom.to_index(),
+                context.callback(SettingsMessage::SetPageZoom),
+            ),
+        ]);
+
+        let permissions_card = setting_card(vec![
+            section_title("Privacy Permissions"),
+            combo_setting(
+                "Camera",
+                perm_opts.clone(),
+                cfg.camera_permission.to_index(),
+                context.callback(SettingsMessage::SetCameraPermission),
+            ),
+            combo_setting(
+                "Microphone",
+                perm_opts.clone(),
+                cfg.microphone_permission.to_index(),
+                context.callback(SettingsMessage::SetMicrophonePermission),
+            ),
+            combo_setting(
+                "Location",
+                perm_opts,
+                cfg.location_permission.to_index(),
+                context.callback(SettingsMessage::SetLocationPermission),
+            ),
+        ]);
+
+        stack_cards(vec![media_card, permissions_card])
+    }
+
+    fn render_search(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+        let engines: Vec<&str> = SearchEngine::ALL.iter().map(|e| e.display_name()).collect();
+
+        let engine_card = setting_card(vec![
+            section_title("Search Engine"),
+            combo_setting(
+                "Default Search Engine",
+                engines,
+                cfg.search_engine.to_index(),
+                context.callback(SettingsMessage::SetSearchEngine),
+            ),
+        ]);
+
+        let smart_card = setting_card(vec![
+            section_title("Smart Search Field"),
+            toggle_setting(
+                "Include search engine suggestions",
+                cfg.include_search_suggestions,
+                context.callback(SettingsMessage::ToggleSearchSuggestions),
+            ),
+            toggle_setting(
+                "Preload Top Hit in the background",
+                cfg.preload_top_hit,
+                context.callback(SettingsMessage::TogglePreloadTopHit),
+            ),
+            toggle_setting(
+                "Quick Website Search",
+                cfg.quick_website_search,
+                context.callback(SettingsMessage::ToggleQuickWebsiteSearch),
+            ),
+        ]);
+
+        stack_cards(vec![engine_card, smart_card])
     }
 
     fn render_advanced(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {

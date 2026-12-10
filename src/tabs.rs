@@ -1,6 +1,8 @@
 //! Multi-tab management, colored Tahoe Tab Groups, Split View, and customizable
 //! toolbar state for Chronos Navi windows.
 
+use serde::{Deserialize, Serialize};
+
 use crate::window::host::NativeWindow;
 
 /// Monotonic per-tab identifier unique within the process.
@@ -9,7 +11,7 @@ pub type TabId = u64;
 pub type GroupId = u64;
 
 /// macOS Tahoe Safari tab bar layout modes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TabBarMode {
     /// Classic two-tier bar (48 DIP Golden Gate toolbar + 38 DIP floating tab strip).
     Separate,
@@ -190,7 +192,7 @@ pub struct SplitViewState {
 }
 
 /// Optional customizable items available in the Safari toolbar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolbarItemId {
     Sidebar,
     PrivacyShield,
@@ -203,7 +205,8 @@ pub enum ToolbarItemId {
 }
 
 /// User-customizable Safari toolbar visibility flags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolbarConfig {
     pub show_sidebar: bool,
     pub show_privacy_shield: bool,

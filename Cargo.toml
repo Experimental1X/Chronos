@@ -73,6 +73,8 @@ windows-future = "0.100.0"
 
 # --- Shared --------------------------------------------------------------
 thiserror = "2.0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [build-dependencies]
 # Stages the self-contained Windows App SDK runtime and embeds the reg-free

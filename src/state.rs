@@ -1,8 +1,10 @@
-//! Shared application configuration, settings state, and service locator
-//! shared across browser windows and the standalone Navi Settings window.
+//! Shared application configuration, settings state, disk persistence, and
+//! service locator shared across browser windows and the Navi Settings window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
 
 use crate::privacy::{PrivacyBlocker, PrivacyLedger};
 use crate::tabs::{TabBarMode, ToolbarConfig};
@@ -11,8 +13,11 @@ use crate::vault::VaultManager;
 /// Default start page pseudo-URL token handled cleanly by [`crate::app::resolve_target`].
 pub const START_PAGE_TOKEN: &str = "chronos://start";
 
-/// Search engine options matching macOS 27 Safari's General Settings pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Filename of the persisted JSON preferences inside `%LOCALAPPDATA%\Chronos Navi\UserData`.
+pub const SETTINGS_FILENAME: &str = "settings.json";
+
+/// Search engine options matching macOS 27 Safari's General & Search Settings panes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SearchEngine {
     Google,
     #[default]
@@ -61,7 +66,7 @@ impl SearchEngine {
 }
 
 /// Startup behavior for "Chronos Navi opens with".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StartupBehavior {
     #[default]
     NewWindow,
@@ -88,7 +93,7 @@ impl StartupBehavior {
 }
 
 /// Destination opened for new windows or new tabs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum NewPageBehavior {
     #[default]
     StartPage,
@@ -117,7 +122,7 @@ impl NewPageBehavior {
 }
 
 /// Appearance theme preference applied to WinUI 3 windows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemePreference {
     #[default]
     System,
@@ -146,7 +151,7 @@ impl ThemePreference {
 }
 
 /// Policy for "Open pages in tabs instead of windows".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TabOpenBehavior {
     #[default]
     Automatically,
@@ -175,7 +180,7 @@ impl TabOpenBehavior {
 }
 
 /// Schedule for "Automatically close tabs".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum AutoCloseTabs {
     #[default]
     Manually,
@@ -211,7 +216,7 @@ impl AutoCloseTabs {
 }
 
 /// Accessibility floor for "Never use font sizes smaller than".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MinimumFontSize {
     #[default]
     Off,
@@ -255,6 +260,145 @@ impl MinimumFontSize {
     }
 }
 
+/// Media auto-play policy in the Safari Websites Settings pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AutoPlayPolicy {
+    AllowAll,
+    #[default]
+    StopMediaWithSound,
+    NeverAutoPlay,
+}
+
+impl AutoPlayPolicy {
+    pub const ALL: [Self; 3] = [
+        Self::AllowAll,
+        Self::StopMediaWithSound,
+        Self::NeverAutoPlay,
+    ];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::AllowAll => "Allow All Auto-Play",
+            Self::StopMediaWithSound => "Stop Media with Sound",
+            Self::NeverAutoPlay => "Never Auto-Play",
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn to_index(self) -> usize {
+        Self::ALL.iter().position(|&e| e == self).unwrap_or(1)
+    }
+}
+
+/// Pop-up window policy in the Safari Websites Settings pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PopupPolicy {
+    #[default]
+    BlockAndNotify,
+    Block,
+    Allow,
+}
+
+impl PopupPolicy {
+    pub const ALL: [Self; 3] = [Self::BlockAndNotify, Self::Block, Self::Allow];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::BlockAndNotify => "Block and Notify",
+            Self::Block => "Block",
+            Self::Allow => "Allow",
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn to_index(self) -> usize {
+        Self::ALL.iter().position(|&e| e == self).unwrap_or(0)
+    }
+}
+
+/// Default page zoom preset in the Safari Websites Settings pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PageZoomLevel {
+    Zoom75,
+    Zoom85,
+    #[default]
+    Zoom100,
+    Zoom115,
+    Zoom125,
+    Zoom150,
+    Zoom175,
+    Zoom200,
+}
+
+impl PageZoomLevel {
+    pub const ALL: [Self; 8] = [
+        Self::Zoom75,
+        Self::Zoom85,
+        Self::Zoom100,
+        Self::Zoom115,
+        Self::Zoom125,
+        Self::Zoom150,
+        Self::Zoom175,
+        Self::Zoom200,
+    ];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Zoom75 => "75%",
+            Self::Zoom85 => "85%",
+            Self::Zoom100 => "100%",
+            Self::Zoom115 => "115%",
+            Self::Zoom125 => "125%",
+            Self::Zoom150 => "150%",
+            Self::Zoom175 => "175%",
+            Self::Zoom200 => "200%",
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn to_index(self) -> usize {
+        Self::ALL.iter().position(|&e| e == self).unwrap_or(2)
+    }
+}
+
+/// Per-capability default permission policy (Camera, Microphone, Location).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SitePermissionPolicy {
+    #[default]
+    Ask,
+    Deny,
+    Allow,
+}
+
+impl SitePermissionPolicy {
+    pub const ALL: [Self; 3] = [Self::Ask, Self::Deny, Self::Allow];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Ask => "Ask",
+            Self::Deny => "Deny",
+            Self::Allow => "Allow",
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn to_index(self) -> usize {
+        Self::ALL.iter().position(|&e| e == self).unwrap_or(0)
+    }
+}
+
 /// Top-level tabs of the macOS 27 Golden Gate Navi Settings window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsPane {
@@ -264,16 +408,20 @@ pub enum SettingsPane {
     Tabs,
     AutoFill,
     Privacy,
+    Websites,
+    Search,
     Advanced,
 }
 
 impl SettingsPane {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Appearance,
         Self::Tabs,
         Self::AutoFill,
         Self::Privacy,
+        Self::Websites,
+        Self::Search,
         Self::Advanced,
     ];
 
@@ -282,15 +430,18 @@ impl SettingsPane {
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Tabs => "Tabs",
-            Self::AutoFill => "AutoFill & Passwords",
+            Self::AutoFill => "AutoFill",
             Self::Privacy => "Privacy",
+            Self::Websites => "Websites",
+            Self::Search => "Search",
             Self::Advanced => "Advanced",
         }
     }
 }
 
 /// Shared persisted/mutable browser preferences across all windows.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrowserConfigData {
     pub tab_bar_mode: TabBarMode,
     /// Golden Gate Liquid Glass transparency (`0.0` = Clear, `0.75` = Default, `1.0` = Tinted).
@@ -299,6 +450,9 @@ pub struct BrowserConfigData {
     pub show_color_in_compact_tab_bar: bool,
     pub always_show_website_titles: bool,
     pub search_engine: SearchEngine,
+    pub include_search_suggestions: bool,
+    pub preload_top_hit: bool,
+    pub quick_website_search: bool,
     pub startup_behavior: StartupBehavior,
     pub new_window_opens_with: NewPageBehavior,
     pub new_tab_opens_with: NewPageBehavior,
@@ -309,14 +463,23 @@ pub struct BrowserConfigData {
     pub ctrl_click_opens_new_tab: bool,
     pub auto_close_tabs: AutoCloseTabs,
     pub autofill_enabled: bool,
+    pub blocker_enabled: bool,
+    pub https_only_enabled: bool,
     pub prevent_cross_site_tracking: bool,
     pub block_all_cookies: bool,
+    pub auto_play: AutoPlayPolicy,
+    pub popups: PopupPolicy,
+    pub page_zoom: PageZoomLevel,
+    pub camera_permission: SitePermissionPolicy,
+    pub microphone_permission: SitePermissionPolicy,
+    pub location_permission: SitePermissionPolicy,
     pub toolbar: ToolbarConfig,
     pub show_favorites_on_start: bool,
     pub show_privacy_on_start: bool,
     pub show_full_url: bool,
     pub min_font_size: MinimumFontSize,
     pub developer_mode: bool,
+    #[serde(skip)]
     pub version: u64,
 }
 
@@ -329,6 +492,9 @@ impl Default for BrowserConfigData {
             show_color_in_compact_tab_bar: true,
             always_show_website_titles: true,
             search_engine: SearchEngine::DuckDuckGo,
+            include_search_suggestions: true,
+            preload_top_hit: true,
+            quick_website_search: true,
             startup_behavior: StartupBehavior::NewWindow,
             new_window_opens_with: NewPageBehavior::StartPage,
             new_tab_opens_with: NewPageBehavior::StartPage,
@@ -339,8 +505,16 @@ impl Default for BrowserConfigData {
             ctrl_click_opens_new_tab: true,
             auto_close_tabs: AutoCloseTabs::Manually,
             autofill_enabled: true,
+            blocker_enabled: true,
+            https_only_enabled: true,
             prevent_cross_site_tracking: true,
             block_all_cookies: false,
+            auto_play: AutoPlayPolicy::StopMediaWithSound,
+            popups: PopupPolicy::BlockAndNotify,
+            page_zoom: PageZoomLevel::Zoom100,
+            camera_permission: SitePermissionPolicy::Ask,
+            microphone_permission: SitePermissionPolicy::Ask,
+            location_permission: SitePermissionPolicy::Ask,
             toolbar: ToolbarConfig::default(),
             show_favorites_on_start: true,
             show_privacy_on_start: true,
@@ -348,6 +522,44 @@ impl Default for BrowserConfigData {
             min_font_size: MinimumFontSize::Off,
             developer_mode: true,
             version: 1,
+        }
+    }
+}
+
+impl BrowserConfigData {
+    /// Returns the path to `settings.json` inside `user_data_dir`.
+    pub fn settings_path(user_data_dir: &Path) -> PathBuf {
+        user_data_dir.join(SETTINGS_FILENAME)
+    }
+
+    /// Loads persisted settings from `settings.json`, falling back to defaults if absent or invalid.
+    pub fn load_from_dir(user_data_dir: &Path) -> Self {
+        let path = Self::settings_path(user_data_dir);
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+        cfg.glass_tint = cfg.glass_tint.clamp(0.0, 1.0);
+        cfg.version = 1;
+        cfg
+    }
+
+    /// Persists the entire configuration to `settings.json`.
+    pub fn save_to_dir(&self, user_data_dir: &Path) {
+        if let Err(err) = std::fs::create_dir_all(user_data_dir) {
+            eprintln!("Chronos Navi: failed to create settings dir: {err}");
+            return;
+        }
+        let path = Self::settings_path(user_data_dir);
+        match serde_json::to_string_pretty(self) {
+            Ok(json) => {
+                if let Err(err) = std::fs::write(&path, json) {
+                    eprintln!("Chronos Navi: failed to write {}: {err}", path.display());
+                }
+            }
+            Err(err) => {
+                eprintln!("Chronos Navi: failed to serialize settings: {err}");
+            }
         }
     }
 }
@@ -382,12 +594,15 @@ impl std::fmt::Debug for AppServices {
 
 impl AppServices {
     pub fn new(user_data_dir: PathBuf) -> Self {
+        let loaded_cfg = BrowserConfigData::load_from_dir(&user_data_dir);
         let custom_rules = user_data_dir.join("filters.txt");
         let blocker = Arc::new(PrivacyBlocker::load_with_user_file(&custom_rules));
         let ledger = Arc::new(PrivacyLedger::default());
+        ledger.set_blocker_enabled(loaded_cfg.blocker_enabled);
+        ledger.set_https_only_enabled(loaded_cfg.https_only_enabled);
         let vault = VaultManager::new(&user_data_dir);
         Self {
-            config: Arc::new(Mutex::new(BrowserConfigData::default())),
+            config: Arc::new(Mutex::new(loaded_cfg)),
             blocker,
             ledger,
             vault,
@@ -405,7 +620,10 @@ impl AppServices {
         if let Ok(mut guard) = self.config.lock() {
             edit(&mut guard);
             guard.version = guard.version.wrapping_add(1);
-            return guard.clone();
+            let snapshot = guard.clone();
+            drop(guard);
+            snapshot.save_to_dir(&self.user_data_dir);
+            return snapshot;
         }
         BrowserConfigData::default()
     }
@@ -453,7 +671,8 @@ mod tests {
     #[test]
     fn shared_config_bumps_version_on_update() {
         let dir = std::env::temp_dir().join("chronos_navi_services_test");
-        let svc = AppServices::new(dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let svc = AppServices::new(dir.clone());
         let v1 = svc.snapshot_config().version;
         let updated = svc.update_config(|cfg| {
             cfg.tab_bar_mode = TabBarMode::Compact;
@@ -462,6 +681,39 @@ mod tests {
         assert!(updated.version > v1);
         assert_eq!(updated.tab_bar_mode, TabBarMode::Compact);
         assert_eq!(updated.search_engine, SearchEngine::BraveSearch);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_json_persists_across_restarts() {
+        let dir = std::env::temp_dir().join("chronos_navi_settings_persist_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let svc = AppServices::new(dir.clone());
+            svc.update_config(|cfg| {
+                cfg.tab_bar_mode = TabBarMode::Separate;
+                cfg.show_full_url = true;
+                cfg.search_engine = SearchEngine::Google;
+                cfg.glass_tint = 0.5;
+                cfg.auto_play = AutoPlayPolicy::NeverAutoPlay;
+                cfg.popups = PopupPolicy::Block;
+                cfg.page_zoom = PageZoomLevel::Zoom125;
+                cfg.camera_permission = SitePermissionPolicy::Deny;
+                cfg.blocker_enabled = false;
+            });
+        }
+        let reloaded = AppServices::new(dir.clone());
+        let cfg = reloaded.snapshot_config();
+        assert_eq!(cfg.tab_bar_mode, TabBarMode::Separate);
+        assert!(cfg.show_full_url);
+        assert_eq!(cfg.search_engine, SearchEngine::Google);
+        assert!((cfg.glass_tint - 0.5).abs() < 1e-6);
+        assert_eq!(cfg.auto_play, AutoPlayPolicy::NeverAutoPlay);
+        assert_eq!(cfg.popups, PopupPolicy::Block);
+        assert_eq!(cfg.page_zoom, PageZoomLevel::Zoom125);
+        assert_eq!(cfg.camera_permission, SitePermissionPolicy::Deny);
+        assert!(!reloaded.ledger.is_blocker_enabled());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
