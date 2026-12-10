@@ -60,7 +60,7 @@ zeroize = { version = "1", features = ["derive"] }
 # Prebuilt Chromium Embedded Framework bindings (`tauri-apps/cef-rs`).
 # Built in CI against BoCEFwPC CEF 150 (`proprietary_codecs=true`,
 # `ffmpeg_branding="Chrome"`) via `CEF_PATH`.
-cef = { version = "150.2.1+150.0.14", default-features = false, features = ["resources"], optional = true }
+cef = { version = "150.2.1", default-features = false, optional = true }
 
 # --- Shared --------------------------------------------------------------
 thiserror = "2.0.21"
