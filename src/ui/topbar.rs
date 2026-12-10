@@ -8,8 +8,8 @@ use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
     ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontWeight, Grid,
     GridChildExt, GridLength, HorizontalAlignment, Key, KeyAccelerator, KeyAccelerators,
-    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, StackPanel, TextBlock,
-    TextBox, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
+    LayoutControl, Orientation, PathIcon, PointerEventInfo, ResourceOverrides, ResourceValue,
+    StackPanel, TextBlock, TextBox, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
 };
 
 use crate::tabs::{TabBarMode, TabId, ToolbarConfig, ToolbarItemId};
@@ -129,6 +129,7 @@ pub struct TopBarCallbacks {
     pub on_minimize: Callback<()>,
     pub on_maximize_restore: Callback<()>,
     pub on_close: Callback<()>,
+    pub on_drag: Callback<PointerEventInfo>,
     pub compact_tabs: Vec<CompactTabEntry>,
 }
 
@@ -196,7 +197,7 @@ pub fn compute_drag_layout(
 /// Builds the live, interactive Liquid Glass top bar for Compact or Separate mode.
 pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> View {
     let mut left_items: Vec<View> = Vec::new();
-    left_items.push(brand_badge(model.is_private));
+    left_items.push(brand_badge(model.is_private, callbacks.on_drag.clone()));
     if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
         left_items.push(accent_path_button(
             ICON_SIDEBAR,
@@ -245,15 +246,28 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     );
 
     let center_region: View = if model.tab_bar_mode == TabBarMode::Compact {
-        build_compact_strip(address_pill, callbacks.compact_tabs, callbacks.on_new_tab)
+        let strip = build_compact_strip(address_pill, callbacks.compact_tabs, callbacks.on_new_tab);
+        Grid::new()
+            .columns([GridLength::Auto, GridLength::Star(1.0)])
+            .grid_column(1)
+            .children((strip, drag_spacer(callbacks.on_drag.clone(), 1)))
+            .into()
     } else {
-        Border::new()
+        let pill_wrap = Border::new()
             .width(SEPARATE_ADDRESS_PILL_W)
             .margin(Thickness::new(10.0, 4.0, 10.0, 4.0))
             .horizontal_alignment(HorizontalAlignment::Center)
             .vertical_alignment(VerticalAlignment::Center)
             .grid_column(1)
-            .content(address_pill)
+            .content(address_pill);
+        Grid::new()
+            .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Star(1.0)])
+            .grid_column(1)
+            .children((
+                drag_spacer(callbacks.on_drag.clone(), 0),
+                pill_wrap,
+                drag_spacer(callbacks.on_drag.clone(), 2),
+            ))
             .into()
     };
 
@@ -576,7 +590,7 @@ fn build_compact_strip(
         .spacing(4.0)
         .margin(Thickness::new(6.0, 0.0, 6.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(1)
+        .grid_column(0)
         .keyed_children(children)
         .into()
 }
@@ -607,7 +621,17 @@ fn privacy_shield_button(blocked: u64, active: bool, on_click: Callback<()>) -> 
     wrap_active_tint(btn, active)
 }
 
-fn brand_badge(is_private: bool) -> View {
+fn drag_spacer(on_drag: Callback<PointerEventInfo>, col: i32) -> View {
+    Border::new()
+        .background(Brush::from(Color::argb(0x01, 0, 0, 0)))
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .vertical_alignment(VerticalAlignment::Stretch)
+        .grid_column(col)
+        .on_pointer_pressed(on_drag)
+        .into()
+}
+
+fn brand_badge(is_private: bool, on_drag: Callback<PointerEventInfo>) -> View {
     let bg = if is_private {
         Color::argb(0x36, 0x8E, 0x62, 0xFF)
     } else {
@@ -627,6 +651,7 @@ fn brand_badge(is_private: bool) -> View {
         .border_brush(Brush::from(border))
         .margin(Thickness::new(0.0, 0.0, 4.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
+        .on_pointer_pressed(on_drag)
         .content(
             TextBlock::new()
                 .text("Chronos Navi")

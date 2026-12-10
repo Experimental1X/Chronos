@@ -54,7 +54,14 @@ const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_NCDESTROY: u32 = 0x0082;
 const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
+const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONDBLCLK: u32 = 0x0203;
 const HTTRANSPARENT: isize = -1;
+const HTCAPTION: usize = 2;
+const SPI_GETWORKAREA: u32 = 0x0030;
+const VK_LBUTTON: i32 = 0x01;
 const SM_CXSIZEFRAME: i32 = 32;
 const SM_CYSIZEFRAME: i32 = 33;
 const SM_CXPADDEDBORDER: i32 = 92;
@@ -213,6 +220,21 @@ unsafe extern "system" {
         l_param: isize,
     ) -> isize;
     fn PostMessageW(hwnd: *mut core::ffi::c_void, msg: u32, w_param: usize, l_param: isize) -> i32;
+    fn SendMessageW(
+        hwnd: *mut core::ffi::c_void,
+        msg: u32,
+        w_param: usize,
+        l_param: isize,
+    ) -> isize;
+    fn ReleaseCapture() -> i32;
+    fn GetAsyncKeyState(v_key: i32) -> i16;
+    fn GetCursorPos(point: *mut WinPoint) -> i32;
+    fn SystemParametersInfoW(
+        ui_action: u32,
+        ui_param: u32,
+        pv_param: *mut core::ffi::c_void,
+        f_win_ini: u32,
+    ) -> i32;
     fn SetWindowPos(
         window: *mut core::ffi::c_void,
         insert_after: *mut core::ffi::c_void,
@@ -549,6 +571,66 @@ pub fn close_window(window: NativeWindow) {
     }
 }
 
+/// Initiates native Win32 caption dragging (`ReleaseCapture` + `WM_NCLBUTTONDOWN`)
+/// when the left mouse button is pressed on the top toolbar background.
+pub fn begin_window_drag(window: NativeWindow) {
+    if !window.is_valid() {
+        return;
+    }
+    // SAFETY: standard Win32 caption drag initiation on a live top-level HWND.
+    unsafe {
+        if GetAsyncKeyState(VK_LBUTTON) < 0 {
+            let _ = ReleaseCapture();
+            SendMessageW(window.as_raw(), WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        }
+    }
+}
+
+/// Centers `window` inside the primary monitor's physical work area (excluding
+/// the Windows taskbar) and clamps its size so all edges and caption buttons
+/// fit cleanly on screen without double-scaling DPI.
+pub fn center_and_fit_window_to_work_area(window: NativeWindow) {
+    if !window.is_valid() {
+        return;
+    }
+    let mut work = WinRect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `work` is valid writable stack memory for `SPI_GETWORKAREA`.
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work) as *mut core::ffi::c_void, 0)
+    };
+    if ok == 0 {
+        return;
+    }
+    let work_w = (work.right - work.left).max(640);
+    let work_h = (work.bottom - work.top).max(480);
+    let scale = window_scale_factor(window).max(1.0);
+
+    let max_w = ((f64::from(work_w) * 0.85).round() as i32).min(work_w - 40).max(480);
+    let max_h = ((f64::from(work_h) * 0.85).round() as i32).min(work_h - 40).max(360);
+    let win_w = ((1280.0 * scale).round() as i32).min(max_w);
+    let win_h = ((820.0 * scale).round() as i32).min(max_h);
+    let x = work.left + (work_w - win_w) / 2;
+    let y = work.top + (work_h - win_h) / 2;
+
+    // SAFETY: single physical-pixel `SetWindowPos` on a live top-level HWND.
+    unsafe {
+        SetWindowPos(
+            window.as_raw(),
+            std::ptr::null_mut(),
+            x,
+            y,
+            win_w,
+            win_h,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
 /// Resizes a top-level window using logical DIP dimensions scaled for its DPI.
 pub fn resize_top_level_window(window: NativeWindow, logical_w: f64, logical_h: f64) {
     if !window.is_valid() {
@@ -848,20 +930,7 @@ pub fn install_borderless_chrome(window: NativeWindow, top_bar_height_dips: f64)
     }
 
     let _ = apply_liquid_glass_frame(window, BackdropKind::Acrylic);
-
-    // SAFETY: `SWP_FRAMECHANGED` triggers `WM_NCCALCSIZE` immediately so the
-    // standard Win32 title bar disappears on the first frame.
-    unsafe {
-        SetWindowPos(
-            window.as_raw(),
-            std::ptr::null_mut(),
-            0,
-            0,
-            0,
-            0,
-            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-    }
+    center_and_fit_window_to_work_area(window);
 }
 
 /// Updates the live top-bar drag layout used by `WM_NCHITTEST` and subclasses
@@ -1053,6 +1122,34 @@ unsafe extern "system" fn bridge_nchittest_wndproc(
         let region = evaluate_nchittest_for_parent(parent_raw, l_param, &layout);
         if region.is_non_client_passthrough() {
             return HTTRANSPARENT;
+        }
+    } else if msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK {
+        let layout = BORDERLESS_SUBCLASSES.with(|cell| {
+            cell.borrow()
+                .get(&parent_key)
+                .map(|e| e.layout)
+                .unwrap_or_default()
+        });
+        let mut cursor = WinPoint { x: 0, y: 0 };
+        // SAFETY: reading live cursor screen coordinates during mouse event.
+        if unsafe { GetCursorPos(&raw mut cursor) } != 0 {
+            let screen_lparam = ((cursor.y as i16 as u16 as isize) << 16)
+                | (cursor.x as i16 as u16 as isize);
+            let parent_raw = parent_key as *mut core::ffi::c_void;
+            let region = evaluate_nchittest_for_parent(parent_raw, screen_lparam, &layout);
+            if region == crate::window::chrome::HitTestRegion::Caption {
+                let nc_msg = if msg == WM_LBUTTONDBLCLK {
+                    WM_NCLBUTTONDBLCLK
+                } else {
+                    WM_NCLBUTTONDOWN
+                };
+                // SAFETY: forwarding caption click/double-click to parent HWND.
+                unsafe {
+                    let _ = ReleaseCapture();
+                    SendMessageW(parent_raw, nc_msg, HTCAPTION, screen_lparam);
+                }
+                return 0;
+            }
         }
     } else if msg == WM_NCDESTROY {
         BRIDGE_SUBCLASSES.with(|cell| {
