@@ -261,7 +261,11 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             .grid_column(1)
             .content(address_pill);
         Grid::new()
-            .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Star(1.0)])
+            .columns([
+                GridLength::Star(1.0),
+                GridLength::Auto,
+                GridLength::Star(1.0),
+            ])
             .grid_column(1)
             .children((
                 drag_spacer(callbacks.on_drag.clone(), 0),

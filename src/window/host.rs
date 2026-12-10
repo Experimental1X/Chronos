@@ -601,7 +601,12 @@ pub fn center_and_fit_window_to_work_area(window: NativeWindow) {
     };
     // SAFETY: `work` is valid writable stack memory for `SPI_GETWORKAREA`.
     let ok = unsafe {
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work) as *mut core::ffi::c_void, 0)
+        SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            (&raw mut work) as *mut core::ffi::c_void,
+            0,
+        )
     };
     if ok == 0 {
         return;
@@ -610,8 +615,12 @@ pub fn center_and_fit_window_to_work_area(window: NativeWindow) {
     let work_h = (work.bottom - work.top).max(480);
     let scale = window_scale_factor(window).max(1.0);
 
-    let max_w = ((f64::from(work_w) * 0.85).round() as i32).min(work_w - 40).max(480);
-    let max_h = ((f64::from(work_h) * 0.85).round() as i32).min(work_h - 40).max(360);
+    let max_w = ((f64::from(work_w) * 0.85).round() as i32)
+        .min(work_w - 40)
+        .max(480);
+    let max_h = ((f64::from(work_h) * 0.85).round() as i32)
+        .min(work_h - 40)
+        .max(360);
     let win_w = ((1280.0 * scale).round() as i32).min(max_w);
     let win_h = ((820.0 * scale).round() as i32).min(max_h);
     let x = work.left + (work_w - win_w) / 2;
@@ -1133,8 +1142,8 @@ unsafe extern "system" fn bridge_nchittest_wndproc(
         let mut cursor = WinPoint { x: 0, y: 0 };
         // SAFETY: reading live cursor screen coordinates during mouse event.
         if unsafe { GetCursorPos(&raw mut cursor) } != 0 {
-            let screen_lparam = ((cursor.y as i16 as u16 as isize) << 16)
-                | (cursor.x as i16 as u16 as isize);
+            let screen_lparam =
+                ((cursor.y as i16 as u16 as isize) << 16) | (cursor.x as i16 as u16 as isize);
             let parent_raw = parent_key as *mut core::ffi::c_void;
             let region = evaluate_nchittest_for_parent(parent_raw, screen_lparam, &layout);
             if region == crate::window::chrome::HitTestRegion::Caption {
