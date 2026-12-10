@@ -47,7 +47,7 @@ pub struct ChildBounds {
 
 /// Shared interface to control the embedded browser from `SafariApp`.
 pub struct CefController {
-    inner: Arc<CefShared>,
+    inner: Arc<imp::CefShared>,
     events_rx: Mutex<Option<Receiver<EngineEvent>>>,
 }
 
@@ -219,7 +219,8 @@ mod imp {
             }
             drop(guard);
 
-            let mut task = CreateBrowserTask::new(Arc::clone(self), Mutex::new(Some(req)));
+            let pending = Arc::new(Mutex::new(Some(req)));
+            let mut task = CreateBrowserTask::new(Arc::clone(self), pending);
             post_task(ThreadId::UI, Some(&mut task));
         }
 
@@ -453,7 +454,7 @@ mod imp {
     wrap_task! {
         struct CreateBrowserTask {
             shared: Arc<CefShared>,
-            pending: Mutex<Option<PendingBrowser>>,
+            pending: Arc<Mutex<Option<PendingBrowser>>>,
         }
 
         impl Task {

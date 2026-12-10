@@ -5,7 +5,7 @@
 
 use windows_reactor::{
     Border, Brush, Button, Callback, ChildrenControl, Color, Component, ContentControl,
-    CornerRadius, FontWeight, HorizontalAlignment, LayoutControl, StackPanel, TextBlock,
+    CornerRadius, FontWeight, HorizontalAlignment, Key, LayoutControl, StackPanel, TextBlock,
     TextWrapping, Thickness, VerticalAlignment, View, ViewContext,
 };
 
@@ -130,7 +130,12 @@ pub fn build_interactive(model: &DropdownModel, callbacks: DropdownCallbacks) ->
             .content(TextBlock::new().text("Resume Browser").font_size(12.0)),
     );
 
-    let panel = StackPanel::new().spacing(8.0).children(items);
+    let keyed: Vec<(Key, View)> = items
+        .into_iter()
+        .enumerate()
+        .map(|(index, view)| (Key::from(index), view))
+        .collect();
+    let panel = StackPanel::new().spacing(8.0).keyed_children(keyed);
 
     Border::new()
         .width(320.0)

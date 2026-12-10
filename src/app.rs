@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows_reactor::{
-    App, Brush, Color, Component, ComponentContext, CompositionHostEvent, ElementRef, Grid,
-    GridChildExt, GridLength, View, ViewContext, WindowBackdrop, WindowSize, WindowTheme,
-    WindowVisuals,
+    App, Brush, ChildrenControl, Color, Component, ComponentContext, CompositionHostEvent,
+    ElementRef, Grid, GridChildExt, GridLength, View, ViewContext, WindowBackdrop, WindowSize,
+    WindowTheme, WindowVisuals,
 };
 
 use crate::engine::{self, CefController, ChildBounds, EngineEvent};
