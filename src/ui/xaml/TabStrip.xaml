@@ -11,15 +11,15 @@
   </Grid.ColumnDefinitions>
 
   <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
-    <Border Width="190" Height="28" CornerRadius="8" Background="#0AFFFFFF">
+    <Border Width="190" Height="28" CornerRadius="10" Background="#12FFFFFF">
       <StackPanel Orientation="Horizontal" Spacing="6">
-        <TextBlock Text="🌐" FontSize="11" />
-        <TextBlock x:Name="TabStripTitleText" Text="Start Page" FontSize="12" />
+        <FontIcon FontFamily="Segoe Fluent Icons" FontSize="13" Glyph="&#xE774;" />
+        <TextBlock x:Name="TabStripTitleText" Text="Start Page" FontFamily="Assets/Fonts/SF-Pro.ttf#SF Pro" FontSize="12" />
       </StackPanel>
     </Border>
   </StackPanel>
 
-  <Button x:Name="TabStripNewTabButton" Grid.Column="1" Width="28" Height="26">
-    <TextBlock Text="+" FontSize="14" />
+  <Button x:Name="TabStripNewTabButton" Grid.Column="1" Width="36" Height="28" Padding="0" MinWidth="0" MinHeight="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+    <FontIcon FontFamily="Segoe Fluent Icons" FontSize="13" Glyph="&#xE710;" />
   </Button>
 </Grid>

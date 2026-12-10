@@ -35,7 +35,15 @@ jobs:
           components: rustfmt, clippy
 
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        shell: pwsh
+        run: |
+          $out = & cargo fmt --all -- --check 2>&1
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            @('### cargo fmt failed', '```diff') + ($out | Select-Object -First 120) + @('```') |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit $LASTEXITCODE
+          }
 
       - name: Cache proprietary-codec CEF
         id: cef-cache
@@ -131,13 +139,37 @@ jobs:
           }
 
       - name: Build
-        run: cargo build --release --all-targets
+        shell: pwsh
+        run: |
+          $out = & cargo build --release --all-targets 2>&1
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            @('### cargo build failed', '```text') + ($out | Select-Object -Last 120) + @('```') |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit $LASTEXITCODE
+          }
 
       - name: Unit tests
-        run: cargo test --release
+        shell: pwsh
+        run: |
+          $out = & cargo test --release 2>&1
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            @('### cargo test failed', '```text') + ($out | Select-Object -Last 120) + @('```') |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit $LASTEXITCODE
+          }
 
       - name: Clippy
-        run: cargo clippy --release --all-targets --all-features
+        shell: pwsh
+        run: |
+          $out = & cargo clippy --release --all-targets --all-features 2>&1
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            @('### cargo clippy failed', '```text') + ($out | Select-Object -Last 120) + @('```') |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit $LASTEXITCODE
+          }
 
       - name: Package portable release archive
         shell: pwsh
@@ -173,8 +205,14 @@ jobs:
             Copy-Item -Recurse -Force $_.FullName (Join-Path dist/stage $_.Name)
           }
 
+          if (Test-Path "assets/fonts/SF-Pro.ttf") {
+            New-Item -ItemType Directory -Force -Path dist/stage/Assets/Fonts | Out-Null
+            Copy-Item "assets/fonts/SF-Pro.ttf" "dist/stage/Assets/Fonts/SF-Pro.ttf"
+          }
+
           foreach ($required in @(
             "chronos-navi.exe",
+            "Assets/Fonts/SF-Pro.ttf",
             "libcef.dll",
             "icudtl.dat",
             "resources.pak",

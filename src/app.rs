@@ -1509,7 +1509,7 @@ pub fn start_page_data_url(
   :root {{ color-scheme: dark; }}
   body {{
     margin: 0; min-height: 100vh;
-    font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    font-family: "SF Pro", -apple-system, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
     background: radial-gradient(circle at 20% 15%, {accent}55, transparent 48%),
                 radial-gradient(circle at 80% 85%, rgba(120, 62, 160, 0.25), transparent 50%),
                 #16171d;
