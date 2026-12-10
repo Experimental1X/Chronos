@@ -56,16 +56,20 @@ getrandom = { version = "0.3", features = ["std"] }
 
 zeroize = { version = "1", features = ["derive"] }
 
+# --- Browser Engine (CEF) -------------------------------------------------
+# Prebuilt Chromium Embedded Framework bindings (`tauri-apps/cef-rs`).
+# Built in CI against BoCEFwPC CEF 150 (`proprietary_codecs=true`,
+# `ffmpeg_branding="Chrome"`) via `CEF_PATH`.
+cef = { version = "150.2.1+150.0.14", default-features = false, features = ["resources"], optional = true }
+
 # --- Shared --------------------------------------------------------------
 thiserror = "2.0.21"
 
 [features]
-default = []
+default = ["engine-chromium"]
 
-# Links the native Chromium ("Vanadium") surface library. Off by default so
-# that the tree builds without the vendored engine present; the FFI surface
-# is declared behind this flag in `src/engine/bindings.rs`.
-engine-chromium = []
+# Enables the prebuilt CEF Chromium engine via `cef-rs`.
+engine-chromium = ["dep:cef"]
 
 [profile.release]
 opt-level = 3

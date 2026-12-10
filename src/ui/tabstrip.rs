@@ -1,10 +1,12 @@
 //! The tab strip.
 //!
-//! Safari 27 renders tabs inside the unified top bar. This module keeps the
-//! strip as its own layout so that the pinned / unpinned presentation can
-//! diverge later without touching the toolbar markup.
+//! Safari 27 renders floating tab segments above or inside the unified chrome.
 
-use windows_reactor::{Component, View, ViewContext};
+use windows_reactor::{
+    Border, Brush, Button, Callback, ChildrenControl, Color, Component, ContentControl,
+    CornerRadius, Grid, GridChildExt, GridLength, HorizontalAlignment, LayoutControl, Orientation,
+    StackPanel, TextBlock, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
+};
 
 use crate::ui::{Actions, render, xaml_loader};
 
@@ -21,11 +23,73 @@ const TEMPLATE: &str = include_str!("xaml/TabStrip.xaml");
 pub struct TabStripModel {
     /// Title of the active tab.
     pub active_title: String,
+    /// Whether the active tab is currently loading.
+    pub is_loading: bool,
     /// Number of open tabs.
     pub tab_count: usize,
 }
 
-/// Builds the tab strip and binds it to `actions`.
+/// Builds the live interactive tab strip.
+pub fn build_interactive(model: &TabStripModel, on_new_tab: Callback<()>) -> View {
+    let icon = if model.is_loading { "⟳" } else { "🌐" };
+    let title = if model.active_title.is_empty() {
+        "Start Page".to_string()
+    } else {
+        model.active_title.clone()
+    };
+
+    let tab_inner = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(6.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .children((
+            TextBlock::new().text(icon).font_size(11.0),
+            TextBlock::new()
+                .text(title)
+                .font_size(12.0)
+                .max_lines(1)
+                .text_trimming(TextTrimming::CharacterEllipsis),
+        ));
+
+    let active_tab = Border::new()
+        .min_width(180.0)
+        .max_width(240.0)
+        .height(28.0)
+        .corner_radius(CornerRadius::uniform(8.0))
+        .background(Brush::from(Color::argb(0x1A, 0xFF, 0xFF, 0xFF)))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(Color::argb(0x26, 0xFF, 0xFF, 0xFF)))
+        .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
+        .horizontal_alignment(HorizontalAlignment::Left)
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(tab_inner);
+
+    let tabs_row = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(6.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(0)
+        .children((active_tab,));
+
+    let new_tab_btn = Button::new()
+        .width(28.0)
+        .height(26.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .on_click(on_new_tab)
+        .grid_column(1)
+        .content(TextBlock::new().text("+").font_size(14.0));
+
+    Grid::new()
+        .height(36.0)
+        .margin(Thickness::new(12.0, 0.0, 12.0, 0.0))
+        .columns([GridLength::Star(1.0), GridLength::Auto])
+        .background(Brush::from(Color::argb(0, 0, 0, 0)))
+        .grid_row(1)
+        .children((tabs_row, new_tab_btn))
+}
+
+/// Builds the tab strip from the static XAML template and binds it to `actions`.
+#[allow(dead_code)]
 pub fn build<C, M>(
     model: &TabStripModel,
     context: &mut ViewContext<C>,

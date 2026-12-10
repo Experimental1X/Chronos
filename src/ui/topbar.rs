@@ -1,12 +1,17 @@
 //! The unified Safari 27 top bar.
 //!
-//! The bar merges Safari's toolbar, tab strip affordances and the address
-//! field into a single translucent strip that sits on top of the Mica Alt
-//! backdrop.
+//! Merges Safari's navigation buttons, a translucent Liquid Glass address pill
+//! with Enter-to-navigate support, and vault/settings controls into a 52 DIP
+//! unified toolbar over the Mica Alt backdrop.
 
-use windows_reactor::{Component, View, ViewContext};
+use windows_reactor::{
+    AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, Callback, ChildrenControl, Color,
+    Component, ContentControl, CornerRadius, Grid, GridChildExt, GridLength, HorizontalAlignment,
+    KeyAccelerator, KeyAccelerators, LayoutControl, Orientation, StackPanel, TextBlock, TextBox,
+    Thickness, VerticalAlignment, View, ViewContext,
+};
 
-use crate::ui::{Actions, render, xaml_loader};
+use crate::ui::{Actions, node::UiNode, render, xaml_loader};
 
 /// Identifier of the sidebar toggle.
 pub const SIDEBAR_BUTTON_ID: &str = "TopBarSidebarButton";
@@ -29,8 +34,10 @@ const TEMPLATE: &str = include_str!("xaml/TopBar.xaml");
 /// State rendered by the top bar.
 #[derive(Debug, Clone, Default)]
 pub struct TopBarModel {
-    /// Current address bar contents.
+    /// Current editable draft in the address field.
     pub url: String,
+    /// Security indicator glyph (`🔒`, `🛡`, or `⚠`).
+    pub security_glyph: String,
     /// Whether the shell can navigate back.
     pub can_go_back: bool,
     /// Whether the shell can navigate forward.
@@ -45,7 +52,154 @@ pub struct TopBarModel {
     pub vault_unlocked: bool,
 }
 
-/// Builds the top bar and binds it to `actions`.
+/// Callbacks wired into the interactive Safari top bar.
+pub struct TopBarCallbacks {
+    /// Toggle sidebar pressed.
+    pub on_sidebar: Callback<()>,
+    /// Back button pressed.
+    pub on_back: Callback<()>,
+    /// Forward button pressed.
+    pub on_forward: Callback<()>,
+    /// Reload / stop button pressed.
+    pub on_reload: Callback<()>,
+    /// Address field text changed.
+    pub on_address_changed: Callback<String>,
+    /// Enter pressed or Go clicked.
+    pub on_submit: Callback<()>,
+    /// Vault button pressed.
+    pub on_vault: Callback<()>,
+    /// Settings button pressed.
+    pub on_settings: Callback<()>,
+}
+
+/// Builds the live, interactive WinUI top bar with an editable Liquid Glass
+/// address pill.
+pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> View {
+    let left_controls = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(4.0)
+        .margin(Thickness::new(12.0, 0.0, 0.0, 0.0))
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(0)
+        .children((
+            nav_button(
+                if model.sidebar_visible { "◧" } else { "☰" },
+                34.0,
+                true,
+                callbacks.on_sidebar,
+            ),
+            nav_button("‹", 30.0, model.can_go_back, callbacks.on_back),
+            nav_button("›", 30.0, model.can_go_forward, callbacks.on_forward),
+            nav_button(
+                if model.is_loading { "×" } else { "⟳" },
+                30.0,
+                true,
+                callbacks.on_reload,
+            ),
+        ));
+
+    let glyph = if model.security_glyph.is_empty() {
+        "🔒"
+    } else {
+        model.security_glyph.as_str()
+    };
+
+    let address_input = TextBox::new()
+        .text(model.url.clone())
+        .placeholder_text("Search or enter website name")
+        .background(Brush::from(Color::argb(0, 0, 0, 0)))
+        .border_thickness(Thickness::uniform(0.0))
+        .vertical_alignment(VerticalAlignment::Center)
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .on_text_changed(callbacks.on_address_changed)
+        .grid_column(1);
+
+    let go_button = Button::new()
+        .width(28.0)
+        .height(24.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .on_click(callbacks.on_submit.clone())
+        .grid_column(2)
+        .content(TextBlock::new().text("→").font_size(12.0));
+
+    let address_grid = Grid::new()
+        .columns([
+            GridLength::Auto,
+            GridLength::Star(1.0),
+            GridLength::Auto,
+        ])
+        .column_spacing(6.0)
+        .key_accelerators(KeyAccelerators::new([KeyAccelerator::new(
+            AcceleratorKey::Enter,
+            AcceleratorModifiers::None,
+            callbacks.on_submit,
+        )]))
+        .children((
+            TextBlock::new()
+                .text(glyph)
+                .font_size(12.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(0),
+            address_input,
+            go_button,
+        ));
+
+    let address_pill = Border::new()
+        .height(34.0)
+        .corner_radius(CornerRadius::uniform(17.0))
+        .background(Brush::from(Color::argb(0x1C, 0xFF, 0xFF, 0xFF)))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(Color::argb(0x28, 0xFF, 0xFF, 0xFF)))
+        .margin(Thickness::new(16.0, 0.0, 16.0, 0.0))
+        .padding(Thickness::new(12.0, 0.0, 6.0, 0.0))
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(1)
+        .content(address_grid);
+
+    let right_controls = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(4.0)
+        .margin(Thickness::new(0.0, 0.0, 12.0, 0.0))
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(2)
+        .children((
+            nav_button(
+                if model.vault_unlocked { "🔓" } else { "🔒" },
+                34.0,
+                true,
+                callbacks.on_vault,
+            ),
+            nav_button(
+                if model.settings_open { "×" } else { "⋯" },
+                34.0,
+                true,
+                callbacks.on_settings,
+            ),
+        ));
+
+    Grid::new()
+        .height(52.0)
+        .columns([
+            GridLength::Auto,
+            GridLength::Star(1.0),
+            GridLength::Auto,
+        ])
+        .background(Brush::from(Color::argb(0, 0, 0, 0)))
+        .grid_row(0)
+        .children((left_controls, address_pill, right_controls))
+}
+
+fn nav_button(label: &str, width: f64, enabled: bool, on_click: Callback<()>) -> View {
+    Button::new()
+        .width(width)
+        .height(28.0)
+        .is_enabled(enabled)
+        .on_click(on_click)
+        .content(TextBlock::new().text(label).font_size(14.0))
+}
+
+/// Builds the top bar from the static XAML template and binds it to `actions`.
+#[allow(dead_code)]
 pub fn build<C, M>(model: &TopBarModel, context: &mut ViewContext<C>, actions: &Actions<M>) -> View
 where
     C: Component<Message = M>,
@@ -62,20 +216,38 @@ where
     if let Some(node) = tree.find_mut(FORWARD_BUTTON_ID) {
         node.set_attr("IsEnabled", bool_text(model.can_go_forward));
     }
-    if let Some(node) = tree.find_mut(RELOAD_BUTTON_ID) {
-        node.set_attr("Text", if model.is_loading { "×" } else { "⟳" });
-    }
-    if let Some(node) = tree.find_mut(VAULT_BUTTON_ID) {
-        node.set_attr("Text", if model.vault_unlocked { "🔓" } else { "🔒" });
-    }
-    if let Some(node) = tree.find_mut(SIDEBAR_BUTTON_ID) {
-        node.set_attr("Text", if model.sidebar_visible { "◧" } else { "☰" });
-    }
-    if let Some(node) = tree.find_mut(SETTINGS_BUTTON_ID) {
-        node.set_attr("Text", if model.settings_open { "×" } else { "⋯" });
-    }
+    set_button_label(
+        &mut tree,
+        RELOAD_BUTTON_ID,
+        if model.is_loading { "×" } else { "⟳" },
+    );
+    set_button_label(
+        &mut tree,
+        VAULT_BUTTON_ID,
+        if model.vault_unlocked { "🔓" } else { "🔒" },
+    );
+    set_button_label(
+        &mut tree,
+        SIDEBAR_BUTTON_ID,
+        if model.sidebar_visible { "◧" } else { "☰" },
+    );
+    set_button_label(
+        &mut tree,
+        SETTINGS_BUTTON_ID,
+        if model.settings_open { "×" } else { "⋯" },
+    );
 
     render::render(&tree, context, actions)
+}
+
+fn set_button_label(tree: &mut UiNode, button_id: &str, label: &str) {
+    if let Some(node) = tree.find_mut(button_id) {
+        if let Some(child) = node.children.first_mut() {
+            child.set_attr("Text", label);
+        } else {
+            node.set_attr("Text", label);
+        }
+    }
 }
 
 /// Renders a boolean as the XAML spelling of `true` and `false`.

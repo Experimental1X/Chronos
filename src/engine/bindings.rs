@@ -1,12 +1,9 @@
-//! The C ABI surface of the native Chromium wrapper.
+//! Native surface handle wrapper and non-CEF fallback stubs.
 //!
-//! The vendored engine exposes a small, stable C ABI. Everything the shell
-//! needs is declared here so that the Rust side never links against Chromium
-//! headers directly.
-//!
-//! The `engine-chromium` cargo feature selects the real implementation. With
-//! the feature disabled the same symbols are provided as inert stubs, which
-//! keeps the tree buildable without the vendored engine present.
+//! When the `engine-chromium` feature is enabled (the default), the live CEF
+//! runtime in [`crate::engine::cef_runtime`] drives rendering and navigation.
+//! When disabled (`--no-default-features`), inert stubs keep the module graph
+//! compilable for headless UI/vault tests.
 
 use std::ffi::c_char;
 use std::sync::Arc;
@@ -26,94 +23,11 @@ pub mod status {
     pub const ENGINE_UNAVAILABLE: i32 = -3;
 }
 
-/// Creates a native surface for the given renderer process.
-///
-/// # Safety
-///
-/// `user_data_dir` must be a valid, NUL-terminated C string that stays alive
-/// for the duration of the call.
-#[cfg(feature = "engine-chromium")]
-pub unsafe fn surface_create(
-    renderer_process_id: u32,
-    width: i32,
-    height: i32,
-    user_data_dir: *const c_char,
-) -> SurfaceHandle {
-    unsafe { vanadium_surface_create(renderer_process_id, width, height, user_data_dir) }
-}
-
-/// Destroys a native surface.
-///
-/// # Safety
-///
-/// `surface` must have been produced by [`surface_create`] and must not be
-/// used afterwards.
-#[cfg(feature = "engine-chromium")]
-pub unsafe fn surface_destroy(surface: SurfaceHandle) {
-    unsafe { vanadium_surface_destroy(surface) }
-}
-
-/// Navigates a surface to `url`.
-///
-/// # Safety
-///
-/// `surface` must be a live handle and `url` a valid NUL-terminated C string.
-#[cfg(feature = "engine-chromium")]
-pub unsafe fn surface_navigate(surface: SurfaceHandle, url: *const c_char) -> i32 {
-    unsafe { vanadium_surface_navigate(surface, url) }
-}
-
-/// Resizes the native surface.
-///
-/// # Safety
-///
-/// `surface` must be a live handle.
-#[cfg(feature = "engine-chromium")]
-pub unsafe fn surface_set_bounds(surface: SurfaceHandle, x: i32, y: i32, width: i32, height: i32) {
-    unsafe { vanadium_surface_set_bounds(surface, x, y, width, height) }
-}
-
-/// Returns the child window that hosts the rendered content.
-///
-/// The shell reparents this window into the WinUI hierarchy, which is what
-/// keeps the Chromium compositor and the WinUI compositor in lockstep.
-///
-/// # Safety
-///
-/// `surface` must be a live handle.
-#[cfg(feature = "engine-chromium")]
-pub unsafe fn surface_child_window(surface: SurfaceHandle) -> SurfaceHandle {
-    unsafe { vanadium_surface_child_hwnd(surface) }
-}
-
-#[cfg(feature = "engine-chromium")]
-#[link(name = "vanadium_surface")]
-unsafe extern "C" {
-    fn vanadium_surface_create(
-        renderer_process_id: u32,
-        width: i32,
-        height: i32,
-        user_data_dir: *const c_char,
-    ) -> SurfaceHandle;
-
-    fn vanadium_surface_destroy(surface: SurfaceHandle);
-
-    fn vanadium_surface_navigate(surface: SurfaceHandle, url: *const c_char) -> i32;
-
-    fn vanadium_surface_set_bounds(surface: SurfaceHandle, x: i32, y: i32, width: i32, height: i32);
-
-    fn vanadium_surface_child_hwnd(surface: SurfaceHandle) -> SurfaceHandle;
-}
-
-/// Stub implementation used when the vendored engine is not linked.
-///
-/// The stubs mirror the real ABI so that call sites are identical in both
-/// configurations; they simply report that no engine is available.
-#[cfg(not(feature = "engine-chromium"))]
+/// Inert stubs used when building without the CEF engine feature.
 pub mod stub {
     use super::{SurfaceHandle, status};
 
-    /// See the real implementation in the `engine-chromium` configuration.
+    /// Creates a null surface handle.
     ///
     /// # Safety
     ///
@@ -127,58 +41,24 @@ pub mod stub {
         std::ptr::null_mut()
     }
 
-    /// See the real implementation in the `engine-chromium` configuration.
+    /// No-op surface destructor.
     ///
     /// # Safety
     ///
-    /// `surface` must have been produced by [`surface_create`] and must not
-    /// be used afterwards.
+    /// `surface` must have been produced by [`surface_create`].
     pub unsafe fn surface_destroy(_surface: SurfaceHandle) {}
 
-    /// See the real implementation in the `engine-chromium` configuration.
+    /// Reports [`status::ENGINE_UNAVAILABLE`].
     ///
     /// # Safety
     ///
-    /// `surface` must be a live handle and `url` a valid NUL-terminated C
-    /// string.
+    /// `surface` and `url` follow the C ABI contract.
     pub unsafe fn surface_navigate(_surface: SurfaceHandle, _url: *const std::ffi::c_char) -> i32 {
         status::ENGINE_UNAVAILABLE
-    }
-
-    /// See the real implementation in the `engine-chromium` configuration.
-    ///
-    /// # Safety
-    ///
-    /// `surface` must be a live handle.
-    pub unsafe fn surface_set_bounds(
-        _surface: SurfaceHandle,
-        _x: i32,
-        _y: i32,
-        _width: i32,
-        _height: i32,
-    ) {
-    }
-
-    /// See the real implementation in the `engine-chromium` configuration.
-    ///
-    /// # Safety
-    ///
-    /// `surface` must be a live handle.
-    pub unsafe fn surface_child_window(_surface: SurfaceHandle) -> SurfaceHandle {
-        std::ptr::null_mut()
     }
 }
 
 /// A cloneable handle to a native surface.
-///
-/// The native handle is owned by an [`Arc`], so a surface can be shared
-/// between the viewport and the navigation controller without risking a
-/// double free: the handle is destroyed exactly once, when the last clone
-/// is dropped.
-///
-/// A plain `#[derive(Clone)]` straight over the raw handle would be unsound
-/// -- two owners would each destroy the same native surface on drop -- which
-/// is why the ownership lives one level down, in [`SurfaceInner`].
 #[derive(Clone)]
 pub struct NativeSurface {
     inner: Arc<SurfaceInner>,
@@ -194,13 +74,6 @@ impl Drop for SurfaceInner {
         if self.handle.is_null() {
             return;
         }
-
-        #[cfg(feature = "engine-chromium")]
-        unsafe {
-            self::surface_destroy(self.handle);
-        }
-
-        #[cfg(not(feature = "engine-chromium"))]
         unsafe {
             self::stub::surface_destroy(self.handle);
         }
@@ -208,22 +81,11 @@ impl Drop for SurfaceInner {
 }
 
 impl NativeSurface {
-    /// Creates a surface owned by the engine.
+    /// Creates a placeholder surface handle.
     pub fn new(renderer_process_id: u32, width: i32, height: i32, user_data_dir: &str) -> Self {
         let mut path = user_data_dir.to_string();
         path.push('\0');
 
-        #[cfg(feature = "engine-chromium")]
-        let handle = unsafe {
-            self::surface_create(
-                renderer_process_id,
-                width,
-                height,
-                path.as_ptr() as *const c_char,
-            )
-        };
-
-        #[cfg(not(feature = "engine-chromium"))]
         let handle = unsafe {
             self::stub::surface_create(
                 renderer_process_id,
@@ -252,18 +114,7 @@ impl NativeSurface {
     pub fn navigate(&self, url: &str) -> i32 {
         let mut url = url.to_string();
         url.push('\0');
-
-        #[cfg(feature = "engine-chromium")]
-        {
-            unsafe { self::surface_navigate(self.inner.handle, url.as_ptr() as *const c_char) }
-        }
-
-        #[cfg(not(feature = "engine-chromium"))]
-        {
-            unsafe {
-                self::stub::surface_navigate(self.inner.handle, url.as_ptr() as *const c_char)
-            }
-        }
+        unsafe { self::stub::surface_navigate(self.inner.handle, url.as_ptr() as *const c_char) }
     }
 }
 
@@ -287,9 +138,6 @@ mod tests {
         assert_eq!(clone.handle(), handle);
 
         drop(surface);
-
-        // The clone still owns the surface, so the handle survives the drop
-        // of the original.
         assert_eq!(clone.handle(), handle);
     }
 }

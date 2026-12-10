@@ -1,9 +1,60 @@
-//! Launching and supervising the engine processes.
+//! Launching and supervising the engine processes and Chromium flags.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use thiserror::Error;
+
+/// Ungoogled Chromium privacy switches (without leading `--`).
+///
+/// Used both by [`LaunchConfig`] for subprocess spawning and by CEF's
+/// `on_before_command_line_processing` hook so privacy hardening lives in one
+/// place.
+pub const PRIVACY_SWITCHES: &[(&str, Option<&str>)] = &[
+    ("disable-background-networking", None),
+    ("disable-component-update", None),
+    ("disable-domain-reliability", None),
+    ("disable-sync", None),
+    ("disable-breakpad", None),
+    ("disable-client-side-phishing-detection", None),
+    ("disable-speech-api", None),
+    ("no-first-run", None),
+    ("no-default-browser-check", None),
+    ("no-pings", None),
+    (
+        "disable-features",
+        Some(
+            "AutofillServerCommunication,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions,OptimizationHints,MediaRouter,MacWebContentsOcclusion",
+        ),
+    ),
+];
+
+/// Hardware-accelerated rendering and 4K/8K media decode switches.
+pub const MEDIA_AND_GPU_SWITCHES: &[(&str, Option<&str>)] = &[
+    ("enable-gpu-rasterization", None),
+    ("ignore-gpu-blocklist", None),
+    (
+        "enable-features",
+        Some("PlatformHEVCDecoderSupport,MediaFoundationD3D11VideoCapture"),
+    ),
+];
+
+/// Returns all hardened privacy and hardware-acceleration switches as
+/// `(name, optional_value)` pairs suitable for `CefCommandLine`.
+pub fn engine_switches() -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
+    PRIVACY_SWITCHES
+        .iter()
+        .chain(MEDIA_AND_GPU_SWITCHES.iter())
+        .copied()
+}
+
+/// Formats a switch pair into a `--name` or `--name=value` CLI argument.
+pub fn format_cli_switch(name: &str, value: Option<&str>) -> String {
+    match value {
+        Some(val) => format!("--{name}={val}"),
+        None => format!("--{name}"),
+    }
+}
 
 /// Failures raised while starting the engine.
 #[derive(Debug, Error)]
@@ -47,17 +98,11 @@ impl LaunchConfig {
 
     /// The command line switches handed to the engine.
     pub fn arguments(&self) -> Vec<String> {
-        let mut arguments = vec![
-            format!("--user-data-dir={}", self.user_data_dir.display()),
-            "--disable-background-networking".to_string(),
-            "--disable-component-update".to_string(),
-            "--disable-sync".to_string(),
-            "--no-first-run".to_string(),
-            "--no-default-browser-check".to_string(),
-            // The shell owns the window chrome; the engine must never paint
-            // its own.
-            "--disable-features=MacWebContentsOcclusion".to_string(),
-        ];
+        let mut arguments = vec![format!("--user-data-dir={}", self.user_data_dir.display())];
+
+        for (name, value) in engine_switches() {
+            arguments.push(format_cli_switch(name, value));
+        }
 
         if !self.sandbox {
             arguments.push("--no-sandbox".to_string());
@@ -110,8 +155,6 @@ impl EngineProcess {
             return;
         };
 
-        // The engine installs its own atexit handlers; a graceful request
-        // first, then a hard stop.
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -124,9 +167,21 @@ impl Drop for EngineProcess {
 }
 
 /// Returns the default location of the vendored engine executable.
-///
-/// Phase 1 ships without the engine binary; phase 2 vendors it under
-/// `vendor/vanadium/` and this path resolves to it.
 pub fn default_executable(root: &Path) -> PathBuf {
     root.join("vendor").join("vanadium").join("chrome.exe")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_config_includes_hardened_privacy_flags() {
+        let config = LaunchConfig::new("chronos.exe", "profile");
+        let args = config.arguments();
+        assert!(args.contains(&"--disable-background-networking".to_string()));
+        assert!(args.contains(&"--disable-sync".to_string()));
+        assert!(args.contains(&"--disable-domain-reliability".to_string()));
+        assert!(args.contains(&"--enable-gpu-rasterization".to_string()));
+    }
 }

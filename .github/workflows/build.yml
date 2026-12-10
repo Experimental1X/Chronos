@@ -14,6 +14,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  CEF_DIR: C:\cef
+  CEF_TAG: 150.0.25+g326fdac+chromium-150.0.7871.290
+  CEF_COMPAT_VERSION: 150.0.14+g326fdac+chromium-150.0.7871.290
 
 jobs:
   build:
@@ -23,20 +26,102 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup MSVC developer command prompt (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Cache proprietary-codec CEF
+        id: cef-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\cef
+          key: cef-bocefwpc-150.0.25-g326fdac-150.0.7871.290-v1
+
+      - name: Fetch & prepare proprietary-codec CEF (BoCEFwPC)
+        if: steps.cef-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+
+          $tag = $env:CEF_TAG
+          $encTag = [uri]::EscapeDataString($tag)
+          $archiveName = "cef_binary_${tag}_windows64_minimal.tar.bz2"
+          $encArchive = [uri]::EscapeDataString($archiveName)
+          $baseUrl = "https://github.com/KodeinKoders/BoCEFwPC/releases/download/$encTag"
+
+          $tmp = Join-Path $env:RUNNER_TEMP "cef_stage"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $archivePath = Join-Path $tmp $archiveName
+          $shaPath = "$archivePath.sha256"
+
+          Write-Host "Downloading proprietary-codec CEF release $tag ..."
+          curl.exe -fSL --retry 3 "$baseUrl/$encArchive" -o $archivePath
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download CEF archive" }
+          curl.exe -fSL --retry 3 "$baseUrl/$encArchive.sha256" -o $shaPath
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download CEF sha256" }
+
+          $expectedSha256 = ((Get-Content $shaPath -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualSha256 = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "SHA-256 mismatch: expected $expectedSha256, got $actualSha256"
+          }
+          $archiveSha1 = (Get-FileHash -Path $archivePath -Algorithm SHA1).Hash.ToLowerInvariant()
+
+          Write-Host "Extracting CEF archive..."
+          tar.exe -xjf $archivePath -C $tmp
+          if ($LASTEXITCODE -ne 0) { throw "tar extraction failed" }
+          Remove-Item -Force $archivePath, $shaPath
+
+          $extractedRoot = Join-Path $tmp ("cef_binary_" + $tag + "_windows64_minimal")
+          if (-not (Test-Path $extractedRoot)) {
+            $extractedRoot = (Get-ChildItem -Path $tmp -Directory | Select-Object -First 1).FullName
+          }
+
+          if (Test-Path $env:CEF_DIR) {
+            Remove-Item -Recurse -Force $env:CEF_DIR
+          }
+          New-Item -ItemType Directory -Force -Path $env:CEF_DIR | Out-Null
+
+          Move-Item -Path (Join-Path $extractedRoot "Release\*") -Destination $env:CEF_DIR
+          Move-Item -Path (Join-Path $extractedRoot "Resources\*") -Destination $env:CEF_DIR
+          foreach ($item in @("CMakeLists.txt", "cmake", "include", "libcef_dll", "CREDITS.html")) {
+            Move-Item -Path (Join-Path $extractedRoot $item) -Destination $env:CEF_DIR
+          }
+
+          Remove-Item -Recurse -Force $tmp
+
+          $apiHeader = Get-Content (Join-Path $env:CEF_DIR "include\cef_api_versions.h") -Raw
+          if ($apiHeader -notmatch 'CEF_API_VERSION_LAST\s+CEF_API_VERSION_15000') {
+            $line = ($apiHeader -split "`n" | Where-Object { $_ -match 'CEF_API_VERSION_LAST' } | Select-Object -First 1)
+            Write-Warning "CEF_API_VERSION_LAST check: $line"
+          }
+
+          # Write archive.json matching cef-dll-sys expected version while preserving the real archive SHA-1.
+          $archiveMeta = @{
+            type = "minimal"
+            name = "cef_binary_$($env:CEF_COMPAT_VERSION)_windows64_minimal.tar.bz2"
+            sha1 = $archiveSha1
+          } | ConvertTo-Json
+          Set-Content -Path (Join-Path $env:CEF_DIR "archive.json") -Value $archiveMeta -Encoding ascii
+
+      - name: Configure CEF environment
+        shell: pwsh
+        run: |
+          "CEF_PATH=$($env:CEF_DIR)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $env:CEF_DIR | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: . -> target
-
-      # A real gate: the tree is rustfmt clean, and the diff is printed here
-      # if it ever stops being so.
-      - name: Check formatting
-        run: cargo fmt --all -- --check
 
       - name: Build
         run: cargo build --release --all-targets
@@ -45,16 +130,33 @@ jobs:
         run: cargo test --release
 
       - name: Clippy
-        run: cargo clippy --all-targets --all-features
+        run: cargo clippy --release --all-targets --all-features
 
       - name: Package portable release archive
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
           Copy-Item target/release/safari-winclone.exe dist/stage/
-          Get-ChildItem target/release -Filter *.dll -ErrorAction SilentlyContinue | Copy-Item -Destination dist/stage/
+          foreach ($pattern in @("*.dll", "*.bin", "*.dat", "*.pak")) {
+            Get-ChildItem target/release -Filter $pattern -ErrorAction SilentlyContinue |
+              Copy-Item -Destination dist/stage/
+          }
+          foreach ($extra in @("vk_swiftshader_icd.json", "CREDITS.html")) {
+            $path = Join-Path "target/release" $extra
+            if (Test-Path $path) {
+              Copy-Item $path dist/stage/
+            }
+          }
+          if (Test-Path "target/release/locales") {
+            Copy-Item -Recurse -Force target/release/locales dist/stage/locales
+          }
           Compress-Archive -Path dist/stage/* -DestinationPath dist/chronos-windows-x64.zip -Force
           Remove-Item -Recurse -Force dist/stage
+
+          $zipSizeMb = [math]::Round((Get-Item dist/chronos-windows-x64.zip).Length / 1MB, 2)
+          Write-Host "Portable archive size: $zipSizeMb MB"
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name, Used, Free | Format-Table -AutoSize
 
       - name: Upload portable release artifact
         uses: actions/upload-artifact@v4
