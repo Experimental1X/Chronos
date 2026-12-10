@@ -216,7 +216,8 @@ impl ChronosNaviApp {
 
         let chrome_height_dips = cfg.tab_bar_mode.top_chrome_height();
         let y = (chrome_height_dips * scale).round() as i32;
-        let sidebar_px = if self.sidebar_visible {
+        let sidebar_open = self.sidebar_visible || cfg.tab_bar_mode == TabBarMode::Vertical;
+        let sidebar_px = if sidebar_open {
             (ui::sidebar::SIDEBAR_WIDTH_DIPS * scale).round() as i32
         } else {
             0
@@ -621,7 +622,7 @@ impl Component for ChronosNaviApp {
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
         context.window_visuals(
             WindowVisuals::new()
-                .backdrop(WindowBackdrop::MicaAlt)
+                .backdrop(WindowBackdrop::Acrylic)
                 .client_size(1440.0, 900.0)
                 .theme(WindowTheme::System),
         );
@@ -724,9 +725,10 @@ impl Component for ChronosNaviApp {
             can_go_back: active_tab.is_some_and(|t| t.can_go_back),
             can_go_forward: active_tab.is_some_and(|t| t.can_go_forward),
             is_loading: active_tab.is_some_and(|t| t.is_loading),
-            sidebar_visible: self.sidebar_visible,
+            sidebar_visible: self.sidebar_visible || cfg.tab_bar_mode == TabBarMode::Vertical,
             is_private: self.tabs.is_private_window(),
             tab_bar_mode: cfg.tab_bar_mode,
+            glass_tint: cfg.glass_tint,
             toolbar: cfg.toolbar,
             blocked_site_count: site_report.site_blocked,
             split_active: split.is_some(),
@@ -753,6 +755,7 @@ impl Component for ChronosNaviApp {
                 on_reader_mode: context.message(Message::ToggleReaderMode),
                 on_pip: context.message(Message::TogglePip),
                 on_vault: context.message(Message::TogglePopover(PopoverKind::VaultQuick)),
+                on_toggle_tab_mode: context.message(Message::ToggleCompactMode),
                 on_new_tab: context.message(Message::NewTab(None)),
                 on_menu: context.message(Message::TogglePopover(PopoverKind::ActionsAndCustomize)),
                 on_minimize: context.message(Message::WindowMinimize),
@@ -834,6 +837,7 @@ impl Component for ChronosNaviApp {
                 is_loading: active_tab.is_some_and(|t| t.is_loading),
                 tab_count: self.tabs.tabs().len(),
                 mode: cfg.tab_bar_mode,
+                glass_tint: cfg.glass_tint,
                 is_private: self.tabs.is_private_window(),
                 split_active: split.is_some(),
                 groups: group_items,
@@ -846,7 +850,7 @@ impl Component for ChronosNaviApp {
             },
         );
 
-        let sidebar_view = self.build_sidebar_view(site_report.total_blocked, context);
+        let sidebar_view = self.build_sidebar_view(&cfg, site_report.total_blocked, context);
         let popover_view = self.build_active_popover(active_url, &site_report, &cfg, context);
 
         let any_connected = active_tab.is_some_and(|t| t.cef_window.is_some());
@@ -857,25 +861,22 @@ impl Component for ChronosNaviApp {
         };
 
         let main_pane = Grid::new()
+            .element_ref(&self.viewport_ref)
+            .grid_row(2)
             .grid_column(1)
             .children((viewport_placeholder, popover_view));
-
-        let body_grid = Grid::new()
-            .element_ref(&self.viewport_ref)
-            .columns([GridLength::Auto, GridLength::Star(1.0)])
-            .grid_row(2)
-            .children((sidebar_view, main_pane));
 
         let row0_h = cfg.tab_bar_mode.top_bar_height();
         let row1_h = cfg.tab_bar_mode.tab_strip_height();
 
         Grid::new()
+            .columns([GridLength::Auto, GridLength::Star(1.0)])
             .rows([
                 GridLength::Pixel(row0_h),
                 GridLength::Pixel(row1_h),
                 GridLength::Star(1.0),
             ])
-            .children((top_bar, tab_strip, body_grid))
+            .children((sidebar_view, top_bar, tab_strip, main_pane))
     }
 
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
@@ -977,10 +978,7 @@ impl Component for ChronosNaviApp {
             }
             Message::ToggleCompactMode => {
                 self.services.update_config(|c| {
-                    c.tab_bar_mode = match c.tab_bar_mode {
-                        TabBarMode::Separate => TabBarMode::Compact,
-                        TabBarMode::Compact => TabBarMode::Separate,
-                    };
+                    c.tab_bar_mode = c.tab_bar_mode.next();
                 });
                 self.sync_viewports(context);
             }
@@ -1150,8 +1148,14 @@ impl Component for ChronosNaviApp {
 }
 
 impl ChronosNaviApp {
-    fn build_sidebar_view(&self, total_blocked: u64, context: &mut ViewContext<Self>) -> View {
-        if !self.sidebar_visible {
+    fn build_sidebar_view(
+        &self,
+        cfg: &crate::state::BrowserConfigData,
+        total_blocked: u64,
+        context: &mut ViewContext<Self>,
+    ) -> View {
+        let vertical_tabs_mode = cfg.tab_bar_mode == TabBarMode::Vertical;
+        if !self.sidebar_visible && !vertical_tabs_mode {
             return View::empty();
         }
         let active_id = self.tabs.active_tab_id();
@@ -1168,6 +1172,7 @@ impl ChronosNaviApp {
                     group_name: grp.map(|g| g.name.clone()),
                     group_rgb: grp.map(|g| g.color.rgb()),
                     on_select: context.message(Message::SelectTab(t.id)),
+                    on_close: context.message(Message::CloseTab(t.id)),
                 }
             })
             .collect();
@@ -1209,11 +1214,14 @@ impl ChronosNaviApp {
         ui::sidebar::build(ui::sidebar::SidebarModel {
             visible: true,
             is_private: self.tabs.is_private_window(),
+            vertical_tabs_mode,
+            glass_tint: cfg.glass_tint,
             vault_unlocked: self.services.vault.is_unlocked(),
             total_blocked,
             tabs,
             groups,
             favorites,
+            on_new_tab: context.message(Message::NewTab(None)),
             on_new_private_window: context.message(Message::NewPrivateWindow),
             on_create_group: context.message(Message::CreateGroupForActiveTab),
             on_open_settings: context.message(Message::OpenSettings(SettingsPane::General)),
@@ -1491,7 +1499,7 @@ pub fn start_page_data_url(
     let privacy_block = if show_privacy {
         format!(
             r#"<div class="privacy">
-      <span>🛡 Privacy Report</span>
+      <span class="privacy-label"><svg class="shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5L20 5.8V11.8C20 16.8 16.6 20.6 12 22C7.4 20.6 4 16.8 4 11.8V5.8L12 2.5Z"/></svg>Privacy Report</span>
       <strong>{blocked_total} trackers prevented from profiling you</strong>
     </div>"#
         )
@@ -1510,32 +1518,44 @@ pub fn start_page_data_url(
   body {{
     margin: 0; min-height: 100vh;
     font-family: "SF Pro", -apple-system, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-    background: radial-gradient(circle at 20% 15%, {accent}55, transparent 48%),
-                radial-gradient(circle at 80% 85%, rgba(120, 62, 160, 0.25), transparent 50%),
-                #16171d;
+    background:
+      radial-gradient(ellipse 68% 58% at 18% 16%, {accent}66, transparent 62%),
+      radial-gradient(ellipse 58% 52% at 84% 20%, rgba(92, 132, 255, 0.30), transparent 60%),
+      radial-gradient(ellipse 64% 56% at 78% 86%, rgba(168, 76, 198, 0.34), transparent 62%),
+      radial-gradient(ellipse 50% 45% at 22% 84%, rgba(44, 152, 212, 0.24), transparent 60%),
+      linear-gradient(145deg, #0d101b 0%, #141224 52%, #111520 100%);
     color: #f5f5f7; display: flex; align-items: center; justify-content: center;
   }}
   .shell {{
-    width: min(760px, 88vw); padding: 36px; border-radius: 24px;
-    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14);
-    backdrop-filter: blur(24px);
+    width: min(780px, 88vw); padding: 38px; border-radius: 26px;
+    background: linear-gradient(160deg, rgba(255,255,255,0.12), rgba(255,255,255,0.05));
+    border: 1px solid rgba(255,255,255,0.18);
+    box-shadow: 0 28px 80px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.22);
+    backdrop-filter: blur(28px) saturate(165%);
   }}
-  h1 {{ margin: 0 0 8px; font-size: 28px; font-weight: 600; letter-spacing: -0.02em; }}
-  p {{ margin: 0 0 22px; color: rgba(245,245,247,0.72); font-size: 14px; line-height: 1.5; }}
-  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin-bottom: 18px; }}
+  h1 {{ margin: 0 0 8px; font-size: 30px; font-weight: 600; letter-spacing: -0.025em; }}
+  p {{ margin: 0 0 24px; color: rgba(245,245,247,0.74); font-size: 14px; line-height: 1.5; }}
+  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(156px, 1fr)); gap: 14px; margin-bottom: 20px; }}
   a.card {{
-    display: block; padding: 16px; border-radius: 16px; text-decoration: none; color: #f5f5f7;
-    background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.10);
-    transition: transform 0.15s ease, background 0.15s ease;
+    display: block; padding: 16px 18px; border-radius: 16px; text-decoration: none; color: #f5f5f7;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
+    backdrop-filter: blur(24px);
+    transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
   }}
-  a.card:hover {{ background: rgba(255,255,255,0.14); transform: translateY(-2px); }}
+  a.card:hover {{
+    background: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.30);
+    transform: translateY(-2px);
+  }}
   .title {{ font-size: 14px; font-weight: 600; margin-bottom: 4px; }}
-  .sub {{ font-size: 12px; color: rgba(245,245,247,0.62); }}
+  .sub {{ font-size: 12px; color: rgba(245,245,247,0.66); }}
   .privacy {{
-    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
-    padding: 12px 16px; border-radius: 14px; background: rgba(255,255,255,0.05);
-    border: 1px solid rgba(255,255,255,0.10); font-size: 13px;
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+    padding: 13px 18px; border-radius: 16px; background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.18); backdrop-filter: blur(24px); font-size: 13px;
   }}
+  .privacy-label {{ display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }}
+  .shield {{ width: 16px; height: 16px; color: #64d2ff; flex: 0 0 auto; }}
 </style>
 </head>
 <body>

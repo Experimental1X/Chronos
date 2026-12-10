@@ -835,7 +835,7 @@ pub fn install_borderless_chrome(window: NativeWindow, top_bar_height_dips: f64)
         });
     }
 
-    let _ = apply_liquid_glass_frame(window, BackdropKind::MicaAlt);
+    let _ = apply_liquid_glass_frame(window, BackdropKind::Acrylic);
 
     // SAFETY: `SWP_FRAMECHANGED` triggers `WM_NCCALCSIZE` immediately so the
     // standard Win32 title bar disappears on the first frame.

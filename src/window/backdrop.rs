@@ -34,9 +34,9 @@ pub enum BackdropKind {
     /// Mica, the desktop material.
     Mica,
     /// Mica Alt, the tabbed variant used by browsers with tabs.
-    #[default]
     MicaAlt,
-    /// Acrylic, the tinted, blurred material.
+    /// Acrylic, the tinted, blurred Liquid Glass material.
+    #[default]
     Acrylic,
 }
 

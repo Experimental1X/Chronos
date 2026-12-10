@@ -11,27 +11,30 @@ pub type GroupId = u64;
 /// macOS Tahoe Safari tab bar layout modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TabBarMode {
-    /// Classic two-tier bar (52 DIP navigation toolbar + 36 DIP floating tab strip).
-    #[default]
+    /// Classic two-tier bar (48 DIP Golden Gate toolbar + 38 DIP floating tab strip).
     Separate,
-    /// Tahoe compact glass bar merging URL pill + tabs into one 58 DIP strip.
+    /// Golden Gate compact glass bar merging URL pill + tabs into one 48 DIP strip.
+    #[default]
     Compact,
+    /// macOS 27.3 edge-to-edge sidebar hosting Vertical Tabs beside a clean 48 DIP bar.
+    Vertical,
 }
 
 impl TabBarMode {
     /// Logical DIP height of the top navigation bar row.
     pub fn top_bar_height(self) -> f64 {
         match self {
-            Self::Separate => 52.0,
-            Self::Compact => 58.0,
+            Self::Separate => 48.0,
+            Self::Compact => 48.0,
+            Self::Vertical => 48.0,
         }
     }
 
     /// Logical DIP height of the floating tab strip row below the top bar.
     pub fn tab_strip_height(self) -> f64 {
         match self {
-            Self::Separate => 36.0,
-            Self::Compact => 0.0,
+            Self::Separate => 38.0,
+            Self::Compact | Self::Vertical => 0.0,
         }
     }
 
@@ -40,10 +43,20 @@ impl TabBarMode {
         self.top_bar_height() + self.tab_strip_height()
     }
 
+    /// Cycles Compact -> Separate -> Vertical -> Compact.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Compact => Self::Separate,
+            Self::Separate => Self::Vertical,
+            Self::Vertical => Self::Compact,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Separate => "Separate",
             Self::Compact => "Compact",
+            Self::Vertical => "Vertical Tabs",
         }
     }
 }

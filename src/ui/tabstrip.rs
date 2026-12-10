@@ -3,8 +3,8 @@
 
 use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, Component,
-    ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt, GridLength,
-    HorizontalAlignment, Key, LayoutControl, Orientation, ResourceOverrides, ResourceValue,
+    ContentControl, CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment,
+    Key, LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue,
     ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextTrimming, Thickness,
     VerticalAlignment, View, ViewContext,
 };
@@ -16,6 +16,17 @@ pub const NEW_TAB_BUTTON_ID: &str = "TabStripNewTabButton";
 pub const TAB_TITLE_ID: &str = "TabStripTitleText";
 
 const TEMPLATE: &str = include_str!("xaml/TabStrip.xaml");
+
+const ICON_PLUS: &str =
+    "M 7.3,2.5 H 8.7 V 7.3 H 13.5 V 8.7 H 8.7 V 13.5 H 7.3 V 8.7 H 2.5 V 7.3 H 7.3 Z";
+const ICON_SMALL_CLOSE: &str =
+    "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z";
+const ICON_RELOAD: &str =
+    "M 12.8,8 A 4.8,4.8 0 1 1 11.2,4.4 L 9.5,4.4 V 5.8 H 13.6 V 1.7 H 12.2 V 3.3 A 6.2,6.2 0 1 0 14.2,8 Z";
+const ICON_GLOBE: &str =
+    "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
+const ICON_PRIVATE: &str =
+    "M 8,1.6 L 13.4,3.8 V 7.8 C 13.4,11.2 11.1,13.7 8,14.6 C 4.9,13.7 2.6,11.2 2.6,7.8 V 3.8 Z M 8,3.1 L 4,4.7 V 7.8 C 4,10.4 5.7,12.4 8,13.2 C 10.3,12.4 12,10.4 12,7.8 V 4.7 Z";
 
 /// Visual representation of one Tab Group pill on the strip.
 #[derive(Debug, Clone)]
@@ -50,6 +61,7 @@ pub struct TabStripModel {
     pub is_loading: bool,
     pub tab_count: usize,
     pub mode: TabBarMode,
+    pub glass_tint: f64,
     pub is_private: bool,
     pub split_active: bool,
     pub groups: Vec<TabGroupItem>,
@@ -65,7 +77,7 @@ pub struct TabStripCallbacks {
 
 /// Builds the live floating tab strip, or [`View::empty`] in Compact mode.
 pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) -> View {
-    if model.mode == TabBarMode::Compact {
+    if model.mode != TabBarMode::Separate {
         return View::empty();
     }
 
@@ -82,10 +94,9 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
         strip_children.push((Key::from(format!("tab-{}", tab.id)), build_tab_pill(tab)));
     }
 
-    let add_icon = centered_icon("\u{E710}");
-    let new_tab_btn = zero_pad_button(40.0, 28.0, callbacks.on_new_tab)
+    let new_tab_btn = zero_pad_button(38.0, 28.0, callbacks.on_new_tab)
         .vertical_alignment(VerticalAlignment::Center)
-        .content(add_icon);
+        .content(vector_icon(ICON_PLUS));
     strip_children.push((Key::from("add-tab"), new_tab_btn.into()));
 
     let tabs_scroll = ScrollViewer::new()
@@ -95,7 +106,7 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
         .content(
             StackPanel::new()
                 .orientation(Orientation::Horizontal)
-                .spacing(6.0)
+                .spacing(4.0)
                 .vertical_alignment(VerticalAlignment::Center)
                 .keyed_children(strip_children),
         );
@@ -103,31 +114,39 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
     let mut right_actions: Vec<(Key, View)> = Vec::new();
     if model.split_active {
         let swap_pill = Border::new()
-            .height(28.0)
-            .corner_radius(CornerRadius::uniform(10.0))
+            .height(26.0)
+            .corner_radius(CornerRadius::uniform(13.0))
             .background(Brush::from(Color::argb(0x2E, 0x0A, 0x84, 0xFF)))
             .border_thickness(Thickness::uniform(1.0))
             .border_brush(Brush::from(Color::argb(0x66, 0x5A, 0xAD, 0xFF)))
+            .vertical_alignment(VerticalAlignment::Center)
             .content(
-                zero_pad_button(92.0, 26.0, callbacks.on_swap_split).content(
+                zero_pad_button(96.0, 26.0, callbacks.on_swap_split).content(
                     TextBlock::new()
                         .text("⇄ Swap Split")
                         .font_size(11.0)
-                        .font_weight(FontWeight::SEMI_BOLD),
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .vertical_alignment(VerticalAlignment::Center),
                 ),
             );
         right_actions.push((Key::from("swap-split"), swap_pill.into()));
     }
 
     let new_group_pill = Border::new()
-        .height(28.0)
-        .corner_radius(CornerRadius::uniform(10.0))
-        .background(Brush::from(Color::argb(0x16, 0xFF, 0xFF, 0xFF)))
+        .height(26.0)
+        .corner_radius(CornerRadius::uniform(13.0))
+        .background(Brush::from(Color::argb(0x20, 0xFF, 0xFF, 0xFF)))
         .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x26, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(Color::argb(0x34, 0xFF, 0xFF, 0xFF)))
+        .vertical_alignment(VerticalAlignment::Center)
         .content(
-            zero_pad_button(80.0, 26.0, callbacks.on_new_group)
-                .content(TextBlock::new().text("+ Group").font_size(11.0)),
+            zero_pad_button(92.0, 26.0, callbacks.on_new_group).content(
+                TextBlock::new()
+                    .text("+ Group")
+                    .font_size(11.0)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .vertical_alignment(VerticalAlignment::Center),
+            ),
         );
     right_actions.push((Key::from("new-group"), new_group_pill.into()));
 
@@ -139,19 +158,29 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
         .grid_column(1)
         .keyed_children(right_actions);
 
+    let tint = model.glass_tint.clamp(0.0, 1.0);
+    let alpha = (56.0 + tint * 168.0).round().clamp(40.0, 224.0) as u8;
     let strip_bg = if model.is_private {
-        Brush::from(Color::argb(0x32, 0x26, 0x1B, 0x3A))
+        Brush::from(Color::argb(alpha, 0x20, 0x17, 0x31))
     } else {
-        Brush::from(Color::argb(0, 0, 0, 0))
+        Brush::from(Color::argb(alpha, 0x18, 0x1A, 0x20))
     };
 
-    Grid::new()
-        .height(36.0)
-        .margin(Thickness::new(12.0, 0.0, 12.0, 0.0))
+    let strip_grid = Grid::new()
+        .height(38.0)
+        .margin(Thickness::new(10.0, 0.0, 10.0, 0.0))
         .columns([GridLength::Star(1.0), GridLength::Auto])
+        .children((tabs_scroll, right_row));
+
+    Border::new()
+        .height(38.0)
         .background(strip_bg)
+        .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
+        .border_brush(Brush::from(Color::argb(0x2E, 0xFF, 0xFF, 0xFF)))
         .grid_row(1)
-        .children((tabs_scroll, right_row))
+        .grid_column(1)
+        .content(strip_grid)
+        .into()
 }
 
 fn build_group_pill(group: &TabGroupItem) -> View {
@@ -188,6 +217,7 @@ fn build_group_pill(group: &TabGroupItem) -> View {
         .background(Brush::from(Color::argb(0x28, r, g, b)))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(Color::argb(0x70, r, g, b)))
+        .margin(Thickness::new(4.0, 4.0, 4.0, 4.0))
         .padding(Thickness::new(2.0, 0.0, 2.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .content(
@@ -202,11 +232,11 @@ fn build_group_pill(group: &TabGroupItem) -> View {
 
 fn build_tab_pill(tab: &TabPillItem) -> View {
     let icon = if tab.is_loading {
-        "\u{E72C}"
+        ICON_RELOAD
     } else if tab.is_private {
-        "\u{E727}"
+        ICON_PRIVATE
     } else {
-        "\u{E774}"
+        ICON_GLOBE
     };
 
     let leading: View = if let Some((r, g, b)) = tab.group_rgb {
@@ -218,7 +248,7 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
             .vertical_alignment(VerticalAlignment::Center)
             .into()
     } else {
-        centered_icon(icon).into()
+        vector_icon(icon).into()
     };
 
     let title = if tab.title.trim().is_empty() {
@@ -259,8 +289,8 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
     }
 
     let select_btn = Button::new()
-        .min_width(110.0)
-        .max_width(196.0)
+        .min_width(116.0)
+        .max_width(204.0)
         .min_height(0.0)
         .height(26.0)
         .style(ButtonStyle::Subtle)
@@ -277,25 +307,26 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
         );
 
     let close_btn =
-        zero_pad_button(38.0, 26.0, tab.on_close.clone()).content(centered_icon("\u{E711}"));
+        zero_pad_button(36.0, 26.0, tab.on_close.clone()).content(vector_icon(ICON_SMALL_CLOSE));
 
     let bg = if tab.is_active {
-        Color::argb(0x2A, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x12, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x16, 0xFF, 0xFF, 0xFF)
     };
     let border = if tab.is_active {
-        Color::argb(0x4A, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x40, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x1E, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x24, 0xFF, 0xFF, 0xFF)
     };
 
     Border::new()
         .height(28.0)
-        .corner_radius(CornerRadius::uniform(10.0))
+        .corner_radius(CornerRadius::uniform(8.0))
         .background(Brush::from(bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(border))
+        .margin(Thickness::new(4.0, 4.0, 4.0, 4.0))
         .padding(Thickness::new(2.0, 0.0, 2.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .content(
@@ -308,9 +339,11 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
         .into()
 }
 
-fn centered_icon(glyph: &str) -> FontIcon {
-    FontIcon::new()
-        .glyph(glyph)
+fn vector_icon(data: &str) -> PathIcon {
+    PathIcon::new()
+        .data(data)
+        .width(16.0)
+        .height(16.0)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
 }

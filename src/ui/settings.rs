@@ -41,6 +41,7 @@ pub enum SettingsMessage {
     ToggleShowFavorites(bool),
     ToggleShowPrivacyStart(bool),
     SetTabBarMode(TabBarMode),
+    SetGlassTint(f64),
     ToggleToolbarItem(ToolbarItemId, bool),
     ResetToolbar,
     MasterPasswordDraft(String),
@@ -110,7 +111,7 @@ impl Component for SettingsWindow {
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
         context.window_visuals(
             WindowVisuals::new()
-                .backdrop(WindowBackdrop::MicaAlt)
+                .backdrop(WindowBackdrop::Acrylic)
                 .client_size(840.0, 650.0)
                 .theme(WindowTheme::System),
         );
@@ -135,6 +136,7 @@ impl Component for SettingsWindow {
 
                 let icon: View = match pane {
                     SettingsPane::General => SymbolIcon::new().symbol(Symbol::Setting).into(),
+                    SettingsPane::Appearance => FontIcon::new().glyph("\u{E790}").into(),
                     SettingsPane::Tabs => SymbolIcon::new().symbol(Symbol::TwoPage).into(),
                     SettingsPane::AutoFill => FontIcon::new().glyph("\u{E72E}").into(),
                     SettingsPane::Privacy => FontIcon::new().glyph("\u{EA18}").into(),
@@ -142,7 +144,7 @@ impl Component for SettingsWindow {
                 };
 
                 let btn = Button::new()
-                    .width(142.0)
+                    .width(118.0)
                     .height(54.0)
                     .style(ButtonStyle::Subtle)
                     .on_click(context.message(SettingsMessage::SelectPane(pane)))
@@ -181,6 +183,7 @@ impl Component for SettingsWindow {
 
         let body_content = match self.active_pane {
             SettingsPane::General => self.render_general(&cfg, context),
+            SettingsPane::Appearance => self.render_appearance(&cfg, context),
             SettingsPane::Tabs => self.render_tabs(&cfg, context),
             SettingsPane::AutoFill => self.render_autofill(context),
             SettingsPane::Privacy => self.render_privacy(context),
@@ -272,6 +275,12 @@ impl Component for SettingsWindow {
             SettingsMessage::SetTabBarMode(mode) => {
                 self.services.update_config(|c| c.tab_bar_mode = mode);
                 self.status_message = Some(format!("Tab layout switched to {}", mode.label()));
+            }
+            SettingsMessage::SetGlassTint(tint) => {
+                let clamped = tint.clamp(0.0, 1.0);
+                self.services.update_config(|c| c.glass_tint = clamped);
+                let pct = (clamped * 100.0).round() as u32;
+                self.status_message = Some(format!("Liquid Glass tint set to {pct}%."));
             }
             SettingsMessage::ToggleToolbarItem(item, enabled) => {
                 self.services.update_config(|c| {
@@ -494,41 +503,150 @@ impl SettingsWindow {
         stack_cards(vec![search_row, home_row, start_page_card])
     }
 
-    fn render_tabs(
+    fn render_appearance(
+        &self,
+        cfg: &crate::state::BrowserConfigData,
+        context: &mut ViewContext<Self>,
+    ) -> View {
+        let pct = (cfg.glass_tint.clamp(0.0, 1.0) * 100.0).round() as u32;
+        let stops: [(f64, &str); 5] = [
+            (0.0, "Clear"),
+            (0.25, "25%"),
+            (0.50, "50%"),
+            (0.75, "Golden Gate"),
+            (1.0, "Tinted"),
+        ];
+        let stop_views: Vec<(Key, View)> = stops
+            .into_iter()
+            .enumerate()
+            .map(|(i, (val, label))| {
+                let active = (cfg.glass_tint - val).abs() < 0.12;
+                let bg = if active {
+                    Color::argb(0x40, 0x0A, 0x84, 0xFF)
+                } else {
+                    Color::argb(0x16, 0xFF, 0xFF, 0xFF)
+                };
+                let border = if active {
+                    Color::argb(0x99, 0x5A, 0xAD, 0xFF)
+                } else {
+                    Color::argb(0x28, 0xFF, 0xFF, 0xFF)
+                };
+                let pill: View = Border::new()
+                    .corner_radius(CornerRadius::uniform(8.0))
+                    .background(Brush::from(bg))
+                    .border_thickness(Thickness::uniform(1.0))
+                    .border_brush(Brush::from(border))
+                    .grid_column(i as i32)
+                    .content(
+                        Button::new()
+                            .height(30.0)
+                            .horizontal_alignment(HorizontalAlignment::Stretch)
+                            .horizontal_content_alignment(HorizontalAlignment::Center)
+                            .style(ButtonStyle::Subtle)
+                            .on_click(context.message(SettingsMessage::SetGlassTint(val)))
+                            .content(TextBlock::new().text(label).font_size(11.0)),
+                    )
+                    .into();
+                (Key::from(label), pill)
+            })
+            .collect();
+
+        let glass_card = setting_card(vec![
+            Grid::new()
+                .columns([GridLength::Star(1.0), GridLength::Auto])
+                .children((
+                    TextBlock::new()
+                        .text("Liquid Glass Transparency (Clear <-> Tinted)")
+                        .font_size(13.0)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .grid_column(0),
+                    TextBlock::new()
+                        .text(format!("{pct}% Tinted"))
+                        .font_size(12.0)
+                        .foreground(Brush::from(Color::argb(0xCC, 0x64, 0xD2, 0xFF)))
+                        .grid_column(1),
+                ))
+                .into(),
+            TextBlock::new()
+                .text("Adjusts toolbar and edge-to-edge sidebar frosted glass opacity live.")
+                .font_size(11.0)
+                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .into(),
+            Grid::new()
+                .columns([
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                ])
+                .column_spacing(8.0)
+                .keyed_children(stop_views)
+                .into(),
+        ]);
+
+        let layout_card = self.render_tab_layout_card(cfg, context);
+        StackPanel::new()
+            .spacing(16.0)
+            .children((glass_card, layout_card))
+            .into()
+    }
+
+    fn render_tab_layout_card(
         &self,
         cfg: &crate::state::BrowserConfigData,
         context: &mut ViewContext<Self>,
     ) -> View {
         let sep_selected = cfg.tab_bar_mode == TabBarMode::Separate;
         let cmp_selected = cfg.tab_bar_mode == TabBarMode::Compact;
+        let vert_selected = cfg.tab_bar_mode == TabBarMode::Vertical;
 
-        let layout_card = setting_card(vec![
+        setting_card(vec![
             TextBlock::new()
                 .text("Tab Bar Layout")
                 .font_size(13.0)
                 .font_weight(FontWeight::SEMI_BOLD)
                 .into(),
             Grid::new()
-                .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
-                .column_spacing(12.0)
+                .columns([
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                ])
+                .column_spacing(10.0)
                 .children((
                     layout_choice_card(
-                        "Separate",
-                        "Floating tab pills below the unified toolbar",
-                        sep_selected,
-                        context.message(SettingsMessage::SetTabBarMode(TabBarMode::Separate)),
+                        "Compact",
+                        "Single-row Golden Gate glass strip",
+                        cmp_selected,
+                        context.message(SettingsMessage::SetTabBarMode(TabBarMode::Compact)),
                         0,
                     ),
                     layout_choice_card(
-                        "Compact",
-                        "Tabs & address bar integrated into one Tahoe Liquid Glass strip",
-                        cmp_selected,
-                        context.message(SettingsMessage::SetTabBarMode(TabBarMode::Compact)),
+                        "Separate",
+                        "Floating tab pills below toolbar",
+                        sep_selected,
+                        context.message(SettingsMessage::SetTabBarMode(TabBarMode::Separate)),
                         1,
+                    ),
+                    layout_choice_card(
+                        "Vertical Tabs",
+                        "Edge-to-edge full-height sidebar",
+                        vert_selected,
+                        context.message(SettingsMessage::SetTabBarMode(TabBarMode::Vertical)),
+                        2,
                     ),
                 ))
                 .into(),
-        ]);
+        ])
+    }
+
+    fn render_tabs(
+        &self,
+        cfg: &crate::state::BrowserConfigData,
+        context: &mut ViewContext<Self>,
+    ) -> View {
+        let layout_card = self.render_tab_layout_card(cfg, context);
 
         let toolbar_card = setting_card(vec![
             TextBlock::new()

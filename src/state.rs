@@ -56,6 +56,7 @@ impl SearchEngine {
 pub enum SettingsPane {
     #[default]
     General,
+    Appearance,
     Tabs,
     AutoFill,
     Privacy,
@@ -63,8 +64,9 @@ pub enum SettingsPane {
 }
 
 impl SettingsPane {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
+        Self::Appearance,
         Self::Tabs,
         Self::AutoFill,
         Self::Privacy,
@@ -74,6 +76,7 @@ impl SettingsPane {
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Appearance => "Appearance",
             Self::Tabs => "Tabs",
             Self::AutoFill => "AutoFill & Passwords",
             Self::Privacy => "Privacy",
@@ -86,6 +89,8 @@ impl SettingsPane {
 #[derive(Debug, Clone)]
 pub struct BrowserConfigData {
     pub tab_bar_mode: TabBarMode,
+    /// Golden Gate Liquid Glass transparency (`0.0` = Clear, `0.75` = Default, `1.0` = Tinted).
+    pub glass_tint: f64,
     pub search_engine: SearchEngine,
     pub home_url: String,
     pub toolbar: ToolbarConfig,
@@ -99,7 +104,8 @@ pub struct BrowserConfigData {
 impl Default for BrowserConfigData {
     fn default() -> Self {
         Self {
-            tab_bar_mode: TabBarMode::Separate,
+            tab_bar_mode: TabBarMode::Compact,
+            glass_tint: 0.75,
             search_engine: SearchEngine::DuckDuckGo,
             home_url: START_PAGE_TOKEN.to_owned(),
             toolbar: ToolbarConfig::default(),

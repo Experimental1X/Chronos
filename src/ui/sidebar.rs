@@ -1,16 +1,25 @@
-//! Translucent macOS Tahoe Safari sidebar hosting Tab Groups, Favorites,
-//! Private Window launcher, and live Vault / Privacy summary.
+//! Edge-to-edge macOS 27.3 Golden Gate Safari sidebar hosting Vertical Tabs,
+//! Tab Groups, Bookmarks/Favorites, Reading List, and live Vault / Privacy status.
 
 use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ContentControl,
-    CornerRadius, FontWeight, GridChildExt, HorizontalAlignment, Key, LayoutControl, Orientation,
-    ResourceOverrides, ResourceValue, ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock,
-    TextTrimming, Thickness, VerticalAlignment, View,
+    CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Key,
+    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, ScrollBarVisibility,
+    ScrollViewer, StackPanel, TextBlock, TextTrimming, Thickness, VerticalAlignment, View,
 };
 
 use crate::tabs::{GroupId, TabId};
 
 pub const SIDEBAR_WIDTH_DIPS: f64 = 240.0;
+
+const ICON_PLUS: &str =
+    "M 7.3,2.5 H 8.7 V 7.3 H 13.5 V 8.7 H 8.7 V 13.5 H 7.3 V 8.7 H 2.5 V 7.3 H 7.3 Z";
+const ICON_SMALL_CLOSE: &str =
+    "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z";
+const ICON_GLOBE: &str =
+    "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
+const ICON_BOOKMARK: &str =
+    "M 4,2.2 H 12 A 1,1 0 0 1 13,3.2 V 14 L 8,11.2 L 3,14 V 3.2 A 1,1 0 0 1 4,2.2 Z M 4.4,3.6 V 11.6 L 8,9.6 L 11.6,11.6 V 3.6 Z";
 
 #[derive(Debug, Clone)]
 pub struct SidebarTabEntry {
@@ -20,6 +29,7 @@ pub struct SidebarTabEntry {
     pub group_name: Option<String>,
     pub group_rgb: Option<(u8, u8, u8)>,
     pub on_select: Callback<()>,
+    pub on_close: Callback<()>,
 }
 
 #[derive(Debug, Clone)]
@@ -41,35 +51,66 @@ pub struct SidebarGroupSummary {
 pub struct SidebarModel {
     pub visible: bool,
     pub is_private: bool,
+    pub vertical_tabs_mode: bool,
+    pub glass_tint: f64,
     pub vault_unlocked: bool,
     pub total_blocked: u64,
     pub tabs: Vec<SidebarTabEntry>,
     pub groups: Vec<SidebarGroupSummary>,
     pub favorites: Vec<SidebarFavorite>,
+    pub on_new_tab: Callback<()>,
     pub on_new_private_window: Callback<()>,
     pub on_create_group: Callback<()>,
     pub on_open_settings: Callback<()>,
 }
 
-/// Renders the 240 DIP Tahoe Liquid Glass sidebar docked at column 0 beside CEF.
+/// Renders the 240 DIP Golden Gate edge-to-edge sidebar spanning the full
+/// left window height (`grid_row(0).grid_row_span(3).grid_column(0)`).
 pub fn build(model: SidebarModel) -> View {
     if !model.visible {
         return View::empty();
     }
 
+    let header_title = if model.is_private {
+        "Chronos Navi Private"
+    } else {
+        "Chronos Navi"
+    };
+
+    let header_row: View = Grid::new()
+        .columns([GridLength::Star(1.0), GridLength::Auto])
+        .margin(Thickness::new(2.0, 4.0, 0.0, 4.0))
+        .children((
+            TextBlock::new()
+                .text(header_title)
+                .font_size(14.0)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(0),
+            Button::new()
+                .min_width(0.0)
+                .min_height(0.0)
+                .width(36.0)
+                .height(26.0)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding())
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .grid_column(1)
+                .on_click(model.on_new_tab)
+                .content(vector_icon(ICON_PLUS)),
+        ))
+        .into();
+
     let mut rows: Vec<View> = vec![
-        TextBlock::new()
-            .text(if model.is_private {
-                "Chronos Navi Private"
-            } else {
-                "Chronos Navi"
-            })
-            .font_size(14.0)
-            .font_weight(FontWeight::SEMI_BOLD)
-            .into(),
+        header_row,
         sidebar_action_button("New Private Window", model.on_new_private_window),
         sidebar_action_button("Save Tab to Group", model.on_create_group),
-        section_header("Open Tabs"),
+        section_header(if model.vertical_tabs_mode {
+            "Vertical Tabs"
+        } else {
+            "Open Tabs"
+        }),
     ];
 
     for tab in model.tabs {
@@ -79,34 +120,42 @@ pub fn build(model: SidebarModel) -> View {
             tab.title
         };
         let bg = if tab.is_active {
-            Color::argb(0x2C, 0x0A, 0x84, 0xFF)
+            Color::argb(0x34, 0xFF, 0xFF, 0xFF)
         } else {
-            Color::argb(0x0A, 0xFF, 0xFF, 0xFF)
+            Color::argb(0x0C, 0xFF, 0xFF, 0xFF)
+        };
+        let border = if tab.is_active {
+            Color::argb(0x3A, 0xFF, 0xFF, 0xFF)
+        } else {
+            Color::argb(0x00, 0x00, 0x00, 0x00)
         };
         let dot: View = if let Some((r, g, b)) = tab.group_rgb {
             Border::new()
-                .width(7.0)
-                .height(7.0)
+                .width(8.0)
+                .height(8.0)
                 .corner_radius(CornerRadius::uniform(4.0))
                 .background(Brush::from(Color::rgb(r, g, b)))
                 .vertical_alignment(VerticalAlignment::Center)
                 .into()
         } else {
-            TextBlock::new().text("•").font_size(12.0).into()
+            vector_icon(ICON_GLOBE).into()
         };
 
-        let btn = Button::new()
+        let select_btn = Button::new()
+            .min_width(0.0)
+            .min_height(0.0)
             .height(28.0)
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .horizontal_content_alignment(HorizontalAlignment::Left)
+            .vertical_content_alignment(VerticalAlignment::Center)
             .style(ButtonStyle::Subtle)
             .resource_overrides(zero_padding())
+            .grid_column(0)
             .on_click(tab.on_select)
             .content(
                 StackPanel::new()
                     .orientation(Orientation::Horizontal)
                     .spacing(6.0)
-                    .margin(Thickness::new(8.0, 0.0, 8.0, 0.0))
                     .vertical_alignment(VerticalAlignment::Center)
                     .children((
                         dot,
@@ -114,15 +163,35 @@ pub fn build(model: SidebarModel) -> View {
                             .text(label)
                             .font_size(12.0)
                             .max_lines(1)
-                            .text_trimming(TextTrimming::CharacterEllipsis),
+                            .text_trimming(TextTrimming::CharacterEllipsis)
+                            .vertical_alignment(VerticalAlignment::Center),
                     )),
             );
 
+        let close_btn = Button::new()
+            .min_width(0.0)
+            .min_height(0.0)
+            .width(34.0)
+            .height(26.0)
+            .style(ButtonStyle::Subtle)
+            .resource_overrides(zero_padding())
+            .horizontal_content_alignment(HorizontalAlignment::Center)
+            .vertical_content_alignment(VerticalAlignment::Center)
+            .grid_column(1)
+            .on_click(tab.on_close)
+            .content(vector_icon(ICON_SMALL_CLOSE));
+
         rows.push(
             Border::new()
-                .corner_radius(CornerRadius::uniform(7.0))
+                .corner_radius(CornerRadius::uniform(8.0))
                 .background(Brush::from(bg))
-                .content(btn)
+                .border_thickness(Thickness::uniform(1.0))
+                .border_brush(Brush::from(border))
+                .content(
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Auto])
+                        .children((select_btn, close_btn)),
+                )
                 .into(),
         );
     }
@@ -140,9 +209,9 @@ pub fn build(model: SidebarModel) -> View {
         }
     }
 
-    rows.push(section_header("Favorites"));
+    rows.push(section_header("Bookmarks & Reading List"));
     for fav in model.favorites {
-        rows.push(sidebar_action_button(fav.title, fav.on_open));
+        rows.push(sidebar_bookmark_button(fav.title, fav.on_open));
     }
 
     rows.push(section_header("Privacy & Vault"));
@@ -175,19 +244,39 @@ pub fn build(model: SidebarModel) -> View {
     let scroll = ScrollViewer::new()
         .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-        .content(StackPanel::new().spacing(6.0).keyed_children(keyed));
+        .content(StackPanel::new().spacing(5.0).keyed_children(keyed));
+
+    let tint = model.glass_tint.clamp(0.0, 1.0);
+    // Maps 0.0 (Clear) -> 0x58, 0.75 (Golden Gate default) -> 0xE0, 1.0 (Tinted) -> 0xF4.
+    let alpha = (88.0 + tint * 156.0).round().clamp(64.0, 244.0) as u8;
+    let sidebar_bg = if model.is_private {
+        Color::argb(alpha, 0x1E, 0x15, 0x2E)
+    } else {
+        Color::argb(alpha, 0x16, 0x18, 0x1D)
+    };
 
     Border::new()
         .width(SIDEBAR_WIDTH_DIPS)
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Stretch)
-        .background(Brush::from(Color::argb(0xCC, 0x1E, 0x1E, 0x24)))
+        .background(Brush::from(sidebar_bg))
         .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
-        .border_brush(Brush::from(Color::argb(0x28, 0xFF, 0xFF, 0xFF)))
-        .padding(Thickness::new(12.0, 12.0, 12.0, 12.0))
+        .border_brush(Brush::from(Color::argb(0x2E, 0xFF, 0xFF, 0xFF)))
+        .padding(Thickness::new(10.0, 10.0, 10.0, 10.0))
+        .grid_row(0)
+        .grid_row_span(3)
         .grid_column(0)
         .content(scroll)
         .into()
+}
+
+fn vector_icon(data: &str) -> PathIcon {
+    PathIcon::new()
+        .data(data)
+        .width(14.0)
+        .height(14.0)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
 }
 
 fn section_header(text: &str) -> View {
@@ -196,7 +285,7 @@ fn section_header(text: &str) -> View {
         .font_size(11.0)
         .font_weight(FontWeight::SEMI_BOLD)
         .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
-        .margin(Thickness::new(0.0, 8.0, 0.0, 2.0))
+        .margin(Thickness::new(2.0, 8.0, 0.0, 2.0))
         .into()
 }
 
@@ -211,7 +300,31 @@ fn sidebar_action_button(label: &str, on_click: Callback<()>) -> View {
             TextBlock::new()
                 .text(label)
                 .font_size(12.0)
-                .margin(Thickness::new(6.0, 0.0, 6.0, 0.0)),
+                .margin(Thickness::new(4.0, 0.0, 4.0, 0.0)),
+        )
+        .into()
+}
+
+fn sidebar_bookmark_button(label: &str, on_click: Callback<()>) -> View {
+    Button::new()
+        .height(28.0)
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .horizontal_content_alignment(HorizontalAlignment::Left)
+        .style(ButtonStyle::Subtle)
+        .on_click(on_click)
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(7.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((
+                    vector_icon(ICON_BOOKMARK),
+                    TextBlock::new()
+                        .text(label)
+                        .font_size(12.0)
+                        .max_lines(1)
+                        .text_trimming(TextTrimming::CharacterEllipsis),
+                )),
         )
         .into()
 }
@@ -227,7 +340,7 @@ fn sidebar_item_with_dot(label: &str, color: Color, on_click: Callback<()>) -> V
             StackPanel::new()
                 .orientation(Orientation::Horizontal)
                 .spacing(8.0)
-                .margin(Thickness::new(6.0, 0.0, 6.0, 0.0))
+                .margin(Thickness::new(4.0, 0.0, 4.0, 0.0))
                 .vertical_alignment(VerticalAlignment::Center)
                 .children((
                     Border::new()

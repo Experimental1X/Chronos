@@ -5,8 +5,9 @@
 
 use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ContentControl,
-    CornerRadius, FontIcon, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Key,
-    LayoutControl, PasswordBox, PasswordRevealMode, ScrollBarVisibility, ScrollViewer, StackPanel,
+    CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Key,
+    LayoutControl, PasswordBox, PasswordRevealMode, PathIcon, ScrollBarVisibility, ScrollViewer,
+    StackPanel,
     TextBlock, TextBox, TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View,
 };
 
@@ -440,7 +441,12 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
                 .vertical_content_alignment(VerticalAlignment::Center)
                 .grid_column(1)
                 .on_click(on_close)
-                .content(FontIcon::new().glyph("\u{E711}")),
+                .content(
+                    PathIcon::new()
+                        .data("M 3.9,2.8 L 8,6.9 L 12.1,2.8 L 13.2,3.9 L 9.1,8 L 13.2,12.1 L 12.1,13.2 L 8,9.1 L 3.9,13.2 L 2.8,12.1 L 6.9,8 L 2.8,3.9 Z")
+                        .width(16.0)
+                        .height(16.0),
+                ),
         ))
         .into()
 }
