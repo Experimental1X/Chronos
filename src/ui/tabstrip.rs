@@ -5,8 +5,8 @@ use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, Component,
     ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt, GridLength,
     HorizontalAlignment, Key, LayoutControl, Orientation, ResourceOverrides, ResourceValue,
-    ScrollBarVisibility, ScrollViewer, StackPanel, Symbol, SymbolIcon, TextBlock, TextTrimming,
-    Thickness, VerticalAlignment, View, ViewContext,
+    ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextTrimming, Thickness,
+    VerticalAlignment, View, ViewContext,
 };
 
 use crate::tabs::{GroupId, TabBarMode, TabId};
@@ -82,8 +82,8 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
         strip_children.push((Key::from(format!("tab-{}", tab.id)), build_tab_pill(tab)));
     }
 
-    let add_icon = SymbolIcon::new().symbol(Symbol::Add);
-    let new_tab_btn = zero_pad_button(30.0, 28.0, callbacks.on_new_tab)
+    let add_icon = sized_icon("\u{E710}", 13.0, 14.0);
+    let new_tab_btn = zero_pad_button(38.0, 28.0, callbacks.on_new_tab)
         .vertical_alignment(VerticalAlignment::Center)
         .content(add_icon);
     strip_children.push((Key::from("add-tab"), new_tab_btn.into()));
@@ -103,13 +103,13 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
     let mut right_actions: Vec<(Key, View)> = Vec::new();
     if model.split_active {
         let swap_pill = Border::new()
-            .height(26.0)
-            .corner_radius(CornerRadius::uniform(8.0))
+            .height(28.0)
+            .corner_radius(CornerRadius::uniform(10.0))
             .background(Brush::from(Color::argb(0x2E, 0x0A, 0x84, 0xFF)))
             .border_thickness(Thickness::uniform(1.0))
             .border_brush(Brush::from(Color::argb(0x66, 0x5A, 0xAD, 0xFF)))
             .content(
-                zero_pad_button(84.0, 26.0, callbacks.on_swap_split).content(
+                zero_pad_button(92.0, 26.0, callbacks.on_swap_split).content(
                     TextBlock::new()
                         .text("⇄ Swap Split")
                         .font_size(11.0)
@@ -120,13 +120,13 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
     }
 
     let new_group_pill = Border::new()
-        .height(26.0)
-        .corner_radius(CornerRadius::uniform(8.0))
-        .background(Brush::from(Color::argb(0x14, 0xFF, 0xFF, 0xFF)))
+        .height(28.0)
+        .corner_radius(CornerRadius::uniform(10.0))
+        .background(Brush::from(Color::argb(0x16, 0xFF, 0xFF, 0xFF)))
         .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(Color::argb(0x26, 0xFF, 0xFF, 0xFF)))
         .content(
-            zero_pad_button(78.0, 26.0, callbacks.on_new_group)
+            zero_pad_button(80.0, 26.0, callbacks.on_new_group)
                 .content(TextBlock::new().text("+ Group").font_size(11.0)),
         );
     right_actions.push((Key::from("new-group"), new_group_pill.into()));
@@ -156,7 +156,7 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
 
 fn build_group_pill(group: &TabGroupItem) -> View {
     let (r, g, b) = group.rgb;
-    let swatch_btn = zero_pad_button(14.0, 14.0, group.on_cycle_color.clone()).content(
+    let swatch_btn = zero_pad_button(32.0, 24.0, group.on_cycle_color.clone()).content(
         Border::new()
             .width(9.0)
             .height(9.0)
@@ -167,30 +167,33 @@ fn build_group_pill(group: &TabGroupItem) -> View {
     let chevron = if group.collapsed { "▸" } else { "▾" };
     let label = format!("{} {} ({})", chevron, group.name, group.tab_count);
     let label_btn = Button::new()
-        .height(24.0)
+        .min_width(0.0)
+        .min_height(0.0)
+        .height(26.0)
         .style(ButtonStyle::Subtle)
         .resource_overrides(zero_padding_overrides())
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
         .on_click(group.on_toggle_collapse.clone())
         .content(
             TextBlock::new()
                 .text(label)
                 .font_size(11.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .margin(Thickness::new(4.0, 0.0, 6.0, 0.0)),
+                .font_weight(FontWeight::SEMI_BOLD),
         );
 
     Border::new()
-        .height(26.0)
-        .corner_radius(CornerRadius::uniform(8.0))
+        .height(28.0)
+        .corner_radius(CornerRadius::uniform(10.0))
         .background(Brush::from(Color::argb(0x28, r, g, b)))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(Color::argb(0x70, r, g, b)))
-        .padding(Thickness::new(6.0, 0.0, 4.0, 0.0))
+        .padding(Thickness::new(2.0, 0.0, 2.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .content(
             StackPanel::new()
                 .orientation(Orientation::Horizontal)
-                .spacing(4.0)
+                .spacing(0.0)
                 .vertical_alignment(VerticalAlignment::Center)
                 .children((swatch_btn, label_btn)),
         )
@@ -215,7 +218,7 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
             .vertical_alignment(VerticalAlignment::Center)
             .into()
     } else {
-        FontIcon::new().glyph(icon).into()
+        sized_icon(icon, 13.0, 14.0).into()
     };
 
     let title = if tab.title.trim().is_empty() {
@@ -256,9 +259,10 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
     }
 
     let select_btn = Button::new()
-        .height(26.0)
         .min_width(110.0)
         .max_width(196.0)
+        .min_height(0.0)
+        .height(26.0)
         .style(ButtonStyle::Subtle)
         .resource_overrides(zero_padding_overrides())
         .horizontal_content_alignment(HorizontalAlignment::Left)
@@ -268,41 +272,50 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
             StackPanel::new()
                 .orientation(Orientation::Horizontal)
                 .spacing(6.0)
-                .margin(Thickness::new(8.0, 0.0, 2.0, 0.0))
                 .vertical_alignment(VerticalAlignment::Center)
                 .keyed_children(label_parts),
         );
 
-    let close_btn = zero_pad_button(20.0, 20.0, tab.on_close.clone())
-        .content(SymbolIcon::new().symbol(Symbol::Cancel));
+    let close_btn = zero_pad_button(36.0, 26.0, tab.on_close.clone())
+        .content(sized_icon("\u{E711}", 10.0, 12.0));
 
     let bg = if tab.is_active {
-        Color::argb(0x28, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x2A, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x10, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x12, 0xFF, 0xFF, 0xFF)
     };
     let border = if tab.is_active {
-        Color::argb(0x46, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x4A, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x18, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x1E, 0xFF, 0xFF, 0xFF)
     };
 
     Border::new()
         .height(28.0)
-        .corner_radius(CornerRadius::uniform(9.0))
+        .corner_radius(CornerRadius::uniform(10.0))
         .background(Brush::from(bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(border))
-        .padding(Thickness::new(0.0, 0.0, 4.0, 0.0))
+        .padding(Thickness::new(2.0, 0.0, 2.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .content(
             StackPanel::new()
                 .orientation(Orientation::Horizontal)
-                .spacing(2.0)
+                .spacing(0.0)
                 .vertical_alignment(VerticalAlignment::Center)
                 .children((select_btn, close_btn)),
         )
         .into()
+}
+
+fn sized_icon(glyph: &str, font_size: f64, box_size: f64) -> FontIcon {
+    FontIcon::new()
+        .glyph(glyph)
+        .font_size(font_size)
+        .width(box_size)
+        .height(box_size)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
 }
 
 fn zero_padding_overrides() -> ResourceOverrides {
@@ -314,6 +327,8 @@ fn zero_padding_overrides() -> ResourceOverrides {
 
 fn zero_pad_button(width: f64, height: f64, on_click: Callback<()>) -> Button {
     Button::new()
+        .min_width(0.0)
+        .min_height(0.0)
         .width(width)
         .height(height)
         .style(ButtonStyle::Subtle)
