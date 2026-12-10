@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows_reactor::{
-    App, Brush, ChildrenControl, Color, Component, ComponentContext, CompositionHostEvent,
-    ElementRef, Grid, GridChildExt, GridLength, View, ViewContext, WindowBackdrop, WindowSize,
-    WindowTheme, WindowVisuals,
+    App, ChildrenControl, Component, ComponentContext, CompositionHostEvent, ElementRef, Grid,
+    GridChildExt, GridLength, View, ViewContext, WindowBackdrop, WindowSize, WindowTheme,
+    WindowVisuals,
 };
 
 use crate::engine::{self, CefController, ChildBounds, EngineEvent};
@@ -132,37 +132,55 @@ impl Options {
     /// inspector; `--data-dir` relocates the runtime state.
     pub fn from_env() -> Self {
         let mut options = Options::default();
+        let mut args = std::env::args().skip(1);
 
-        for argument in std::env::args().skip(1) {
+        while let Some(argument) = args.next() {
             match argument.as_str() {
                 "--dev-tools" => options.dev_tools = true,
-                "--data-dir" => {}
-                other if other.starts_with("--") => {
-                    // Unknown switches are ignored rather than fatal: a stray
-                    // flag should never stop the browser from starting.
+                "--data-dir" => {
+                    if let Some(dir) = args.next() {
+                        options.data_dir = PathBuf::from(dir);
+                    }
                 }
-                other => options.start_url = other.to_string(),
+                other => {
+                    if let Some(dir) = other.strip_prefix("--data-dir=") {
+                        options.data_dir = PathBuf::from(dir);
+                    } else if !other.starts_with("--") {
+                        options.start_url = other.to_string();
+                    }
+                }
             }
         }
 
         options
     }
 
-    /// Path of the vault database inside the data directory.
+    /// Path of the vault database inside `%LOCALAPPDATA%\Chronos\UserData`.
     pub fn vault_path(&self) -> PathBuf {
         self.data_dir.join("vault.sqlite")
     }
 
-    /// Path of the browser profile inside the data directory.
+    /// Path of the active Chromium profile inside `%LOCALAPPDATA%\Chronos\UserData`.
     pub fn profile_path(&self) -> PathBuf {
-        self.data_dir.join("profile")
+        self.data_dir.join("Default")
     }
 }
 
-/// The default runtime state directory, `%LOCALAPPDATA%\SafariWinClone`.
+/// The persistent runtime user data directory, `%LOCALAPPDATA%\Chronos\UserData`.
 fn default_data_dir() -> PathBuf {
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local).join("SafariWinClone");
+    if let Ok(local) = std::env::var("LOCALAPPDATA")
+        && !local.is_empty()
+    {
+        return PathBuf::from(local).join("Chronos").join("UserData");
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE")
+        && !profile.is_empty()
+    {
+        return PathBuf::from(profile)
+            .join("AppData")
+            .join("Local")
+            .join("Chronos")
+            .join("UserData");
     }
     PathBuf::from(".").join(".runtime")
 }
@@ -258,20 +276,38 @@ pub struct SafariApp {
     window_size: WindowSize,
     viewport_size_dips: Option<(f64, f64)>,
     viewport_scale: f64,
+    has_rasterization_scale: bool,
     events_rx: Option<Arc<Mutex<Receiver<EngineEvent>>>>,
     composition: Arc<Mutex<Option<platform::composition::CompositionContext>>>,
 }
 
 impl SafariApp {
     /// Resolves physical pixel child bounds below the unified toolbar and tab strip.
-    fn compute_child_bounds(&self) -> Option<ChildBounds> {
-        let scale = if self.viewport_scale > 0.0 {
+    fn compute_child_bounds(&self, parent: NativeWindow) -> Option<ChildBounds> {
+        let win_scale = window::host::window_scale_factor(parent);
+        let scale = if self.has_rasterization_scale && self.viewport_scale > 0.0 {
             self.viewport_scale
+        } else if win_scale > 0.0 {
+            win_scale
         } else {
             1.0
         };
         let chrome_height_dips =
             chrome::SAFARI_METRICS.top_bar_height + chrome::SAFARI_METRICS.tab_strip_height;
+        let y = (chrome_height_dips * scale).round() as i32;
+
+        if let Some((client_w, client_h)) = window::host::client_rect_pixels(parent)
+            && client_w > 0
+            && client_h > y
+        {
+            return Some(ChildBounds {
+                x: 0,
+                y,
+                width: client_w,
+                height: client_h - y,
+            });
+        }
+
         let (width_dips, height_dips) = match self.viewport_size_dips {
             Some((width, height)) if width > 0.0 && height > 0.0 => (width, height),
             _ => (
@@ -284,7 +320,6 @@ impl SafariApp {
         if width <= 0 || height <= 0 {
             return None;
         }
-        let y = (chrome_height_dips * scale).round() as i32;
         Some(ChildBounds {
             x: 0,
             y,
@@ -295,13 +330,17 @@ impl SafariApp {
 
     /// Attaches or resizes the CEF child HWND to match the current viewport bounds.
     fn sync_viewport(&mut self) {
-        let Some(bounds) = self.compute_child_bounds() else {
-            return;
+        let needs_resolve = match self.native_window {
+            Some(win) => !window::host::is_window_usable(win),
+            None => true,
         };
-        if self.native_window.is_none() {
+        if needs_resolve {
             self.native_window = window::resolve_current_window();
         }
         let Some(parent) = self.native_window else {
+            return;
+        };
+        let Some(bounds) = self.compute_child_bounds(parent) else {
             return;
         };
         let initial_url = engine_url_for(&self.state.url);
@@ -361,6 +400,9 @@ impl SafariApp {
                     self.state.url = url.clone();
                     self.state.address_draft = url;
                 }
+                if !self.state.settings_open {
+                    self.cef.ensure_visible_on_top();
+                }
             }
             EngineEvent::TitleChanged(title) => {
                 self.state.page_title = title;
@@ -373,6 +415,9 @@ impl SafariApp {
                 self.state.is_loading = is_loading;
                 self.state.can_go_back = can_go_back;
                 self.state.can_go_forward = can_go_forward;
+                if !self.state.settings_open {
+                    self.cef.ensure_visible_on_top();
+                }
             }
         }
     }
@@ -410,6 +455,7 @@ impl Component for SafariApp {
             },
             viewport_size_dips: None,
             viewport_scale: 1.0,
+            has_rasterization_scale: false,
             events_rx,
             composition: Arc::new(Mutex::new(None)),
         }
@@ -534,7 +580,6 @@ impl Component for SafariApp {
 
         let viewport_layer = Grid::new()
             .element_ref(&self.viewport_ref)
-            .background(Brush::from(Color::argb(0, 0, 0, 0)))
             .grid_row(2)
             .children((placeholder, dropdown));
 
@@ -600,6 +645,7 @@ impl Component for SafariApp {
             } => {
                 if scale > 0.0 {
                     self.viewport_scale = scale;
+                    self.has_rasterization_scale = true;
                 }
                 if width > 0.0 && height > 0.0 {
                     self.viewport_size_dips = Some((width, height));
@@ -702,11 +748,11 @@ fn security_glyph_for(url: &str) -> &'static str {
         || url.starts_with("chrome://")
         || url.starts_with("data:")
     {
-        "🛡"
+        "\u{EA18}"
     } else if url.starts_with("https://") {
-        "🔒"
+        "\u{E72E}"
     } else {
-        "⚠"
+        "\u{E7BA}"
     }
 }
 
@@ -775,6 +821,7 @@ fn title_for(url: &str) -> String {
 
 /// Boots the shell and blocks until the last window closes.
 pub fn run(options: Options, cef: Arc<CefController>) -> crate::error::AppResult<()> {
+    std::fs::create_dir_all(&options.data_dir)?;
     // The vault is opened lazily on first unlock; the path is validated here
     // so that an unwritable data directory fails loudly and early.
     let _ = options.vault_path();
@@ -823,5 +870,19 @@ mod tests {
             vault::policy::evaluate(&target),
             vault::policy::GuardDecision::Redirect { .. }
         ));
+    }
+
+    #[test]
+    fn user_data_paths_resolve_under_chronos_user_data() {
+        let opts = Options::default();
+        let data_str = opts.data_dir.to_string_lossy();
+        if std::env::var_os("LOCALAPPDATA").is_some() {
+            assert!(
+                data_str.ends_with(r"Chronos\UserData"),
+                "unexpected data_dir: {data_str}"
+            );
+        }
+        assert_eq!(opts.profile_path(), opts.data_dir.join("Default"));
+        assert_eq!(opts.vault_path(), opts.data_dir.join("vault.sqlite"));
     }
 }

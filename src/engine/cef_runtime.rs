@@ -68,6 +68,12 @@ impl CefController {
         self.inner.set_visible(visible);
     }
 
+    /// Re-asserts `HWND_TOP` Z-order on the CEF child window when visible so
+    /// WinUI 3 bridge HWNDs never occlude loaded web content.
+    pub fn ensure_visible_on_top(&self) {
+        self.inner.ensure_visible_on_top();
+    }
+
     /// Navigates the active main frame to `url`.
     pub fn navigate(&self, url: &str) {
         self.inner.navigate(url);
@@ -97,7 +103,7 @@ mod imp {
 
     use super::*;
     use crate::engine::process;
-    use crate::window::host::{set_child_bounds, set_child_visible};
+    use crate::window::host::{prepare_host_window, set_child_bounds, set_child_visible};
 
     struct PendingBrowser {
         parent: NativeWindow,
@@ -108,6 +114,8 @@ mod imp {
     struct CefState {
         context_ready: bool,
         browser: Option<Browser>,
+        parent: Option<NativeWindow>,
+        latest_bounds: Option<ChildBounds>,
         pending: Option<PendingBrowser>,
         visible: bool,
         closed_signal: bool,
@@ -125,6 +133,8 @@ mod imp {
                 state: Mutex::new(CefState {
                     context_ready: false,
                     browser: None,
+                    parent: None,
+                    latest_bounds: None,
                     pending: None,
                     visible: true,
                     closed_signal: false,
@@ -152,6 +162,7 @@ mod imp {
         }
 
         fn create_browser_on_ui(self: &Arc<Self>, req: PendingBrowser) {
+            prepare_host_window(req.parent, None, true);
             let parent = cef::sys::HWND(req.parent.as_raw().cast());
             let bounds = cef::Rect {
                 x: req.bounds.x,
@@ -166,7 +177,7 @@ mod imp {
             .set_as_child(parent, &bounds);
 
             let browser_settings = BrowserSettings {
-                background_color: 0xFF1C_1C1E,
+                background_color: 0xFF16_171D,
                 ..Default::default()
             };
 
@@ -182,6 +193,44 @@ mod imp {
             );
         }
 
+        fn sync_child_window_on_ui(&self) {
+            let (browser, parent, bounds, visible) = {
+                let guard = self.state.lock().expect("cef state lock");
+                (
+                    guard.browser.clone(),
+                    guard.parent,
+                    guard.latest_bounds,
+                    guard.visible,
+                )
+            };
+            let Some(browser) = browser else {
+                return;
+            };
+            let Some(host) = browser.host() else {
+                return;
+            };
+            let hwnd = unsafe { NativeWindow::from_raw(host.window_handle().0.cast()) };
+            if !hwnd.is_valid() {
+                return;
+            }
+            if let (Some(parent), Some(bounds)) = (parent, bounds) {
+                set_child_bounds(
+                    hwnd,
+                    parent,
+                    bounds.x,
+                    bounds.y,
+                    bounds.width.max(1),
+                    bounds.height.max(1),
+                    visible,
+                );
+                if visible {
+                    host.was_resized();
+                }
+            } else {
+                set_child_visible(hwnd, visible);
+            }
+        }
+
         pub(super) fn attach_or_resize(
             self: &Arc<Self>,
             parent: NativeWindow,
@@ -191,18 +240,18 @@ mod imp {
             if !parent.is_valid() {
                 return;
             }
+            prepare_host_window(parent, None, false);
 
             let mut guard = self.state.lock().expect("cef state lock");
-            if let Some(browser) = &guard.browser {
-                if let Some(host) = browser.host() {
-                    let hwnd = unsafe { NativeWindow::from_raw(host.window_handle().0.cast()) };
-                    set_child_bounds(
-                        hwnd,
-                        bounds.x,
-                        bounds.y,
-                        bounds.width.max(1),
-                        bounds.height.max(1),
-                    );
+            guard.parent = Some(parent);
+            guard.latest_bounds = Some(bounds);
+            let visible = guard.visible;
+
+            if guard.browser.is_some() {
+                drop(guard);
+                if visible {
+                    let mut task = SyncChildWindowTask::new(Arc::clone(self));
+                    post_task(ThreadId::UI, Some(&mut task));
                 }
                 return;
             }
@@ -224,17 +273,33 @@ mod imp {
             post_task(ThreadId::UI, Some(&mut task));
         }
 
-        pub(super) fn set_visible(&self, visible: bool) {
-            let mut guard = self.state.lock().expect("cef state lock");
-            if guard.visible == visible {
-                return;
+        pub(super) fn set_visible(self: &Arc<Self>, visible: bool) {
+            let browser = {
+                let mut guard = self.state.lock().expect("cef state lock");
+                if guard.visible == visible {
+                    return;
+                }
+                guard.visible = visible;
+                guard.browser.clone()
+            };
+            if let Some(browser) = browser {
+                if !visible && let Some(host) = browser.host() {
+                    let hwnd = unsafe { NativeWindow::from_raw(host.window_handle().0.cast()) };
+                    set_child_visible(hwnd, false);
+                }
+                let mut task = SyncChildWindowTask::new(Arc::clone(self));
+                post_task(ThreadId::UI, Some(&mut task));
             }
-            guard.visible = visible;
-            if let Some(browser) = &guard.browser
-                && let Some(host) = browser.host()
-            {
-                let hwnd = unsafe { NativeWindow::from_raw(host.window_handle().0.cast()) };
-                set_child_visible(hwnd, visible);
+        }
+
+        pub(super) fn ensure_visible_on_top(self: &Arc<Self>) {
+            let should_raise = {
+                let guard = self.state.lock().expect("cef state lock");
+                guard.browser.is_some() && guard.visible
+            };
+            if should_raise {
+                let mut task = SyncChildWindowTask::new(Arc::clone(self));
+                post_task(ThreadId::UI, Some(&mut task));
             }
         }
 
@@ -408,15 +473,11 @@ mod imp {
                 let Some(browser) = browser.cloned() else {
                     return;
                 };
-                let visible = {
+                {
                     let mut guard = self.shared.state.lock().expect("cef state lock");
-                    guard.browser = Some(browser.clone());
-                    guard.visible
-                };
-                if !visible && let Some(host) = browser.host() {
-                    let hwnd = unsafe { NativeWindow::from_raw(host.window_handle().0.cast()) };
-                    set_child_visible(hwnd, false);
+                    guard.browser = Some(browser);
                 }
+                self.shared.sync_child_window_on_ui();
                 self.shared.emit(EngineEvent::Created);
             }
 
@@ -468,6 +529,18 @@ mod imp {
     }
 
     wrap_task! {
+        struct SyncChildWindowTask {
+            shared: Arc<CefShared>,
+        }
+
+        impl Task {
+            fn execute(&self) {
+                self.shared.sync_child_window_on_ui();
+            }
+        }
+    }
+
+    wrap_task! {
         struct CloseBrowserTask {
             browser: Browser,
         }
@@ -509,6 +582,7 @@ mod imp {
         /// Ungoogled/media flags.
         pub fn initialize(options: &Options) -> AppResult<Self> {
             let _ = api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+            std::fs::create_dir_all(&options.data_dir)?;
             std::fs::create_dir_all(options.profile_path())?;
 
             let (tx, rx) = mpsc::channel();
@@ -516,14 +590,15 @@ mod imp {
             let args = args::Args::new();
             let mut app = ChronosCefApp::new(Some(Arc::clone(&shared)));
 
+            let root_cache_str = options.data_dir.to_string_lossy().into_owned();
             let cache_str = options.profile_path().to_string_lossy().into_owned();
             let mut settings = Settings {
                 no_sandbox: 1,
                 multi_threaded_message_loop: 1,
                 persist_session_cookies: 1,
-                background_color: 0xFF1C_1C1E,
+                background_color: 0xFF16_171D,
+                root_cache_path: CefString::from(root_cache_str.as_str()),
                 cache_path: CefString::from(cache_str.as_str()),
-                root_cache_path: CefString::from(cache_str.as_str()),
                 ..Default::default()
             };
 
@@ -583,6 +658,8 @@ mod imp {
         }
 
         pub(super) fn set_visible(&self, _visible: bool) {}
+
+        pub(super) fn ensure_visible_on_top(&self) {}
 
         pub(super) fn navigate(&self, _url: &str) {}
 

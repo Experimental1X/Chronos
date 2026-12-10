@@ -3,9 +3,10 @@
 //! Safari 27 renders floating tab segments above or inside the unified chrome.
 
 use windows_reactor::{
-    Border, Brush, Button, Callback, ChildrenControl, Color, Component, ContentControl,
-    CornerRadius, Grid, GridChildExt, GridLength, HorizontalAlignment, LayoutControl, Orientation,
-    StackPanel, TextBlock, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
+    Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, Component,
+    ContentControl, CornerRadius, FontIcon, Grid, GridChildExt, GridLength, HorizontalAlignment,
+    LayoutControl, Orientation, ResourceOverrides, ResourceValue, StackPanel, Symbol, SymbolIcon,
+    TextBlock, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
 };
 
 use crate::ui::{Actions, render, xaml_loader};
@@ -31,7 +32,11 @@ pub struct TabStripModel {
 
 /// Builds the live interactive tab strip.
 pub fn build_interactive(model: &TabStripModel, on_new_tab: Callback<()>) -> View {
-    let icon = if model.is_loading { "⟳" } else { "🌐" };
+    let icon = if model.is_loading {
+        "\u{E72C}"
+    } else {
+        "\u{E774}"
+    };
     let title = if model.active_title.is_empty() {
         "Start Page".to_string()
     } else {
@@ -43,7 +48,7 @@ pub fn build_interactive(model: &TabStripModel, on_new_tab: Callback<()>) -> Vie
         .spacing(6.0)
         .vertical_alignment(VerticalAlignment::Center)
         .children((
-            TextBlock::new().text(icon).font_size(11.0),
+            FontIcon::new().glyph(icon),
             TextBlock::new()
                 .text(title)
                 .font_size(12.0)
@@ -71,13 +76,22 @@ pub fn build_interactive(model: &TabStripModel, on_new_tab: Callback<()>) -> Vie
         .grid_column(0)
         .children((active_tab,));
 
+    let add_icon = SymbolIcon::new().symbol(Symbol::Add);
+    let overrides = ResourceOverrides::new().set(
+        "ButtonPadding",
+        ResourceValue::Thickness(Thickness::uniform(0.0)),
+    );
     let new_tab_btn = Button::new()
-        .width(28.0)
-        .height(26.0)
+        .width(32.0)
+        .height(28.0)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(overrides)
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
         .on_click(on_new_tab)
         .grid_column(1)
-        .content(TextBlock::new().text("+").font_size(14.0));
+        .content(add_icon);
 
     Grid::new()
         .height(36.0)

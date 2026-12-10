@@ -5,10 +5,11 @@
 //! unified toolbar over the Mica Alt backdrop.
 
 use windows_reactor::{
-    AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, Callback, ChildrenControl, Color,
-    Component, ContentControl, CornerRadius, Grid, GridChildExt, GridLength, HorizontalAlignment,
-    KeyAccelerator, KeyAccelerators, LayoutControl, Orientation, StackPanel, TextBlock, TextBox,
-    Thickness, VerticalAlignment, View, ViewContext,
+    AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
+    ChildrenControl, Color, Component, ContentControl, CornerRadius, FontIcon, Grid, GridChildExt,
+    GridLength, HorizontalAlignment, KeyAccelerator, KeyAccelerators, LayoutControl, Orientation,
+    ResourceOverrides, ResourceValue, StackPanel, Symbol, SymbolIcon, TextBox, Thickness,
+    VerticalAlignment, View, ViewContext,
 };
 
 use crate::ui::{Actions, node::UiNode, render, xaml_loader};
@@ -82,24 +83,46 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .vertical_alignment(VerticalAlignment::Center)
         .grid_column(0)
         .children((
-            nav_button(
-                if model.sidebar_visible { "◧" } else { "☰" },
+            symbol_button(
+                if model.sidebar_visible {
+                    Symbol::DockLeft
+                } else {
+                    Symbol::OpenPane
+                },
                 34.0,
+                32.0,
                 true,
                 callbacks.on_sidebar,
             ),
-            nav_button("‹", 30.0, model.can_go_back, callbacks.on_back),
-            nav_button("›", 30.0, model.can_go_forward, callbacks.on_forward),
-            nav_button(
-                if model.is_loading { "×" } else { "⟳" },
-                30.0,
+            symbol_button(
+                Symbol::Back,
+                34.0,
+                32.0,
+                model.can_go_back,
+                callbacks.on_back,
+            ),
+            symbol_button(
+                Symbol::Forward,
+                34.0,
+                32.0,
+                model.can_go_forward,
+                callbacks.on_forward,
+            ),
+            symbol_button(
+                if model.is_loading {
+                    Symbol::Cancel
+                } else {
+                    Symbol::Refresh
+                },
+                34.0,
+                32.0,
                 true,
                 callbacks.on_reload,
             ),
         ));
 
     let glyph = if model.security_glyph.is_empty() {
-        "🔒"
+        "\u{E72E}"
     } else {
         model.security_glyph.as_str()
     };
@@ -114,13 +137,8 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .on_text_changed(callbacks.on_address_changed)
         .grid_column(1);
 
-    let go_button = Button::new()
-        .width(28.0)
-        .height(24.0)
-        .vertical_alignment(VerticalAlignment::Center)
-        .on_click(callbacks.on_submit.clone())
-        .grid_column(2)
-        .content(TextBlock::new().text("→").font_size(12.0));
+    let go_button = symbol_button(Symbol::Go, 30.0, 30.0, true, callbacks.on_submit.clone())
+        .grid_column(2);
 
     let address_grid = Grid::new()
         .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
@@ -131,9 +149,8 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             callbacks.on_submit,
         )]))
         .children((
-            TextBlock::new()
-                .text(glyph)
-                .font_size(12.0)
+            FontIcon::new()
+                .glyph(glyph)
                 .vertical_alignment(VerticalAlignment::Center)
                 .grid_column(0),
             address_input,
@@ -141,13 +158,13 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         ));
 
     let address_pill = Border::new()
-        .height(34.0)
-        .corner_radius(CornerRadius::uniform(17.0))
+        .height(36.0)
+        .corner_radius(CornerRadius::uniform(18.0))
         .background(Brush::from(Color::argb(0x1C, 0xFF, 0xFF, 0xFF)))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(Color::argb(0x28, 0xFF, 0xFF, 0xFF)))
         .margin(Thickness::new(16.0, 0.0, 16.0, 0.0))
-        .padding(Thickness::new(12.0, 0.0, 6.0, 0.0))
+        .padding(Thickness::new(12.0, 0.0, 4.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .grid_column(1)
         .content(address_grid);
@@ -159,15 +176,25 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .vertical_alignment(VerticalAlignment::Center)
         .grid_column(2)
         .children((
-            nav_button(
-                if model.vault_unlocked { "🔓" } else { "🔒" },
+            glyph_button(
+                if model.vault_unlocked {
+                    "\u{E785}"
+                } else {
+                    "\u{E72E}"
+                },
                 34.0,
+                32.0,
                 true,
                 callbacks.on_vault,
             ),
-            nav_button(
-                if model.settings_open { "×" } else { "⋯" },
+            symbol_button(
+                if model.settings_open {
+                    Symbol::Cancel
+                } else {
+                    Symbol::More
+                },
                 34.0,
+                32.0,
                 true,
                 callbacks.on_settings,
             ),
@@ -181,13 +208,40 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .children((left_controls, address_pill, right_controls))
 }
 
-fn nav_button(label: &str, width: f64, enabled: bool, on_click: Callback<()>) -> View {
+fn compact_button(width: f64, height: f64, enabled: bool, on_click: Callback<()>) -> Button {
+    let overrides = ResourceOverrides::new().set(
+        "ButtonPadding",
+        ResourceValue::Thickness(Thickness::uniform(0.0)),
+    );
     Button::new()
         .width(width)
-        .height(28.0)
+        .height(height)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(overrides)
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
         .is_enabled(enabled)
         .on_click(on_click)
-        .content(TextBlock::new().text(label).font_size(14.0))
+}
+
+fn symbol_button(
+    symbol: Symbol,
+    width: f64,
+    height: f64,
+    enabled: bool,
+    on_click: Callback<()>,
+) -> View {
+    compact_button(width, height, enabled, on_click).content(SymbolIcon::new().symbol(symbol))
+}
+
+fn glyph_button(
+    glyph: &str,
+    width: f64,
+    height: f64,
+    enabled: bool,
+    on_click: Callback<()>,
+) -> View {
+    compact_button(width, height, enabled, on_click).content(FontIcon::new().glyph(glyph))
 }
 
 /// Builds the top bar from the static XAML template and binds it to `actions`.
