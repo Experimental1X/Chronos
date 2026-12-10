@@ -690,7 +690,7 @@ impl Component for SettingsWindow {
                     }
                     c.active_profile_id = id;
                 });
-                self.status_message = Some(format!("Created isolated profile "{name}"."));
+                self.status_message = Some(format!("Created isolated profile '{name}'."));
             }
             SettingsMessage::DeleteProfile(id) => {
                 if id == "personal" {
