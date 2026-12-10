@@ -5,7 +5,7 @@
 
 use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ContentControl,
-    CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Key,
+    CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key,
     LayoutControl, Orientation, PasswordBox, PasswordRevealMode, PathIcon, ResourceOverrides,
     ResourceValue, ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming,
     TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View,
@@ -34,8 +34,7 @@ impl PopoverKind {
     /// Horizontal viewport inset in DIPs reserved beside the CEF surface when open.
     pub fn drawer_width(self) -> f64 {
         match self {
-            Self::None => 0.0,
-            Self::TabOverview => 440.0,
+            Self::None | Self::TabOverview => 0.0,
             Self::PrivacyReport
             | Self::PageMenu
             | Self::VaultQuick
@@ -68,13 +67,18 @@ pub struct TabOverviewCard {
     pub domain: String,
     pub is_active: bool,
     pub is_private: bool,
+    pub thumbnail_path: Option<std::path::PathBuf>,
     pub on_select: Callback<()>,
     pub on_close: Callback<()>,
 }
 
 pub struct TabOverviewPopoverModel {
     pub tabs: Vec<TabOverviewCard>,
+    pub total_tabs: usize,
+    pub search_query: String,
+    pub viewport_width_dips: f64,
     pub split_active: bool,
+    pub on_search_changed: Callback<String>,
     pub on_new_tab: Callback<()>,
     pub on_toggle_split_view: Callback<()>,
     pub on_close: Callback<()>,
@@ -551,11 +555,14 @@ pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
 }
 
 pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
-    let count = model.tabs.len();
-    let subtitle = if count == 1 {
+    let shown = model.tabs.len();
+    let total = model.total_tabs;
+    let subtitle = if !model.search_query.trim().is_empty() {
+        format!("{shown} of {total} tabs matching")
+    } else if total == 1 {
         "1 open tab".to_owned()
     } else {
-        format!("{count} open tabs")
+        format!("{total} open tabs")
     };
 
     let split_label = if model.split_active {
@@ -564,158 +571,334 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         "Split View"
     };
 
-    let top_actions: View = Grid::new()
-        .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
-        .column_spacing(8.0)
+    let title_block = StackPanel::new()
+        .orientation(Orientation::Vertical)
+        .spacing(2.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(0)
+        .children((
+            TextBlock::new()
+                .text("Tab Overview")
+                .font_size(18.0)
+                .font_weight(FontWeight::SEMI_BOLD),
+            TextBlock::new()
+                .text(subtitle)
+                .font_size(11.5)
+                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF))),
+        ));
+
+    let search_box = Border::new()
+        .width(320.0)
+        .height(34.0)
+        .corner_radius(CornerRadius::uniform(17.0))
+        .background(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(Color::argb(0x36, 0xFF, 0xFF, 0xFF)))
+        .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(1)
+        .content(
+            TextBox::new()
+                .text(model.search_query)
+                .placeholder_text("Search Tabs")
+                .height(32.0)
+                .font_size(12.5)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .vertical_alignment(VerticalAlignment::Center)
+                .on_text_changed(model.on_search_changed),
+        );
+
+    let right_actions = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(8.0)
+        .horizontal_alignment(HorizontalAlignment::Right)
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(2)
         .children((
             Button::new()
-                .height(30.0)
-                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .height(32.0)
                 .style(ButtonStyle::Accent)
                 .on_click(model.on_new_tab)
-                .grid_column(0)
                 .content(TextBlock::new().text("+ New Tab").font_size(12.0)),
             Button::new()
-                .height(30.0)
-                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .height(32.0)
                 .on_click(model.on_toggle_split_view)
-                .grid_column(1)
                 .content(TextBlock::new().text(split_label).font_size(12.0)),
-        ))
+            Button::new()
+                .height(32.0)
+                .on_click(model.on_close)
+                .content(TextBlock::new().text("Done").font_size(12.0)),
+        ));
+
+    let top_bar: View = Grid::new()
+        .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Star(1.0)])
+        .column_spacing(16.0)
+        .children((title_block, search_box, right_actions))
         .into();
 
-    let mut rows: Vec<View> = vec![
-        popover_header("Tab Overview", &subtitle, model.on_close),
-        top_actions,
-    ];
+    let usable_w = (model.viewport_width_dips - 64.0).max(260.0);
+    let cols = ((usable_w + 18.0) / 278.0).floor().clamp(1.0, 5.0) as usize;
 
-    let mut iter = model.tabs.into_iter();
-    while let Some(left) = iter.next() {
-        let left_card = tab_overview_card(left, 0);
-        if let Some(right) = iter.next() {
-            let right_card = tab_overview_card(right, 1);
-            rows.push(
-                Grid::new()
-                    .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
-                    .column_spacing(8.0)
-                    .children((left_card, right_card))
-                    .into(),
-            );
-        } else {
-            rows.push(
-                Grid::new()
-                    .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
-                    .column_spacing(8.0)
-                    .children((left_card,))
+    let mut grid_rows: Vec<View> = Vec::new();
+    if model.tabs.is_empty() {
+        grid_rows.push(
+            Border::new()
+                .corner_radius(CornerRadius::uniform(12.0))
+                .background(Brush::from(Color::argb(0x18, 0xFF, 0xFF, 0xFF)))
+                .border_thickness(Thickness::uniform(1.0))
+                .border_brush(Brush::from(Color::argb(0x28, 0xFF, 0xFF, 0xFF)))
+                .padding(Thickness::new(24.0, 28.0, 24.0, 28.0))
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .content(
+                    TextBlock::new()
+                        .text("No matching tabs")
+                        .font_size(14.0)
+                        .foreground(Brush::from(Color::argb(0xB8, 0xFF, 0xFF, 0xFF))),
+                )
+                .into(),
+        );
+    } else {
+        let mut iter = model.tabs.into_iter();
+        loop {
+            let mut row_cards: Vec<View> = Vec::with_capacity(cols);
+            for _ in 0..cols {
+                if let Some(card) = iter.next() {
+                    row_cards.push(tab_overview_card(card));
+                } else {
+                    break;
+                }
+            }
+            if row_cards.is_empty() {
+                break;
+            }
+            grid_rows.push(
+                StackPanel::new()
+                    .orientation(Orientation::Horizontal)
+                    .spacing(18.0)
+                    .children(row_cards)
                     .into(),
             );
         }
     }
 
-    wrap_popover_card_with_width(rows, HorizontalAlignment::Right, 416.0)
+    let grid_container = StackPanel::new()
+        .orientation(Orientation::Vertical)
+        .spacing(18.0)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .padding(Thickness::new(0.0, 8.0, 0.0, 24.0))
+        .children(grid_rows);
+
+    let scroll = ScrollViewer::new()
+        .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+        .grid_row(1)
+        .content(grid_container);
+
+    let layout = Grid::new()
+        .rows([GridLength::Auto, GridLength::Star(1.0)])
+        .row_spacing(18.0)
+        .children((top_bar, scroll));
+
+    Border::new()
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .vertical_alignment(VerticalAlignment::Stretch)
+        .background(Brush::from(Color::argb(0xD9, 0x16, 0x18, 0x1E)))
+        .padding(Thickness::new(28.0, 20.0, 28.0, 20.0))
+        .content(layout)
+        .into()
 }
 
-fn tab_overview_card(tab: TabOverviewCard, col: i32) -> View {
-    let (bg, border) = if tab.is_active {
+fn tab_overview_card(tab: TabOverviewCard) -> View {
+    let (card_bg, border_color, border_width) = if tab.is_active {
         (
-            Color::argb(0x36, 0x0A, 0x84, 0xFF),
-            Color::argb(0x88, 0x5A, 0xAD, 0xFF),
+            Color::argb(0xEE, 0x1F, 0x26, 0x33),
+            Color::rgb(0x0A, 0x84, 0xFF),
+            2.0,
         )
     } else if tab.is_private {
         (
-            Color::argb(0x28, 0x5E, 0x45, 0x90),
-            Color::argb(0x44, 0xA8, 0x82, 0xFF),
+            Color::argb(0xEE, 0x22, 0x1B, 0x30),
+            Color::argb(0x66, 0xA8, 0x82, 0xFF),
+            1.0,
         )
     } else {
         (
-            Color::argb(0x18, 0xFF, 0xFF, 0xFF),
-            Color::argb(0x2A, 0xFF, 0xFF, 0xFF),
+            Color::argb(0xEE, 0x1C, 0x1F, 0x27),
+            Color::argb(0x38, 0xFF, 0xFF, 0xFF),
+            1.0,
         )
     };
+
+    let favicon_glyph = if tab.is_private {
+        "M 8,1.5 L 13,3.5 L 13,7.5 C 13,11 10.7,13.5 8,14.5 C 5.3,13.5 3,11 3,7.5 L 3,3.5 Z"
+    } else {
+        "M 8,1.5 A 6.5,6.5 0 1 0 8,14.5 A 6.5,6.5 0 1 0 8,1.5 Z M 2,8 L 14,8 M 8,1.8 C 9.8,4 9.8,12 8,14.2 M 8,1.8 C 6.2,4 6.2,12 8,14.2"
+    };
+
+    let favicon_tint = if tab.is_active {
+        Color::rgb(0x5A, 0xAD, 0xFF)
+    } else if tab.is_private {
+        Color::rgb(0xC2, 0x99, 0xFF)
+    } else {
+        Color::argb(0xCC, 0xFF, 0xFF, 0xFF)
+    };
+
+    let favicon = PathIcon::new()
+        .data(favicon_glyph)
+        .width(13.0)
+        .height(13.0)
+        .foreground(Brush::from(favicon_tint))
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(0);
+
+    let title_label = TextBlock::new()
+        .text(tab.title)
+        .font_size(12.0)
+        .font_weight(FontWeight::SEMI_BOLD)
+        .max_lines(1)
+        .text_trimming(TextTrimming::CharacterEllipsis)
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(1);
 
     let close_btn = Button::new()
         .min_width(0.0)
         .min_height(0.0)
-        .width(26.0)
+        .width(24.0)
         .height(24.0)
         .style(ButtonStyle::Subtle)
         .resource_overrides(zero_padding_overrides())
         .horizontal_content_alignment(HorizontalAlignment::Center)
         .vertical_content_alignment(VerticalAlignment::Center)
         .on_click(tab.on_close)
-        .grid_column(1)
+        .grid_column(2)
         .content(
             PathIcon::new()
                 .data("M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z")
-                .width(12.0)
-                .height(12.0),
+                .width(11.0)
+                .height(11.0),
         );
 
-    let header = Grid::new()
-        .columns([GridLength::Star(1.0), GridLength::Auto])
-        .column_spacing(4.0)
-        .children((
-            TextBlock::new()
-                .text(tab.title)
-                .font_size(12.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .max_lines(1)
-                .text_trimming(TextTrimming::CharacterEllipsis)
-                .vertical_alignment(VerticalAlignment::Center)
-                .grid_column(0),
-            close_btn,
-        ));
+    let header = Border::new()
+        .height(32.0)
+        .padding(Thickness::new(10.0, 0.0, 6.0, 0.0))
+        .background(Brush::from(Color::argb(0x16, 0xFF, 0xFF, 0xFF)))
+        .grid_row(0)
+        .content(
+            Grid::new()
+                .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(7.0)
+                .children((favicon, title_label, close_btn)),
+        );
 
-    let domain_label = TextBlock::new()
-        .text(if tab.domain.is_empty() {
-            "Start Page".to_owned()
+    let display_domain = if tab.domain.is_empty() {
+        if tab.is_private {
+            "Private Browsing".to_owned()
         } else {
-            tab.domain
-        })
-        .font_size(10.5)
-        .max_lines(1)
-        .text_trimming(TextTrimming::CharacterEllipsis)
-        .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)));
+            "Start Page".to_owned()
+        }
+    } else {
+        tab.domain
+    };
+
+    let preview_body: View = if let Some(path) = tab.thumbnail_path.as_ref()
+        && let Ok(img) = Image::new().source_file(path)
+    {
+        img.width(244.0).height(132.0).into()
+    } else {
+        let initial = display_domain
+            .chars()
+            .find(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_uppercase().to_string())
+            .unwrap_or_else(|| "N".to_owned());
+        let badge_bg = if tab.is_private {
+            Color::argb(0x55, 0x89, 0x57, 0xE5)
+        } else if tab.is_active {
+            Color::argb(0x55, 0x0A, 0x84, 0xFF)
+        } else {
+            Color::argb(0x28, 0xFF, 0xFF, 0xFF)
+        };
+        let sub_hint = if tab.is_active {
+            "Active Tab"
+        } else if tab.is_private {
+            "Private Tab"
+        } else {
+            "Click to switch"
+        };
+        StackPanel::new()
+            .orientation(Orientation::Vertical)
+            .spacing(6.0)
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                Border::new()
+                    .width(42.0)
+                    .height(42.0)
+                    .corner_radius(CornerRadius::uniform(12.0))
+                    .background(Brush::from(badge_bg))
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .content(
+                        TextBlock::new()
+                            .text(initial)
+                            .font_size(18.0)
+                            .font_weight(FontWeight::BOLD)
+                            .horizontal_alignment(HorizontalAlignment::Center)
+                            .vertical_alignment(VerticalAlignment::Center),
+                    ),
+                TextBlock::new()
+                    .text(display_domain)
+                    .font_size(11.5)
+                    .max_lines(1)
+                    .text_trimming(TextTrimming::CharacterEllipsis)
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .foreground(Brush::from(Color::argb(0xCC, 0xFF, 0xFF, 0xFF))),
+                TextBlock::new()
+                    .text(sub_hint)
+                    .font_size(10.0)
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .foreground(Brush::from(Color::argb(0x80, 0xFF, 0xFF, 0xFF))),
+            ))
+            .into()
+    };
+
+    let preview_slot = Border::new()
+        .padding(Thickness::new(6.0, 6.0, 6.0, 6.0))
+        .grid_row(1)
+        .content(
+            Button::new()
+                .width(244.0)
+                .height(132.0)
+                .min_width(0.0)
+                .min_height(0.0)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding_overrides())
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .on_click(tab.on_select)
+                .content(
+                    Border::new()
+                        .width(244.0)
+                        .height(132.0)
+                        .corner_radius(CornerRadius::uniform(8.0))
+                        .background(Brush::from(Color::argb(0xFF, 0x12, 0x14, 0x1A)))
+                        .content(preview_body),
+                ),
+        );
 
     Border::new()
-        .corner_radius(CornerRadius::uniform(10.0))
-        .background(Brush::from(bg))
-        .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(border))
-        .padding(Thickness::new(8.0, 6.0, 6.0, 8.0))
-        .grid_column(col)
+        .width(260.0)
+        .height(180.0)
+        .corner_radius(CornerRadius::uniform(12.0))
+        .background(Brush::from(card_bg))
+        .border_thickness(Thickness::uniform(border_width))
+        .border_brush(Brush::from(border_color))
         .content(
-            StackPanel::new().spacing(6.0).children((
-                header,
-                Button::new()
-                    .height(42.0)
-                    .horizontal_alignment(HorizontalAlignment::Stretch)
-                    .horizontal_content_alignment(HorizontalAlignment::Left)
-                    .vertical_content_alignment(VerticalAlignment::Bottom)
-                    .style(ButtonStyle::Subtle)
-                    .resource_overrides(zero_padding_overrides())
-                    .on_click(tab.on_select)
-                    .content(
-                        StackPanel::new()
-                            .orientation(Orientation::Vertical)
-                            .spacing(2.0)
-                            .children((
-                                domain_label,
-                                TextBlock::new()
-                                    .text(if tab.is_active {
-                                        "Active Tab"
-                                    } else {
-                                        "Switch"
-                                    })
-                                    .font_size(10.0)
-                                    .foreground(Brush::from(Color::rgb(0x64, 0xD2, 0xFF))),
-                            )),
-                    ),
-            )),
+            Grid::new()
+                .rows([GridLength::Auto, GridLength::Star(1.0)])
+                .children((header, preview_slot)),
         )
         .into()
 }
-
 pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
     let subtitle = if model.url.trim().is_empty() {
         "Open a website to share or hand off".to_owned()

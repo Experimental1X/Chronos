@@ -152,8 +152,13 @@ pub fn compute_drag_layout(
     };
     let brand_width = 10.0 + BRAND_BADGE_W + 4.0;
     let left_btn_count = 2 + usize::from(toolbar.is_visible(ToolbarItemId::Sidebar));
+    let shield_w = if toolbar.is_visible(ToolbarItemId::PrivacyShield) {
+        64.0
+    } else {
+        0.0
+    };
     let left_controls_width =
-        brand_width + 2.0 + (left_btn_count as f64) * (TOOLBAR_BTN_W + 2.0) + 4.0;
+        brand_width + 2.0 + (left_btn_count as f64) * (TOOLBAR_BTN_W + 2.0) + shield_w + 4.0;
 
     let mut right_btn_count = 1usize; // More / Navi Settings
     if toolbar.is_visible(ToolbarItemId::Share) {
@@ -225,6 +230,13 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         model.can_go_forward,
         callbacks.on_forward,
     ));
+    if model.toolbar.is_visible(ToolbarItemId::PrivacyShield) {
+        left_items.push(privacy_shield_button(
+            model.blocked_site_count,
+            model.active_popover == PopoverKind::PrivacyReport,
+            callbacks.on_privacy_shield,
+        ));
+    }
 
     let keyed_left: Vec<(Key, View)> = left_items
         .into_iter()
@@ -242,7 +254,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let address_pill = build_address_pill(
         model,
         &callbacks.address_ref,
-        callbacks.on_privacy_shield,
         callbacks.on_page_menu,
         callbacks.on_address_changed,
         callbacks.on_begin_address_edit,
@@ -408,7 +419,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
 fn build_address_pill(
     model: &TopBarModel,
     address_ref: &ElementRef<TextBox>,
-    on_privacy_shield: Callback<()>,
     on_page_menu: Callback<()>,
     on_address_changed: Callback<String>,
     on_begin_address_edit: Callback<()>,
@@ -421,25 +431,14 @@ fn build_address_pill(
         "Search or enter website name"
     };
 
-    let mut leading_items: Vec<(Key, View)> = Vec::new();
-    if model.toolbar.is_visible(ToolbarItemId::PrivacyShield) {
-        leading_items.push((
-            Key::from("shield"),
-            privacy_shield_button(
-                model.blocked_site_count,
-                model.active_popover == PopoverKind::PrivacyReport,
-                on_privacy_shield,
-            ),
-        ));
-    }
-    leading_items.push((
-        Key::from("page-menu"),
-        page_menu_button(
-            model.active_popover == PopoverKind::PageMenu || model.reader_active,
-            on_page_menu,
-        ),
-    ));
-    leading_items.push((Key::from("lock"), vector_icon(ICON_LOCK).into()));
+    let mut leading_items: Vec<(Key, View)> = vec![(
+        Key::from("lock"),
+        Border::new()
+            .margin(Thickness::new(4.0, 0.0, 2.0, 0.0))
+            .vertical_alignment(VerticalAlignment::Center)
+            .content(vector_icon(ICON_LOCK))
+            .into(),
+    )];
     if model.is_private {
         leading_items.push((
             Key::from("private-tag"),
@@ -502,13 +501,24 @@ fn build_address_pill(
                 .into()
         };
 
-    let reload_button = compact_button(38.0, 28.0, true, on_reload)
-        .grid_column(2)
+    let page_menu_btn = page_menu_button(
+        model.active_popover == PopoverKind::PageMenu || model.reader_active,
+        on_page_menu,
+    );
+    let reload_button: View = compact_button(34.0, 28.0, true, on_reload)
         .content(vector_icon(if model.is_loading {
             ICON_CLOSE
         } else {
             ICON_RELOAD
-        }));
+        }))
+        .into();
+
+    let trailing = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(2.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(2)
+        .children((page_menu_btn, reload_button));
 
     let address_grid = Grid::new()
         .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
@@ -518,7 +528,7 @@ fn build_address_pill(
             AcceleratorModifiers::None,
             on_submit,
         )]))
-        .children((leading, address_center, reload_button));
+        .children((leading, address_center, trailing));
 
     let pill_bg = if model.is_private {
         Color::argb(0x34, 0x5E, 0x45, 0x90)
@@ -648,9 +658,9 @@ fn build_compact_strip(
 
 fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
     let btn = Button::new()
-        .min_width(0.0)
+        .min_width(30.0)
         .min_height(0.0)
-        .width(30.0)
+        .width(32.0)
         .height(26.0)
         .style(ButtonStyle::Subtle)
         .resource_overrides(zero_padding_overrides())

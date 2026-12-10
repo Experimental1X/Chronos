@@ -139,6 +139,7 @@ pub struct TabRecord {
     pub is_private: bool,
     pub group_id: Option<GroupId>,
     pub cef_window: Option<NativeWindow>,
+    pub thumbnail_path: Option<std::path::PathBuf>,
 }
 
 impl TabRecord {
@@ -170,6 +171,7 @@ impl TabRecord {
             is_private,
             group_id,
             cef_window: None,
+            thumbnail_path: None,
         }
     }
 
@@ -351,6 +353,17 @@ impl TabManager {
 
     pub fn tab_by_id_mut(&mut self, id: TabId) -> Option<&mut TabRecord> {
         self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Stores a freshly captured live thumbnail path for `id`, returning the
+    /// previous thumbnail path (if any) so the caller can clean it up.
+    pub fn set_tab_thumbnail(
+        &mut self,
+        id: TabId,
+        path: std::path::PathBuf,
+    ) -> Option<std::path::PathBuf> {
+        let tab = self.tab_by_id_mut(id)?;
+        tab.thumbnail_path.replace(path)
     }
 
     pub fn group_by_id(&self, id: GroupId) -> Option<&TabGroup> {

@@ -258,6 +258,13 @@ unsafe extern "system" {
     ) -> isize;
     fn GetKeyState(n_virt_key: i32) -> i16;
     fn GetActiveWindow() -> *mut core::ffi::c_void;
+    fn GetDC(window: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    fn ReleaseDC(window: *mut core::ffi::c_void, hdc: *mut core::ffi::c_void) -> i32;
+    fn PrintWindow(
+        window: *mut core::ffi::c_void,
+        hdc_blt: *mut core::ffi::c_void,
+        flags: u32,
+    ) -> i32;
 }
 
 const CF_UNICODETEXT: u32 = 13;
@@ -1429,5 +1436,247 @@ pub fn trigger_windows_share(url: &str, title: &str) -> String {
         "Link copied & Windows Share mail handler launched.".to_owned()
     } else {
         "Link copied to Windows clipboard for sharing.".to_owned()
+    }
+}
+
+#[repr(C)]
+struct BitmapInfoHeader {
+    bi_size: u32,
+    bi_width: i32,
+    bi_height: i32,
+    bi_planes: u16,
+    bi_bit_count: u16,
+    bi_compression: u32,
+    bi_size_image: u32,
+    bi_x_pels_per_meter: i32,
+    bi_y_pels_per_meter: i32,
+    bi_clr_used: u32,
+    bi_clr_important: u32,
+}
+
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateCompatibleDC(hdc: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    fn CreateCompatibleBitmap(
+        hdc: *mut core::ffi::c_void,
+        cx: i32,
+        cy: i32,
+    ) -> *mut core::ffi::c_void;
+    fn SelectObject(
+        hdc: *mut core::ffi::c_void,
+        obj: *mut core::ffi::c_void,
+    ) -> *mut core::ffi::c_void;
+    fn SetStretchBltMode(hdc: *mut core::ffi::c_void, mode: i32) -> i32;
+    fn SetBrushOrgEx(hdc: *mut core::ffi::c_void, x: i32, y: i32, pt: *mut WinPoint) -> i32;
+    fn StretchBlt(
+        hdc_dest: *mut core::ffi::c_void,
+        x_dest: i32,
+        y_dest: i32,
+        w_dest: i32,
+        h_dest: i32,
+        hdc_src: *mut core::ffi::c_void,
+        x_src: i32,
+        y_src: i32,
+        w_src: i32,
+        h_src: i32,
+        rop: u32,
+    ) -> i32;
+    fn GetDIBits(
+        hdc: *mut core::ffi::c_void,
+        hbm: *mut core::ffi::c_void,
+        start: u32,
+        c_lines: u32,
+        lpv_bits: *mut core::ffi::c_void,
+        lpbmi: *mut BitmapInfoHeader,
+        usage: u32,
+    ) -> i32;
+    fn DeleteObject(ho: *mut core::ffi::c_void) -> i32;
+    fn DeleteDC(hdc: *mut core::ffi::c_void) -> i32;
+}
+
+/// Captures a live visual thumbnail snapshot of a child `HWND` (such as a CEF
+/// viewport) using `PrintWindow(PW_RENDERFULLCONTENT)` and `HALFTONE` scaling,
+/// writing a standard 32-bit Windows BMP file to `out_path`.
+pub fn capture_window_thumbnail_bmp(
+    window: NativeWindow,
+    out_path: &std::path::Path,
+    thumb_w: u32,
+    thumb_h: u32,
+) -> bool {
+    const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
+    const HALFTONE: i32 = 4;
+    const SRCCOPY: u32 = 0x00CC_0020;
+    const DIB_RGB_COLORS: u32 = 0;
+
+    if !window.is_valid() || thumb_w == 0 || thumb_h == 0 {
+        return false;
+    }
+    let hwnd = window.as_raw();
+    unsafe {
+        if IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 {
+            return false;
+        }
+        let mut rect = WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetClientRect(hwnd, &mut rect) == 0 {
+            return false;
+        }
+        let src_w = rect.right - rect.left;
+        let src_h = rect.bottom - rect.top;
+        if src_w < 32 || src_h < 32 {
+            return false;
+        }
+
+        let screen_dc = GetDC(core::ptr::null_mut());
+        if screen_dc.is_null() {
+            return false;
+        }
+
+        let src_dc = CreateCompatibleDC(screen_dc);
+        let src_bmp = CreateCompatibleBitmap(screen_dc, src_w, src_h);
+        if src_dc.is_null() || src_bmp.is_null() {
+            if !src_bmp.is_null() {
+                DeleteObject(src_bmp);
+            }
+            if !src_dc.is_null() {
+                DeleteDC(src_dc);
+            }
+            ReleaseDC(core::ptr::null_mut(), screen_dc);
+            return false;
+        }
+        let old_src = SelectObject(src_dc, src_bmp);
+
+        let mut captured = PrintWindow(hwnd, src_dc, PW_RENDERFULLCONTENT) != 0;
+        if !captured {
+            captured = PrintWindow(hwnd, src_dc, 0) != 0;
+        }
+        if !captured {
+            SelectObject(src_dc, old_src);
+            DeleteObject(src_bmp);
+            DeleteDC(src_dc);
+            ReleaseDC(core::ptr::null_mut(), screen_dc);
+            return false;
+        }
+
+        // Aspect-preserving top-aligned cover crop so website headers stay framed.
+        let target_aspect = thumb_w as f64 / thumb_h as f64;
+        let src_aspect = src_w as f64 / src_h as f64;
+        let (crop_x, crop_y, crop_w, crop_h) = if src_aspect > target_aspect {
+            let scaled = (src_h as f64 * target_aspect).round();
+            let cw = scaled.clamp(1.0, src_w as f64) as i32;
+            ((src_w - cw) / 2, 0, cw, src_h)
+        } else {
+            let scaled = (src_w as f64 / target_aspect).round();
+            let ch = scaled.clamp(1.0, src_h as f64) as i32;
+            (0, 0, src_w, ch)
+        };
+
+        let dst_dc = CreateCompatibleDC(screen_dc);
+        let dst_bmp = CreateCompatibleBitmap(screen_dc, thumb_w as i32, thumb_h as i32);
+        if dst_dc.is_null() || dst_bmp.is_null() {
+            if !dst_bmp.is_null() {
+                DeleteObject(dst_bmp);
+            }
+            if !dst_dc.is_null() {
+                DeleteDC(dst_dc);
+            }
+            SelectObject(src_dc, old_src);
+            DeleteObject(src_bmp);
+            DeleteDC(src_dc);
+            ReleaseDC(core::ptr::null_mut(), screen_dc);
+            return false;
+        }
+        let old_dst = SelectObject(dst_dc, dst_bmp);
+        SetStretchBltMode(dst_dc, HALFTONE);
+        SetBrushOrgEx(dst_dc, 0, 0, core::ptr::null_mut());
+        let stretched = StretchBlt(
+            dst_dc,
+            0,
+            0,
+            thumb_w as i32,
+            thumb_h as i32,
+            src_dc,
+            crop_x,
+            crop_y,
+            crop_w,
+            crop_h,
+            SRCCOPY,
+        ) != 0;
+
+        let pixel_bytes = (thumb_w as usize) * (thumb_h as usize) * 4;
+        let mut pixels = vec![0u8; pixel_bytes];
+        let mut bih = BitmapInfoHeader {
+            bi_size: 40,
+            bi_width: thumb_w as i32,
+            bi_height: thumb_h as i32,
+            bi_planes: 1,
+            bi_bit_count: 32,
+            bi_compression: 0,
+            bi_size_image: pixel_bytes as u32,
+            bi_x_pels_per_meter: 0,
+            bi_y_pels_per_meter: 0,
+            bi_clr_used: 0,
+            bi_clr_important: 0,
+        };
+        let got_bits = if stretched {
+            GetDIBits(
+                dst_dc,
+                dst_bmp,
+                0,
+                thumb_h,
+                pixels.as_mut_ptr().cast(),
+                &mut bih,
+                DIB_RGB_COLORS,
+            ) != 0
+        } else {
+            false
+        };
+
+        SelectObject(dst_dc, old_dst);
+        DeleteObject(dst_bmp);
+        DeleteDC(dst_dc);
+        SelectObject(src_dc, old_src);
+        DeleteObject(src_bmp);
+        DeleteDC(src_dc);
+        ReleaseDC(core::ptr::null_mut(), screen_dc);
+
+        if !got_bits {
+            return false;
+        }
+
+        // GDI PrintWindow/StretchBlt may leave alpha bytes zeroed; force opaque
+        // alpha so WinUI 3 WIC renders the thumbnail cleanly.
+        for px in pixels.chunks_exact_mut(4) {
+            px[3] = 0xFF;
+        }
+
+        if let Some(parent) = out_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        let file_size = 54u32.saturating_add(pixel_bytes as u32);
+        let mut bmp = Vec::with_capacity(file_size as usize);
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&file_size.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&54u32.to_le_bytes());
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&(thumb_w as i32).to_le_bytes());
+        bmp.extend_from_slice(&(thumb_h as i32).to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes());
+        bmp.extend_from_slice(&32u16.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+        bmp.extend_from_slice(&0i32.to_le_bytes());
+        bmp.extend_from_slice(&0i32.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&pixels);
+
+        std::fs::write(out_path, &bmp).is_ok()
     }
 }

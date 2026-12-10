@@ -149,6 +149,7 @@ pub enum Message {
     Reload,
     ToggleSidebar,
     TogglePopover(PopoverKind),
+    TabOverviewSearchChanged(String),
     DismissOverlay,
     OpenSettings(SettingsPane),
     NewPrivateWindow,
@@ -196,6 +197,8 @@ pub struct ChronosNaviApp {
     address_editing: bool,
     sidebar_visible: bool,
     active_popover: PopoverKind,
+    tab_overview_search: String,
+    thumb_seq: u64,
     policy_notice: Option<String>,
     vault_pw_draft: String,
     vault_setup_hello: bool,
@@ -235,6 +238,31 @@ impl ChronosNaviApp {
         }
     }
 
+    fn capture_tab_thumbnail(&mut self, tab_id: TabId) {
+        if self.tabs.is_private_window() {
+            return;
+        }
+        let hwnd = self.tabs.tab_by_id(tab_id).and_then(|t| t.cef_window);
+        let Some(hwnd) = hwnd else {
+            return;
+        };
+        self.thumb_seq = self.thumb_seq.wrapping_add(1);
+        let thumb_dir = self.services.user_data_dir.join("Thumbnails");
+        let out_path = thumb_dir.join(format!("tab_{tab_id}_{}.bmp", self.thumb_seq));
+        if window::host::capture_window_thumbnail_bmp(hwnd, &out_path, 488, 264)
+            && let Some(old_path) = self.tabs.set_tab_thumbnail(tab_id, out_path)
+        {
+            let _ = std::fs::remove_file(old_path);
+        }
+    }
+
+    fn capture_visible_tab_thumbnails(&mut self) {
+        let visible_ids = self.tabs.visible_tab_ids();
+        for tid in visible_ids {
+            self.capture_tab_thumbnail(tid);
+        }
+    }
+
     fn compute_pane_bounds(&self, parent: NativeWindow) -> Vec<(TabId, ChildBounds)> {
         let cfg = self.services.snapshot_config();
         let win_scale = window::host::window_scale_factor(parent);
@@ -255,11 +283,10 @@ impl ChronosNaviApp {
         };
         let popover_px = (self.active_popover.drawer_width() * scale).round() as i32;
         let (left_inset_px, right_inset_px) = match self.active_popover {
-            PopoverKind::None => (sidebar_px, 0),
+            PopoverKind::None | PopoverKind::TabOverview => (sidebar_px, 0),
             PopoverKind::PrivacyReport => (sidebar_px + popover_px, 0),
             PopoverKind::PageMenu
             | PopoverKind::VaultQuick
-            | PopoverKind::TabOverview
             | PopoverKind::ShareHandoff
             | PopoverKind::ActionsAndCustomize => (sidebar_px, popover_px),
         };
@@ -382,8 +409,9 @@ impl ChronosNaviApp {
             );
         }
 
+        let overlay_open = self.active_popover == PopoverKind::TabOverview;
         self.cef
-            .sync_window_viewports(self.window_id, parent, &specs, false);
+            .sync_window_viewports(self.window_id, parent, &specs, overlay_open);
     }
 
     fn navigate_tab(&mut self, tab_id: TabId, raw_target: &str, context: &ComponentContext<Self>) {
@@ -428,6 +456,7 @@ impl ChronosNaviApp {
     }
 
     fn open_new_tab(&mut self, raw_url: Option<&str>, context: &ComponentContext<Self>) {
+        self.capture_visible_tab_thumbnails();
         let cfg = self.services.snapshot_config();
         let target = raw_url
             .map(|u| normalize_input_url(u, cfg.search_engine))
@@ -518,6 +547,7 @@ impl ChronosNaviApp {
                 self.close_tab_by_id(id, context);
             }
             ShortcutAction::NextTab => {
+                self.capture_visible_tab_thumbnails();
                 if self.tabs.cycle(true).is_some() {
                     self.address_editing = false;
                     self.sync_address_from_active();
@@ -525,6 +555,7 @@ impl ChronosNaviApp {
                 }
             }
             ShortcutAction::PrevTab => {
+                self.capture_visible_tab_thumbnails();
                 if self.tabs.cycle(false).is_some() {
                     self.address_editing = false;
                     self.sync_address_from_active();
@@ -557,6 +588,11 @@ impl ChronosNaviApp {
     }
 
     fn close_tab_by_id(&mut self, id: TabId, context: &ComponentContext<Self>) {
+        if let Some(tab) = self.tabs.tab_by_id(id)
+            && let Some(old_path) = &tab.thumbnail_path
+        {
+            let _ = std::fs::remove_file(old_path);
+        }
         self.cef.close_tab(id);
         match self.tabs.close_tab(id) {
             CloseTabOutcome::LastTabClosed => {
@@ -654,6 +690,8 @@ impl Component for ChronosNaviApp {
             address_editing: false,
             sidebar_visible: cfg.tab_bar_mode == TabBarMode::Vertical,
             active_popover: PopoverKind::None,
+            tab_overview_search: String::new(),
+            thumb_seq: 0,
             policy_notice: None,
             vault_pw_draft: String::new(),
             vault_setup_hello: true,
@@ -975,8 +1013,14 @@ impl Component for ChronosNaviApp {
             }
             Message::CloseTab(id) => self.close_tab_by_id(id, context),
             Message::SelectTab(id) => {
-                if self.tabs.switch_to(id) {
+                if self.active_popover != PopoverKind::TabOverview {
+                    self.capture_visible_tab_thumbnails();
+                }
+                let switched = self.tabs.switch_to(id);
+                let closing_overview = self.active_popover == PopoverKind::TabOverview;
+                if switched || closing_overview {
                     self.active_popover = PopoverKind::None;
+                    self.tab_overview_search.clear();
                     self.address_editing = false;
                     self.sync_address_from_active();
                     self.sync_viewports(context);
@@ -1169,12 +1213,21 @@ impl Component for ChronosNaviApp {
             }
             Message::TogglePopover(kind) => {
                 self.vault_error = None;
+                let opening_overview = kind == PopoverKind::TabOverview
+                    && self.active_popover != PopoverKind::TabOverview;
+                if opening_overview {
+                    self.capture_visible_tab_thumbnails();
+                    self.tab_overview_search.clear();
+                }
                 self.active_popover = if self.active_popover == kind {
                     PopoverKind::None
                 } else {
                     kind
                 };
                 self.sync_viewports(context);
+            }
+            Message::TabOverviewSearchChanged(query) => {
+                self.tab_overview_search = query;
             }
             Message::DismissOverlay => {
                 self.active_popover = PopoverKind::None;
@@ -1538,10 +1591,19 @@ impl ChronosNaviApp {
             }
             PopoverKind::TabOverview => {
                 let active_id = self.tabs.active_tab_id();
+                let needle = self.tab_overview_search.trim().to_ascii_lowercase();
+                let total_tabs = self.tabs.tabs().len();
                 let cards: Vec<ui::popovers::TabOverviewCard> = self
                     .tabs
                     .tabs()
                     .iter()
+                    .filter(|t| {
+                        if needle.is_empty() {
+                            return true;
+                        }
+                        t.display_title().to_ascii_lowercase().contains(&needle)
+                            || t.url.to_ascii_lowercase().contains(&needle)
+                    })
                     .map(|t| {
                         let tid = t.id;
                         ui::popovers::TabOverviewCard {
@@ -1549,14 +1611,23 @@ impl ChronosNaviApp {
                             domain: extract_clean_domain(&t.url),
                             is_active: tid == active_id,
                             is_private: t.is_private,
+                            thumbnail_path: t.thumbnail_path.clone(),
                             on_select: context.message(Message::SelectTab(tid)),
                             on_close: context.message(Message::CloseTab(tid)),
                         }
                     })
                     .collect();
+                let viewport_width_dips = self
+                    .viewport_size_dips
+                    .map(|(w, _)| w)
+                    .unwrap_or(self.window_size.width);
                 ui::popovers::build_tab_overview(ui::popovers::TabOverviewPopoverModel {
                     tabs: cards,
+                    total_tabs,
+                    search_query: self.tab_overview_search.clone(),
+                    viewport_width_dips,
                     split_active: self.tabs.split_view().is_some(),
+                    on_search_changed: context.callback(Message::TabOverviewSearchChanged),
                     on_new_tab: context.message(Message::NewTab(None)),
                     on_toggle_split_view: context.message(Message::ToggleSplitView),
                     on_close: context.message(Message::DismissOverlay),
