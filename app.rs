@@ -1,0 +1,1668 @@
+//! The root application shell for Chronos Navi.
+//!
+//! Each `ChronosNaviApp` component instance owns one top-level WinUI 3 browser
+//! window (normal or Private Browsing), managing multi-tab CEF viewports,
+//! Compact/Separate Tahoe liquid-glass chrome, Tab Groups, Split View, Sidebar,
+//! Privacy Report popover, Quick Vault popover, and global shortcuts.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use windows_reactor::{
+    App, ChildrenControl, Component, ComponentContext, CompositionHostEvent, ElementRef, Grid,
+    GridChildExt, GridLength, TextBox, View, ViewContext, WindowBackdrop, WindowSize, WindowTheme,
+    WindowVisuals,
+};
+
+use crate::engine::{CefController, ChildBounds, EngineEvent, WindowId, viewport};
+use crate::platform;
+use crate::state::{
+    AppServices, CrossWindowCommand, START_PAGE_TOKEN, SearchEngine, SettingsPane,
+    default_user_data_dir,
+};
+use crate::tabs::{
+    CloseTabOutcome, GroupId, TabBarMode, TabGroupColor, TabId, TabManager, ToolbarItemId,
+};
+use crate::ui;
+use crate::ui::popovers::PopoverKind;
+use crate::vault;
+use crate::window::{self, NativeWindow, ShortcutAction};
+
+/// Command line and environment configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// URL to open on launch. Empty means the start page.
+    pub start_url: String,
+    /// Directory that holds the vault database and browser profile.
+    pub data_dir: PathBuf,
+    /// Whether to open developer tools on the first window.
+    pub dev_tools: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            start_url: String::new(),
+            data_dir: default_user_data_dir(),
+            dev_tools: false,
+        }
+    }
+}
+
+impl Options {
+    /// Parses the process command line.
+    pub fn from_env() -> Self {
+        let mut options = Options::default();
+        let mut args = std::env::args().skip(1);
+
+        while let Some(argument) = args.next() {
+            match argument.as_str() {
+                "--dev-tools" => options.dev_tools = true,
+                "--data-dir" => {
+                    if let Some(dir) = args.next() {
+                        options.data_dir = PathBuf::from(dir);
+                    }
+                }
+                other => {
+                    if let Some(dir) = other.strip_prefix("--data-dir=") {
+                        options.data_dir = PathBuf::from(dir);
+                    } else if !other.starts_with("--") {
+                        options.start_url = other.to_string();
+                    }
+                }
+            }
+        }
+
+        options
+    }
+
+    /// Path of the vault database inside `%LOCALAPPDATA%\Chronos Navi\UserData`.
+    pub fn vault_path(&self) -> PathBuf {
+        self.data_dir.join("vault.sqlite")
+    }
+
+    /// Path of the Chromium profile inside `%LOCALAPPDATA%\Chronos Navi\UserData`.
+    pub fn profile_path(&self) -> PathBuf {
+        self.data_dir.join("Default")
+    }
+}
+
+/// Startup input passed to each [`ChronosNaviApp`] browser window.
+#[derive(Clone)]
+pub struct AppInput {
+    pub options: Options,
+    pub cef: Arc<CefController>,
+    pub services: AppServices,
+    pub is_private: bool,
+}
+
+impl PartialEq for AppInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.options == other.options
+            && self.is_private == other.is_private
+            && Arc::ptr_eq(&self.cef, &other.cef)
+    }
+}
+
+/// Messages dispatched through [`ChronosNaviApp`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Message {
+    AddressDraftChanged(String),
+    SubmitAddress,
+    NavigateActive(String),
+    NewTab(Option<String>),
+    DuplicateActiveTab,
+    CloseTab(TabId),
+    SelectTab(TabId),
+    CreateGroupForActiveTab,
+    ToggleGroupCollapsed(GroupId),
+    CycleGroupColor(GroupId),
+    ToggleSplitView,
+    SwapSplitPanes,
+    ToggleReaderMode,
+    TogglePip,
+    GoBack,
+    GoForward,
+    Reload,
+    ToggleSidebar,
+    TogglePopover(PopoverKind),
+    DismissOverlay,
+    OpenSettings(SettingsPane),
+    NewPrivateWindow,
+    OpenDevTools,
+    ToggleCompactMode,
+    ToggleToolbarItem(ToolbarItemId, bool),
+    ResetToolbar,
+    TogglePrivacyBlocker(bool),
+    ToggleHttpsOnly(bool),
+    ClearPrivacyStats,
+    VaultMasterPasswordDraft(String),
+    VaultToggleSetupHello(bool),
+    VaultSetup,
+    VaultUnlockPassword,
+    VaultUnlockHello,
+    VaultHelloFinished(Result<crate::vault::VaultStatus, String>),
+    VaultNewUserDraft(String),
+    VaultNewPassDraft(String),
+    VaultSaveCredential,
+    VaultLock,
+    AutofillCredential { username: String, password: String },
+    WindowMinimize,
+    WindowMaximizeRestore,
+    WindowClose,
+    Shortcut(ShortcutAction),
+    WindowResized(WindowSize),
+    ViewportMetrics { width: f64, height: f64, scale: f64 },
+    EngineEvents(Vec<EngineEvent>),
+    ExternalSync,
+}
+
+/// Root WinUI component driving one Chronos Navi browser window.
+pub struct ChronosNaviApp {
+    window_id: WindowId,
+    options: Options,
+    tabs: TabManager,
+    address_draft: String,
+    sidebar_visible: bool,
+    active_popover: PopoverKind,
+    policy_notice: Option<String>,
+    vault_pw_draft: String,
+    vault_setup_hello: bool,
+    vault_new_user_draft: String,
+    vault_new_pass_draft: String,
+    vault_error: Option<String>,
+    vault_hello_busy: bool,
+    cef: Arc<CefController>,
+    services: AppServices,
+    last_config_version: u64,
+    address_ref: ElementRef<TextBox>,
+    viewport_ref: ElementRef<Grid>,
+    native_window: Option<NativeWindow>,
+    is_maximized: bool,
+    window_size: WindowSize,
+    viewport_size_dips: Option<(f64, f64)>,
+    viewport_scale: f64,
+    has_rasterization_scale: bool,
+    events_rx: Arc<Mutex<Receiver<EngineEvent>>>,
+    composition: Arc<Mutex<Option<platform::composition::CompositionContext>>>,
+    devtools_pending: bool,
+}
+
+static NEXT_GLOBAL_TAB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn alloc_tab_id() -> TabId {
+    NEXT_GLOBAL_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl ChronosNaviApp {
+    fn sync_address_from_active(&mut self) {
+        if let Some(tab) = self.tabs.active_tab() {
+            self.address_draft = display_url_for(&tab.url);
+        }
+    }
+
+    fn compute_pane_bounds(&self, parent: NativeWindow) -> Vec<(TabId, ChildBounds)> {
+        let cfg = self.services.snapshot_config();
+        let win_scale = window::host::window_scale_factor(parent);
+        let scale = if self.has_rasterization_scale && self.viewport_scale > 0.0 {
+            self.viewport_scale
+        } else if win_scale > 0.0 {
+            win_scale
+        } else {
+            1.0
+        };
+
+        let chrome_height_dips = cfg.tab_bar_mode.top_chrome_height();
+        let y = (chrome_height_dips * scale).round() as i32;
+        let sidebar_px = if self.sidebar_visible {
+            (ui::sidebar::SIDEBAR_WIDTH_DIPS * scale).round() as i32
+        } else {
+            0
+        };
+
+        let (total_w, total_h) = if let Some((cw, ch)) = window::host::client_rect_pixels(parent)
+            && cw > 0
+            && ch > y
+        {
+            (cw, ch - y)
+        } else {
+            let (wd, hd) = match self.viewport_size_dips {
+                Some((w, h)) if w > 0.0 && h > 0.0 => (w, h),
+                _ => (
+                    self.window_size.width,
+                    (self.window_size.height - chrome_height_dips).max(0.0),
+                ),
+            };
+            ((wd * scale).round() as i32, (hd * scale).round() as i32)
+        };
+
+        let avail_w = (total_w - sidebar_px).max(1);
+        let avail_h = total_h.max(1);
+        let visible = self.tabs.visible_tab_ids();
+        if visible.len() == 2 {
+            let gap = (4.0 * scale).round().max(2.0) as i32;
+            let left_w = ((avail_w - gap) / 2).max(1);
+            let right_w = (avail_w - gap - left_w).max(1);
+            vec![
+                (
+                    visible[0],
+                    ChildBounds {
+                        x: sidebar_px,
+                        y,
+                        width: left_w,
+                        height: avail_h,
+                    },
+                ),
+                (
+                    visible[1],
+                    ChildBounds {
+                        x: sidebar_px + left_w + gap,
+                        y,
+                        width: right_w,
+                        height: avail_h,
+                    },
+                ),
+            ]
+        } else {
+            vec![(
+                self.tabs.active_tab_id(),
+                ChildBounds {
+                    x: sidebar_px,
+                    y,
+                    width: avail_w,
+                    height: avail_h,
+                },
+            )]
+        }
+    }
+
+    fn sync_viewports(&mut self, context: &ComponentContext<Self>) {
+        let needs_resolve = match self.native_window {
+            Some(win) => !window::host::is_window_usable(win),
+            None => true,
+        };
+        if needs_resolve {
+            if let Some(old) = self.native_window.take() {
+                window::host::release_window(old);
+            }
+            let claimed = window::host::claim_next_window(&["Settings"]);
+            if let Some(win) = claimed {
+                let top_h = self
+                    .services
+                    .snapshot_config()
+                    .tab_bar_mode
+                    .top_bar_height();
+                window::host::install_borderless_chrome(win, top_h);
+                self.is_maximized = window::host::is_window_maximized(win);
+                let sender = context.sender();
+                window::host::install_window_shortcut_hook(
+                    win,
+                    Box::new(move |action| {
+                        let _ = sender.send(Message::Shortcut(action));
+                    }),
+                );
+                self.native_window = Some(win);
+            }
+        }
+
+        let Some(parent) = self.native_window else {
+            return;
+        };
+        let cfg = self.services.snapshot_config();
+        window::host::update_borderless_chrome_height(parent, cfg.tab_bar_mode.top_bar_height());
+        let specs = self.compute_pane_bounds(parent);
+        let is_private = self.tabs.is_private_window();
+        let total_blocked = self.services.ledger.total_blocked();
+
+        for (tab_id, bounds) in &specs {
+            let url = self
+                .tabs
+                .tab_by_id(*tab_id)
+                .map(|t| t.url.clone())
+                .unwrap_or_else(|| START_PAGE_TOKEN.to_owned());
+            let engine_url = engine_url_for(&url, total_blocked, is_private, &cfg);
+            self.cef.ensure_tab(
+                self.window_id,
+                *tab_id,
+                parent,
+                *bounds,
+                &engine_url,
+                is_private,
+            );
+        }
+
+        let overlay_open = self.active_popover != PopoverKind::None;
+        self.cef
+            .sync_window_viewports(self.window_id, parent, &specs, overlay_open);
+    }
+
+    fn navigate_tab(&mut self, tab_id: TabId, raw_target: &str, context: &ComponentContext<Self>) {
+        let cfg = self.services.snapshot_config();
+        let normalized = normalize_input_url(raw_target, cfg.search_engine);
+        match vault::policy::evaluate(&normalized) {
+            vault::policy::GuardDecision::Allow => {
+                self.policy_notice = None;
+                self.active_popover = PopoverKind::None;
+                if let Some(tab) = self.tabs.tab_by_id_mut(tab_id) {
+                    tab.url = normalized.clone();
+                    tab.reader_active = false;
+                    tab.is_loading = true;
+                }
+                if tab_id == self.tabs.active_tab_id() {
+                    self.address_draft = display_url_for(&normalized);
+                }
+                let engine_url = engine_url_for(
+                    &normalized,
+                    self.services.ledger.total_blocked(),
+                    self.tabs.is_private_window(),
+                    &cfg,
+                );
+                self.cef.navigate(tab_id, &engine_url);
+                self.sync_viewports(context);
+            }
+            vault::policy::GuardDecision::Redirect {
+                service,
+                action,
+                local_url,
+            } => {
+                self.policy_notice = Some(format!(
+                    "Intercepted {} ({:?} -> {local_url}). Managed offline by Chronos Navi Vault.",
+                    service.label(),
+                    action
+                ));
+                self.active_popover = PopoverKind::VaultQuick;
+                self.sync_viewports(context);
+            }
+        }
+    }
+
+    fn open_new_tab(&mut self, raw_url: Option<&str>, context: &ComponentContext<Self>) {
+        let cfg = self.services.snapshot_config();
+        let target = raw_url
+            .map(|u| normalize_input_url(u, cfg.search_engine))
+            .unwrap_or_else(|| normalize_input_url(&cfg.home_url, cfg.search_engine));
+        let group_id = self.tabs.active_tab().and_then(|t| t.group_id);
+        let new_id = alloc_tab_id();
+        self.tabs.push_created_tab(new_id, target, group_id, true);
+        self.active_popover = PopoverKind::None;
+        self.sync_address_from_active();
+        self.sync_viewports(context);
+    }
+
+    fn apply_engine_event(&mut self, event: EngineEvent, context: &ComponentContext<Self>) {
+        match event {
+            EngineEvent::TabCreated { tab_id, hwnd } => {
+                if let Some(tab) = self.tabs.tab_by_id_mut(tab_id)
+                    && hwnd.is_valid()
+                {
+                    tab.cef_window = Some(hwnd);
+                }
+                if self.devtools_pending && tab_id == self.tabs.active_tab_id() {
+                    self.devtools_pending = false;
+                    self.cef.show_dev_tools(tab_id);
+                }
+                self.sync_viewports(context);
+            }
+            EngineEvent::AddressChanged { tab_id, url } => {
+                let normalized = if url.starts_with("data:text/html") {
+                    START_PAGE_TOKEN.to_owned()
+                } else {
+                    url
+                };
+                if let Some(tab) = self.tabs.tab_by_id_mut(tab_id) {
+                    tab.url = normalized.clone();
+                    if normalized == START_PAGE_TOKEN && tab.title.is_empty() {
+                        tab.title = if self.tabs.is_private_window() {
+                            "Private Browsing".to_owned()
+                        } else {
+                            "Start Page".to_owned()
+                        };
+                    }
+                }
+                if tab_id == self.tabs.active_tab_id() {
+                    self.address_draft = display_url_for(&normalized);
+                }
+            }
+            EngineEvent::TitleChanged { tab_id, title } => {
+                if let Some(tab) = self.tabs.tab_by_id_mut(tab_id) {
+                    tab.title = title;
+                }
+            }
+            EngineEvent::LoadingStateChanged {
+                tab_id,
+                is_loading,
+                can_go_back,
+                can_go_forward,
+            } => {
+                if let Some(tab) = self.tabs.tab_by_id_mut(tab_id) {
+                    tab.is_loading = is_loading;
+                    tab.can_go_back = can_go_back;
+                    tab.can_go_forward = can_go_forward;
+                }
+            }
+            EngineEvent::OpenTabRequested { url } => {
+                self.open_new_tab(Some(&url), context);
+            }
+            EngineEvent::AppleCloudBlocked { tab_id: _, url } => {
+                self.policy_notice = Some(format!(
+                    "Blocked cloud credential request to {url}. Use Chronos Navi's offline vault."
+                ));
+                self.active_popover = PopoverKind::VaultQuick;
+                self.sync_viewports(context);
+            }
+            EngineEvent::Shortcut { action } => {
+                self.handle_shortcut(action, context);
+            }
+        }
+    }
+
+    fn handle_shortcut(&mut self, action: ShortcutAction, context: &ComponentContext<Self>) {
+        match action {
+            ShortcutAction::NewTab => self.open_new_tab(None, context),
+            ShortcutAction::CloseTab => {
+                let id = self.tabs.active_tab_id();
+                self.close_tab_by_id(id, context);
+            }
+            ShortcutAction::NextTab => {
+                if self.tabs.cycle(true).is_some() {
+                    self.sync_address_from_active();
+                    self.sync_viewports(context);
+                }
+            }
+            ShortcutAction::PrevTab => {
+                if self.tabs.cycle(false).is_some() {
+                    self.sync_address_from_active();
+                    self.sync_viewports(context);
+                }
+            }
+            ShortcutAction::FocusAddress => {
+                let _ = self.address_ref.request_focus();
+            }
+            ShortcutAction::Reload => {
+                let active = self.tabs.active_tab_id();
+                let loading = self.tabs.active_tab().is_some_and(|t| t.is_loading);
+                self.cef.reload_or_stop(active, loading);
+            }
+            ShortcutAction::NewPrivateWindow => {
+                self.spawn_private_window(context);
+            }
+            ShortcutAction::OpenSettings => {
+                self.spawn_settings_window(SettingsPane::General, context);
+            }
+            ShortcutAction::ToggleSplitView => {
+                self.toggle_split_view(context);
+            }
+            ShortcutAction::ToggleReaderMode => {
+                self.toggle_reader_mode();
+            }
+        }
+    }
+
+    fn close_tab_by_id(&mut self, id: TabId, context: &ComponentContext<Self>) {
+        self.cef.close_tab(id);
+        match self.tabs.close_tab(id) {
+            CloseTabOutcome::LastTabClosed => {
+                let _ = context.window().request_close();
+            }
+            CloseTabOutcome::Switched { .. } => {
+                self.sync_address_from_active();
+                self.sync_viewports(context);
+            }
+        }
+    }
+
+    fn toggle_split_view(&mut self, context: &ComponentContext<Self>) {
+        let cfg = self.services.snapshot_config();
+        let default_url = normalize_input_url(&cfg.home_url, cfg.search_engine);
+        let next_id = alloc_tab_id();
+        let _ = self.tabs.toggle_split_view(next_id, &default_url);
+        self.active_popover = PopoverKind::None;
+        self.sync_viewports(context);
+    }
+
+    fn toggle_reader_mode(&mut self) {
+        let active = self.tabs.active_tab_id();
+        if let Some(tab) = self.tabs.tab_by_id_mut(active) {
+            tab.reader_active = !tab.reader_active;
+            self.cef.set_reader_mode(active, tab.reader_active);
+        }
+    }
+
+    fn spawn_private_window(&self, context: &ComponentContext<Self>) {
+        let input = AppInput {
+            options: self.options.clone(),
+            cef: Arc::clone(&self.cef),
+            services: self.services.clone(),
+            is_private: true,
+        };
+        let _ = context.open_window(View::component::<Self>(input));
+    }
+
+    fn spawn_settings_window(&self, pane: SettingsPane, context: &ComponentContext<Self>) {
+        let input = ui::settings::SettingsInput {
+            services: self.services.clone(),
+            initial_pane: pane,
+        };
+        let _ = context.open_window(View::component::<ui::settings::SettingsWindow>(input));
+    }
+}
+
+impl Drop for ChronosNaviApp {
+    fn drop(&mut self) {
+        self.cef.unregister_window(self.window_id);
+        if let Some(hwnd) = self.native_window.take() {
+            window::host::release_window(hwnd);
+        }
+    }
+}
+
+impl Component for ChronosNaviApp {
+    type Input = AppInput;
+    type Message = Message;
+
+    fn create(input: &Self::Input, context: &ComponentContext<Self>) -> Self {
+        let (window_id, rx) = input.cef.register_window();
+        let events_rx = Arc::new(Mutex::new(rx));
+        let cfg = input.services.snapshot_config();
+
+        let initial_tab_id = alloc_tab_id();
+        let start_src = if !input.options.start_url.trim().is_empty() && !input.is_private {
+            input.options.start_url.as_str()
+        } else {
+            cfg.home_url.as_str()
+        };
+        let initial_url = normalize_input_url(start_src, cfg.search_engine);
+        let address_draft = display_url_for(&initial_url);
+
+        spawn_listener(
+            context,
+            Arc::clone(&events_rx),
+            input.services.clone(),
+            cfg.version,
+        );
+
+        Self {
+            window_id,
+            options: input.options.clone(),
+            tabs: TabManager::new(initial_tab_id, initial_url, input.is_private),
+            address_draft,
+            sidebar_visible: false,
+            active_popover: PopoverKind::None,
+            policy_notice: None,
+            vault_pw_draft: String::new(),
+            vault_setup_hello: true,
+            vault_new_user_draft: String::new(),
+            vault_new_pass_draft: String::new(),
+            vault_error: None,
+            vault_hello_busy: false,
+            cef: Arc::clone(&input.cef),
+            services: input.services.clone(),
+            last_config_version: cfg.version,
+            address_ref: ElementRef::new(),
+            viewport_ref: ElementRef::new(),
+            native_window: None,
+            is_maximized: false,
+            window_size: WindowSize {
+                width: 1440.0,
+                height: 900.0,
+            },
+            viewport_size_dips: None,
+            viewport_scale: 1.0,
+            has_rasterization_scale: false,
+            events_rx,
+            composition: Arc::new(Mutex::new(None)),
+            devtools_pending: input.options.dev_tools && !input.is_private,
+        }
+    }
+
+    fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
+        context.window_visuals(
+            WindowVisuals::new()
+                .backdrop(WindowBackdrop::MicaAlt)
+                .client_size(1440.0, 900.0)
+                .theme(WindowTheme::System),
+        );
+        context.on_window_size(context.callback(Message::WindowResized));
+
+        let active_tab = self.tabs.active_tab();
+        let active_title = active_tab
+            .map(crate::tabs::TabRecord::display_title)
+            .unwrap_or("Start Page");
+        let caption = if self.tabs.is_private_window() {
+            format!("{active_title} — Chronos Navi (Private)")
+        } else {
+            format!("{active_title} — Chronos Navi")
+        };
+        context.window_title(caption);
+
+        let composition = Arc::clone(&self.composition);
+        context.use_effect("composition", (), move || {
+            if let Ok(mut guard) = composition.lock()
+                && guard.is_none()
+            {
+                *guard = Some(platform::composition::CompositionContext::new());
+            }
+            None
+        });
+
+        let viewport_ref = self.viewport_ref.clone();
+        let sender = context.sender();
+        context.use_effect("cef-viewport", (), move || {
+            let observation = viewport_ref.observe_composition_host(move |event| match event {
+                CompositionHostEvent::Ready {
+                    width,
+                    height,
+                    scale,
+                    ..
+                }
+                | CompositionHostEvent::Metrics {
+                    width,
+                    height,
+                    scale,
+                } => {
+                    let _ = sender.send(Message::ViewportMetrics {
+                        width,
+                        height,
+                        scale,
+                    });
+                }
+            });
+            Some(Box::new(move || drop(observation)))
+        });
+
+        let cfg = self.services.snapshot_config();
+        let active_url = active_tab
+            .map(|t| t.url.as_str())
+            .unwrap_or(START_PAGE_TOKEN);
+        let site_report = self.services.ledger.report_for_url(active_url);
+        let split = self.tabs.split_view();
+        let active_id = self.tabs.active_tab_id();
+
+        let compact_tabs: Vec<ui::topbar::CompactTabEntry> =
+            if cfg.tab_bar_mode == TabBarMode::Compact {
+                self.tabs
+                    .tabs()
+                    .iter()
+                    .map(|tab| {
+                        let tid = tab.id;
+                        let group_rgb = tab
+                            .group_id
+                            .and_then(|gid| self.tabs.group_by_id(gid))
+                            .map(|g| g.color.rgb());
+                        let split_badge = split.and_then(|s| {
+                            if s.primary_tab_id == tid {
+                                Some("L")
+                            } else if s.secondary_tab_id == tid {
+                                Some("R")
+                            } else {
+                                None
+                            }
+                        });
+                        ui::topbar::CompactTabEntry {
+                            id: tid,
+                            title: tab.display_title().to_owned(),
+                            is_active: tid == active_id,
+                            is_loading: tab.is_loading,
+                            is_private: tab.is_private,
+                            split_badge,
+                            group_rgb,
+                            on_select: context.message(Message::SelectTab(tid)),
+                            on_close: context.message(Message::CloseTab(tid)),
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+        let top_bar_model = ui::topbar::TopBarModel {
+            url: self.address_draft.clone(),
+            security_glyph: security_glyph_for(active_url).to_owned(),
+            can_go_back: active_tab.is_some_and(|t| t.can_go_back),
+            can_go_forward: active_tab.is_some_and(|t| t.can_go_forward),
+            is_loading: active_tab.is_some_and(|t| t.is_loading),
+            sidebar_visible: self.sidebar_visible,
+            is_private: self.tabs.is_private_window(),
+            tab_bar_mode: cfg.tab_bar_mode,
+            toolbar: cfg.toolbar,
+            blocked_site_count: site_report.site_blocked,
+            split_active: split.is_some(),
+            reader_active: active_tab.is_some_and(|t| t.reader_active),
+            pip_active: active_tab.is_some_and(|t| t.pip_active),
+            vault_unlocked: self.services.vault.is_unlocked(),
+            is_maximized: self.is_maximized,
+            active_popover: self.active_popover,
+        };
+
+        let top_bar = ui::topbar::build_interactive(
+            &top_bar_model,
+            ui::topbar::TopBarCallbacks {
+                address_ref: self.address_ref.clone(),
+                on_sidebar: context.message(Message::ToggleSidebar),
+                on_back: context.message(Message::GoBack),
+                on_forward: context.message(Message::GoForward),
+                on_reload: context.message(Message::Reload),
+                on_privacy_shield: context
+                    .message(Message::TogglePopover(PopoverKind::PrivacyReport)),
+                on_address_changed: context.callback(Message::AddressDraftChanged),
+                on_submit: context.message(Message::SubmitAddress),
+                on_split_view: context.message(Message::ToggleSplitView),
+                on_reader_mode: context.message(Message::ToggleReaderMode),
+                on_pip: context.message(Message::TogglePip),
+                on_vault: context.message(Message::TogglePopover(PopoverKind::VaultQuick)),
+                on_new_tab: context.message(Message::NewTab(None)),
+                on_menu: context.message(Message::TogglePopover(PopoverKind::ActionsAndCustomize)),
+                on_minimize: context.message(Message::WindowMinimize),
+                on_maximize_restore: context.message(Message::WindowMaximizeRestore),
+                on_close: context.message(Message::WindowClose),
+                compact_tabs,
+            },
+        );
+
+        let group_items: Vec<ui::tabstrip::TabGroupItem> = self
+            .tabs
+            .groups()
+            .iter()
+            .map(|g| {
+                let gid = g.id;
+                let count = self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .filter(|t| t.group_id == Some(gid))
+                    .count();
+                ui::tabstrip::TabGroupItem {
+                    id: gid,
+                    name: g.name.clone(),
+                    rgb: g.color.rgb(),
+                    collapsed: g.collapsed,
+                    tab_count: count,
+                    on_toggle_collapse: context.message(Message::ToggleGroupCollapsed(gid)),
+                    on_cycle_color: context.message(Message::CycleGroupColor(gid)),
+                }
+            })
+            .collect();
+
+        let tab_items: Vec<ui::tabstrip::TabPillItem> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|t| {
+                if t.id == active_id {
+                    return true;
+                }
+                match t.group_id.and_then(|gid| self.tabs.group_by_id(gid)) {
+                    Some(g) => !g.collapsed,
+                    None => true,
+                }
+            })
+            .map(|tab| {
+                let tid = tab.id;
+                let group_rgb = tab
+                    .group_id
+                    .and_then(|gid| self.tabs.group_by_id(gid))
+                    .map(|g| g.color.rgb());
+                let split_role = split.and_then(|s| {
+                    if s.primary_tab_id == tid {
+                        Some("L")
+                    } else if s.secondary_tab_id == tid {
+                        Some("R")
+                    } else {
+                        None
+                    }
+                });
+                ui::tabstrip::TabPillItem {
+                    id: tid,
+                    title: tab.display_title().to_owned(),
+                    is_active: tid == active_id,
+                    is_loading: tab.is_loading,
+                    is_private: tab.is_private,
+                    split_role,
+                    group_rgb,
+                    on_select: context.message(Message::SelectTab(tid)),
+                    on_close: context.message(Message::CloseTab(tid)),
+                }
+            })
+            .collect();
+
+        let tab_strip = ui::tabstrip::build_interactive(
+            &ui::tabstrip::TabStripModel {
+                active_title: active_title.to_owned(),
+                is_loading: active_tab.is_some_and(|t| t.is_loading),
+                tab_count: self.tabs.tabs().len(),
+                mode: cfg.tab_bar_mode,
+                is_private: self.tabs.is_private_window(),
+                split_active: split.is_some(),
+                groups: group_items,
+                tabs: tab_items,
+            },
+            ui::tabstrip::TabStripCallbacks {
+                on_new_tab: context.message(Message::NewTab(None)),
+                on_new_group: context.message(Message::CreateGroupForActiveTab),
+                on_swap_split: context.message(Message::SwapSplitPanes),
+            },
+        );
+
+        let sidebar_view = self.build_sidebar_view(site_report.total_blocked, context);
+        let popover_view = self.build_active_popover(active_url, &site_report, &cfg, context);
+
+        let any_connected = active_tab.is_some_and(|t| t.cef_window.is_some());
+        let viewport_placeholder = if any_connected {
+            View::empty()
+        } else {
+            viewport::placeholder_view()
+        };
+
+        let main_pane = Grid::new()
+            .grid_column(1)
+            .children((viewport_placeholder, popover_view));
+
+        let body_grid = Grid::new()
+            .element_ref(&self.viewport_ref)
+            .columns([GridLength::Auto, GridLength::Star(1.0)])
+            .grid_row(2)
+            .children((sidebar_view, main_pane));
+
+        let row0_h = cfg.tab_bar_mode.top_bar_height();
+        let row1_h = cfg.tab_bar_mode.tab_strip_height();
+
+        Grid::new()
+            .rows([
+                GridLength::Pixel(row0_h),
+                GridLength::Pixel(row1_h),
+                GridLength::Star(1.0),
+            ])
+            .children((top_bar, tab_strip, body_grid))
+    }
+
+    fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
+        match message {
+            Message::AddressDraftChanged(text) => self.address_draft = text,
+            Message::SubmitAddress => {
+                let draft = self.address_draft.clone();
+                let id = self.tabs.active_tab_id();
+                self.navigate_tab(id, &draft, context);
+            }
+            Message::NavigateActive(target) => {
+                let id = self.tabs.active_tab_id();
+                self.navigate_tab(id, &target, context);
+            }
+            Message::NewTab(url) => self.open_new_tab(url.as_deref(), context),
+            Message::DuplicateActiveTab => {
+                let cur = self.tabs.active_tab().map(|t| t.url.clone());
+                self.open_new_tab(cur.as_deref(), context);
+            }
+            Message::CloseTab(id) => self.close_tab_by_id(id, context),
+            Message::SelectTab(id) => {
+                if self.tabs.switch_to(id) {
+                    self.active_popover = PopoverKind::None;
+                    self.sync_address_from_active();
+                    self.sync_viewports(context);
+                }
+            }
+            Message::CreateGroupForActiveTab => {
+                let active_id = self.tabs.active_tab_id();
+                let existing = self.tabs.active_tab().and_then(|t| t.group_id);
+                if let Some(gid) = existing {
+                    self.tabs.assign_to_group(active_id, None);
+                    let _ = gid;
+                } else {
+                    let count = self.tabs.groups().len();
+                    let color = match count % 4 {
+                        0 => TabGroupColor::Blue,
+                        1 => TabGroupColor::Purple,
+                        2 => TabGroupColor::Green,
+                        _ => TabGroupColor::Orange,
+                    };
+                    self.tabs
+                        .create_group(format!("Group {}", count + 1), color, active_id);
+                }
+            }
+            Message::ToggleGroupCollapsed(gid) => self.tabs.toggle_group_collapsed(gid),
+            Message::CycleGroupColor(gid) => self.tabs.cycle_group_color(gid),
+            Message::ToggleSplitView => self.toggle_split_view(context),
+            Message::SwapSplitPanes => {
+                self.tabs.swap_split_panes();
+                self.sync_viewports(context);
+            }
+            Message::ToggleReaderMode => self.toggle_reader_mode(),
+            Message::TogglePip => {
+                let id = self.tabs.active_tab_id();
+                if let Some(tab) = self.tabs.tab_by_id_mut(id) {
+                    tab.pip_active = !tab.pip_active;
+                }
+                self.cef.toggle_picture_in_picture(id);
+            }
+            Message::GoBack => self.cef.go_back(self.tabs.active_tab_id()),
+            Message::GoForward => self.cef.go_forward(self.tabs.active_tab_id()),
+            Message::Reload => {
+                let id = self.tabs.active_tab_id();
+                let loading = self.tabs.active_tab().is_some_and(|t| t.is_loading);
+                self.cef.reload_or_stop(id, loading);
+            }
+            Message::ToggleSidebar => {
+                self.sidebar_visible = !self.sidebar_visible;
+                self.sync_viewports(context);
+            }
+            Message::TogglePopover(kind) => {
+                self.vault_error = None;
+                self.active_popover = if self.active_popover == kind {
+                    PopoverKind::None
+                } else {
+                    kind
+                };
+                self.sync_viewports(context);
+            }
+            Message::DismissOverlay => {
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+            }
+            Message::OpenSettings(pane) => {
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+                self.spawn_settings_window(pane, context);
+            }
+            Message::NewPrivateWindow => {
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+                self.spawn_private_window(context);
+            }
+            Message::OpenDevTools => {
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+                self.cef.show_dev_tools(self.tabs.active_tab_id());
+            }
+            Message::ToggleCompactMode => {
+                self.services.update_config(|c| {
+                    c.tab_bar_mode = match c.tab_bar_mode {
+                        TabBarMode::Separate => TabBarMode::Compact,
+                        TabBarMode::Compact => TabBarMode::Separate,
+                    };
+                });
+                self.sync_viewports(context);
+            }
+            Message::ToggleToolbarItem(item, enabled) => {
+                self.services.update_config(|c| {
+                    if c.toolbar.is_visible(item) != enabled {
+                        c.toolbar.toggle(item);
+                    }
+                });
+            }
+            Message::ResetToolbar => {
+                self.services.update_config(|c| c.toolbar.reset_defaults());
+            }
+            Message::TogglePrivacyBlocker(v) => self.services.ledger.set_blocker_enabled(v),
+            Message::ToggleHttpsOnly(v) => self.services.ledger.set_https_only_enabled(v),
+            Message::ClearPrivacyStats => self.services.ledger.clear_stats(),
+            Message::VaultMasterPasswordDraft(p) => self.vault_pw_draft = p,
+            Message::VaultToggleSetupHello(v) => self.vault_setup_hello = v,
+            Message::VaultSetup => {
+                let pw = std::mem::take(&mut self.vault_pw_draft);
+                match self.services.vault.setup_vault(&pw, self.vault_setup_hello) {
+                    Ok(_) => self.vault_error = None,
+                    Err(e) => self.vault_error = Some(e.to_string()),
+                }
+            }
+            Message::VaultUnlockPassword => {
+                let pw = std::mem::take(&mut self.vault_pw_draft);
+                match self.services.vault.unlock_with_password(&pw) {
+                    Ok(_) => self.vault_error = None,
+                    Err(_) => self.vault_error = Some("Incorrect Master Password.".into()),
+                }
+            }
+            Message::VaultUnlockHello => {
+                if self.vault_hello_busy {
+                    return;
+                }
+                self.vault_hello_busy = true;
+                self.vault_error = Some("Waiting for Windows Hello...".into());
+                let vault = self.services.vault.clone();
+                let hwnd = self.native_window.map(|w| w.as_isize());
+                let _task = context.spawn_background(move |_| {
+                    let res = vault.unlock_with_hello(hwnd).map_err(|e| e.to_string());
+                    Message::VaultHelloFinished(res)
+                });
+            }
+            Message::VaultHelloFinished(res) => {
+                self.vault_hello_busy = false;
+                match res {
+                    Ok(_) => self.vault_error = None,
+                    Err(err) => self.vault_error = Some(err),
+                }
+            }
+            Message::VaultNewUserDraft(u) => self.vault_new_user_draft = u,
+            Message::VaultNewPassDraft(p) => self.vault_new_pass_draft = p,
+            Message::VaultSaveCredential => {
+                let site = self
+                    .tabs
+                    .active_tab()
+                    .map(|t| t.url.clone())
+                    .unwrap_or_default();
+                let user = self.vault_new_user_draft.trim().to_owned();
+                let pass = std::mem::take(&mut self.vault_new_pass_draft);
+                match self
+                    .services
+                    .vault
+                    .save_entry(None, &site, &user, &pass, None)
+                {
+                    Ok(_) => {
+                        self.vault_new_user_draft.clear();
+                        self.vault_error = None;
+                    }
+                    Err(e) => self.vault_error = Some(e.to_string()),
+                }
+            }
+            Message::VaultLock => {
+                self.services.vault.lock();
+                self.vault_error = None;
+            }
+            Message::AutofillCredential { username, password } => {
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+                self.cef
+                    .autofill_credentials(self.tabs.active_tab_id(), &username, &password);
+            }
+            Message::WindowMinimize => {
+                if let Some(win) = self.native_window {
+                    window::host::minimize_window(win);
+                }
+            }
+            Message::WindowMaximizeRestore => {
+                if let Some(win) = self.native_window {
+                    self.is_maximized = window::host::toggle_maximize_window(win);
+                }
+            }
+            Message::WindowClose => {
+                if let Some(win) = self.native_window {
+                    window::host::close_window(win);
+                }
+            }
+            Message::Shortcut(action) => self.handle_shortcut(action, context),
+            Message::WindowResized(size) => {
+                self.window_size = size;
+                if let Some(win) = self.native_window {
+                    self.is_maximized = window::host::is_window_maximized(win);
+                }
+                let chrome_h = self
+                    .services
+                    .snapshot_config()
+                    .tab_bar_mode
+                    .top_chrome_height();
+                self.viewport_size_dips = Some((size.width, (size.height - chrome_h).max(0.0)));
+                self.sync_viewports(context);
+            }
+            Message::ViewportMetrics {
+                width,
+                height,
+                scale,
+            } => {
+                if scale > 0.0 {
+                    self.viewport_scale = scale;
+                    self.has_rasterization_scale = true;
+                }
+                if width > 0.0 && height > 0.0 {
+                    self.viewport_size_dips = Some((width, height));
+                }
+                self.sync_viewports(context);
+            }
+            Message::EngineEvents(events) => {
+                for ev in events {
+                    self.apply_engine_event(ev, context);
+                }
+                let ver = self.last_config_version;
+                spawn_listener(
+                    context,
+                    Arc::clone(&self.events_rx),
+                    self.services.clone(),
+                    ver,
+                );
+            }
+            Message::ExternalSync => {
+                let cfg = self.services.snapshot_config();
+                if cfg.version != self.last_config_version {
+                    self.last_config_version = cfg.version;
+                    self.sync_viewports(context);
+                }
+                if let Some(cmd) = self.services.take_command() {
+                    match cmd {
+                        CrossWindowCommand::OpenDevTools => {
+                            self.cef.show_dev_tools(self.tabs.active_tab_id());
+                        }
+                        CrossWindowCommand::ReloadAllStartPages => {
+                            let id = self.tabs.active_tab_id();
+                            self.navigate_tab(id, START_PAGE_TOKEN, context);
+                        }
+                    }
+                }
+                let ver = self.last_config_version;
+                spawn_listener(
+                    context,
+                    Arc::clone(&self.events_rx),
+                    self.services.clone(),
+                    ver,
+                );
+            }
+        }
+    }
+}
+
+impl ChronosNaviApp {
+    fn build_sidebar_view(&self, total_blocked: u64, context: &mut ViewContext<Self>) -> View {
+        if !self.sidebar_visible {
+            return View::empty();
+        }
+        let active_id = self.tabs.active_tab_id();
+        let tabs: Vec<ui::sidebar::SidebarTabEntry> = self
+            .tabs
+            .tabs()
+            .iter()
+            .map(|t| {
+                let grp = t.group_id.and_then(|gid| self.tabs.group_by_id(gid));
+                ui::sidebar::SidebarTabEntry {
+                    id: t.id,
+                    title: t.display_title().to_owned(),
+                    is_active: t.id == active_id,
+                    group_name: grp.map(|g| g.name.clone()),
+                    group_rgb: grp.map(|g| g.color.rgb()),
+                    on_select: context.message(Message::SelectTab(t.id)),
+                }
+            })
+            .collect();
+        let groups: Vec<ui::sidebar::SidebarGroupSummary> = self
+            .tabs
+            .groups()
+            .iter()
+            .map(|g| ui::sidebar::SidebarGroupSummary {
+                id: g.id,
+                name: g.name.clone(),
+                rgb: g.color.rgb(),
+                collapsed: g.collapsed,
+                on_toggle: context.message(Message::ToggleGroupCollapsed(g.id)),
+            })
+            .collect();
+        let favorites = vec![
+            ui::sidebar::SidebarFavorite {
+                title: "Start Page",
+                url: START_PAGE_TOKEN,
+                on_open: context.message(Message::NavigateActive(START_PAGE_TOKEN.into())),
+            },
+            ui::sidebar::SidebarFavorite {
+                title: "DuckDuckGo Search",
+                url: "https://duckduckgo.com",
+                on_open: context.message(Message::NavigateActive("https://duckduckgo.com".into())),
+            },
+            ui::sidebar::SidebarFavorite {
+                title: "YouTube (4K/8K Codecs)",
+                url: "https://www.youtube.com",
+                on_open: context.message(Message::NavigateActive("https://www.youtube.com".into())),
+            },
+            ui::sidebar::SidebarFavorite {
+                title: "GitHub",
+                url: "https://github.com",
+                on_open: context.message(Message::NavigateActive("https://github.com".into())),
+            },
+        ];
+
+        ui::sidebar::build(ui::sidebar::SidebarModel {
+            visible: true,
+            is_private: self.tabs.is_private_window(),
+            vault_unlocked: self.services.vault.is_unlocked(),
+            total_blocked,
+            tabs,
+            groups,
+            favorites,
+            on_new_private_window: context.message(Message::NewPrivateWindow),
+            on_create_group: context.message(Message::CreateGroupForActiveTab),
+            on_open_settings: context.message(Message::OpenSettings(SettingsPane::General)),
+        })
+    }
+
+    fn build_active_popover(
+        &self,
+        active_url: &str,
+        site_report: &crate::privacy::SitePrivacyReport,
+        cfg: &crate::state::BrowserConfigData,
+        context: &mut ViewContext<Self>,
+    ) -> View {
+        match self.active_popover {
+            PopoverKind::None => View::empty(),
+            PopoverKind::PrivacyReport => {
+                let host = crate::privacy::extract_host(&active_url.to_ascii_lowercase())
+                    .unwrap_or("Start Page")
+                    .to_owned();
+                ui::popovers::build_privacy_report(ui::popovers::PrivacyPopoverModel {
+                    site_host: host,
+                    is_private: self.tabs.is_private_window(),
+                    blocker_enabled: self.services.ledger.is_blocker_enabled(),
+                    https_only_enabled: self.services.ledger.is_https_only_enabled(),
+                    rule_count: self.services.blocker.rule_count(),
+                    report: site_report.clone(),
+                    on_toggle_blocker: context.callback(Message::TogglePrivacyBlocker),
+                    on_toggle_https_only: context.callback(Message::ToggleHttpsOnly),
+                    on_clear_stats: context.message(Message::ClearPrivacyStats),
+                    on_close: context.message(Message::DismissOverlay),
+                })
+            }
+            PopoverKind::VaultQuick => {
+                let origin = vault::normalize_origin(active_url);
+                let matches = self
+                    .services
+                    .vault
+                    .find_for_url(active_url)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|c| {
+                        let user = c.username.clone();
+                        let pass = c.password.clone();
+                        ui::popovers::VaultQuickCredential {
+                            origin: c.origin,
+                            username: c.username,
+                            on_autofill: context.message(Message::AutofillCredential {
+                                username: user,
+                                password: pass,
+                            }),
+                        }
+                    })
+                    .collect();
+
+                ui::popovers::build_vault_quick(ui::popovers::VaultPopoverModel {
+                    status: self.services.vault.status(),
+                    current_origin: if active_url == START_PAGE_TOKEN {
+                        String::new()
+                    } else {
+                        origin
+                    },
+                    password_draft: self.vault_pw_draft.clone(),
+                    new_username_draft: self.vault_new_user_draft.clone(),
+                    new_password_draft: self.vault_new_pass_draft.clone(),
+                    setup_enroll_hello: self.vault_setup_hello,
+                    error_banner: self.vault_error.clone(),
+                    matches,
+                    on_password_changed: context.callback(Message::VaultMasterPasswordDraft),
+                    on_toggle_setup_hello: context.callback(Message::VaultToggleSetupHello),
+                    on_setup_vault: context.message(Message::VaultSetup),
+                    on_unlock_password: context.message(Message::VaultUnlockPassword),
+                    on_unlock_hello: context.message(Message::VaultUnlockHello),
+                    on_new_username_changed: context.callback(Message::VaultNewUserDraft),
+                    on_new_password_changed: context.callback(Message::VaultNewPassDraft),
+                    on_save_credential: context.message(Message::VaultSaveCredential),
+                    on_lock: context.message(Message::VaultLock),
+                    on_open_passwords_settings: context
+                        .message(Message::OpenSettings(SettingsPane::AutoFill)),
+                    on_close: context.message(Message::DismissOverlay),
+                })
+            }
+            PopoverKind::ActionsAndCustomize => {
+                let any_connected = self
+                    .tabs
+                    .active_tab()
+                    .is_some_and(|t| t.cef_window.is_some());
+                let c_toggle = context.sender();
+                ui::popovers::build_actions_customize(ui::popovers::ActionsPopoverModel {
+                    engine_connected: any_connected,
+                    tab_bar_mode: cfg.tab_bar_mode,
+                    toolbar: cfg.toolbar,
+                    policy_notice: self.policy_notice.clone(),
+                    on_new_tab: context.message(Message::NewTab(None)),
+                    on_duplicate_tab: context.message(Message::DuplicateActiveTab),
+                    on_new_private_window: context.message(Message::NewPrivateWindow),
+                    on_toggle_tab_mode: context.message(Message::ToggleCompactMode),
+                    on_toggle_split_view: context.message(Message::ToggleSplitView),
+                    on_open_settings: context.message(Message::OpenSettings(SettingsPane::General)),
+                    on_open_devtools: context.message(Message::OpenDevTools),
+                    on_open_start_page: context
+                        .message(Message::NavigateActive(START_PAGE_TOKEN.into())),
+                    on_open_youtube: context
+                        .message(Message::NavigateActive("https://www.youtube.com".into())),
+                    on_toggle_toolbar_item: Box::new(move |id| {
+                        let s = c_toggle.clone();
+                        windows_reactor::Callback::from(move |v| {
+                            let _ = s.send(Message::ToggleToolbarItem(id, v));
+                        })
+                    }),
+                    on_reset_toolbar: context.message(Message::ResetToolbar),
+                    on_close: context.message(Message::DismissOverlay),
+                })
+            }
+        }
+    }
+}
+
+fn spawn_listener(
+    context: &ComponentContext<ChronosNaviApp>,
+    rx: Arc<Mutex<Receiver<EngineEvent>>>,
+    services: AppServices,
+    observed_version: u64,
+) {
+    let _task = context.spawn_background(move |token| {
+        let mut batch = Vec::new();
+        while !token.is_cancelled() {
+            let recv_result = match rx.lock() {
+                Ok(guard) => guard.recv_timeout(Duration::from_millis(160)),
+                Err(_) => break,
+            };
+            match recv_result {
+                Ok(first) => {
+                    batch.push(first);
+                    if let Ok(guard) = rx.lock() {
+                        while let Ok(next) = guard.try_recv() {
+                            batch.push(next);
+                        }
+                    }
+                    return Message::EngineEvents(batch);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if services.snapshot_config().version != observed_version
+                        || services.pending_command.lock().is_ok_and(|g| g.is_some())
+                    {
+                        return Message::ExternalSync;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        Message::EngineEvents(batch)
+    });
+}
+
+/// Normalizes user address-bar input into a navigable URL or search query.
+pub fn normalize_input_url(raw: &str, engine: SearchEngine) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case(START_PAGE_TOKEN)
+        || trimmed.eq_ignore_ascii_case("chronos://start")
+        || trimmed.eq_ignore_ascii_case("about:blank")
+    {
+        return START_PAGE_TOKEN.to_owned();
+    }
+    if trimmed.contains("://")
+        || trimmed.starts_with("data:")
+        || trimmed.starts_with("about:")
+        || trimmed.starts_with("chrome:")
+    {
+        return trimmed.to_owned();
+    }
+    if !trimmed.contains(' ') && (trimmed.contains('.') || trimmed.starts_with("localhost")) {
+        let scheme = if trimmed.starts_with("localhost") {
+            "http://"
+        } else {
+            "https://"
+        };
+        return format!("{scheme}{trimmed}");
+    }
+    engine.search_url(&percent_encode(trimmed))
+}
+
+fn engine_url_for(
+    normalized: &str,
+    blocked_total: u64,
+    is_private: bool,
+    cfg: &crate::state::BrowserConfigData,
+) -> String {
+    if normalized == START_PAGE_TOKEN || normalized.is_empty() {
+        return start_page_data_url(
+            blocked_total,
+            is_private,
+            cfg.show_favorites_on_start,
+            cfg.show_privacy_on_start,
+        );
+    }
+    normalized.to_owned()
+}
+
+fn display_url_for(normalized: &str) -> String {
+    if normalized == START_PAGE_TOKEN {
+        String::new()
+    } else {
+        normalized.to_owned()
+    }
+}
+
+fn security_glyph_for(url: &str) -> &'static str {
+    if url.is_empty()
+        || url == START_PAGE_TOKEN
+        || url.starts_with("chrome://")
+        || url.starts_with("data:")
+    {
+        "\u{EA18}"
+    } else if url.starts_with("https://") {
+        "\u{E72E}"
+    } else {
+        "\u{E7BA}"
+    }
+}
+
+/// Builds the customizable, branded Chronos Navi Start Page `data:text/html` URI.
+pub fn start_page_data_url(
+    blocked_total: u64,
+    is_private: bool,
+    show_favorites: bool,
+    show_privacy: bool,
+) -> String {
+    let title = if is_private {
+        "Chronos Navi — Private Browsing"
+    } else {
+        "Chronos Navi Start Page"
+    };
+    let subtitle = if is_private {
+        "Chronos Navi does not record your browsing history, cookies, or site data once you close this Private Window."
+    } else {
+        "Privacy-hardened CEF 150 with H.264/VP9/AV1 codecs, EasyList tracker blocking & local encrypted vault."
+    };
+    let accent = if is_private { "#6b38b5" } else { "#305696" };
+
+    let fav_block = if show_favorites {
+        r#"<div class="grid">
+      <a class="card" href="https://www.youtube.com">
+        <div class="title">YouTube 4K/8K</div>
+        <div class="sub">Proprietary H.264 / VP9 / AV1 codec check</div>
+      </a>
+      <a class="card" href="chrome://gpu">
+        <div class="title">GPU &amp; Video</div>
+        <div class="sub">Hardware D3D11VA acceleration status</div>
+      </a>
+      <a class="card" href="https://duckduckgo.com">
+        <div class="title">DuckDuckGo</div>
+        <div class="sub">Zero-tracking private search</div>
+      </a>
+      <a class="card" href="https://github.com">
+        <div class="title">GitHub</div>
+        <div class="sub">Repositories &amp; workflows</div>
+      </a>
+    </div>"#
+    } else {
+        ""
+    };
+
+    let privacy_block = if show_privacy {
+        format!(
+            r#"<div class="privacy">
+      <span>🛡 Privacy Report</span>
+      <strong>{blocked_total} trackers prevented from profiling you</strong>
+    </div>"#
+        )
+    } else {
+        String::new()
+    };
+
+    let html = format!(
+        r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>{title}</title>
+<style>
+  :root {{ color-scheme: dark; }}
+  body {{
+    margin: 0; min-height: 100vh;
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at 20% 15%, {accent}55, transparent 48%),
+                radial-gradient(circle at 80% 85%, rgba(120, 62, 160, 0.25), transparent 50%),
+                #16171d;
+    color: #f5f5f7; display: flex; align-items: center; justify-content: center;
+  }}
+  .shell {{
+    width: min(760px, 88vw); padding: 36px; border-radius: 24px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14);
+    backdrop-filter: blur(24px);
+  }}
+  h1 {{ margin: 0 0 8px; font-size: 28px; font-weight: 600; letter-spacing: -0.02em; }}
+  p {{ margin: 0 0 22px; color: rgba(245,245,247,0.72); font-size: 14px; line-height: 1.5; }}
+  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin-bottom: 18px; }}
+  a.card {{
+    display: block; padding: 16px; border-radius: 16px; text-decoration: none; color: #f5f5f7;
+    background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.10);
+    transition: transform 0.15s ease, background 0.15s ease;
+  }}
+  a.card:hover {{ background: rgba(255,255,255,0.14); transform: translateY(-2px); }}
+  .title {{ font-size: 14px; font-weight: 600; margin-bottom: 4px; }}
+  .sub {{ font-size: 12px; color: rgba(245,245,247,0.62); }}
+  .privacy {{
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    padding: 12px 16px; border-radius: 14px; background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.10); font-size: 13px;
+  }}
+</style>
+</head>
+<body>
+  <div class="shell">
+    <h1>{title}</h1>
+    <p>{subtitle}</p>
+    {fav_block}
+    {privacy_block}
+  </div>
+</body>
+</html>"##
+    );
+
+    format!(
+        "data:text/html;charset=utf-8,{}",
+        percent_encode_data_uri(&html)
+    )
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 3);
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            b' ' => out.push('+'),
+            other => {
+                out.push('%');
+                out.push(hex_digit(other >> 4));
+                out.push(hex_digit(other & 0x0F));
+            }
+        }
+    }
+    out
+}
+
+fn percent_encode_data_uri(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 64);
+    for byte in input.bytes() {
+        match byte {
+            b'#' | b'%' | b'?' | b'\r' | b'\n' => {
+                out.push('%');
+                out.push(hex_digit(byte >> 4));
+                out.push(hex_digit(byte & 0x0F));
+            }
+            other => out.push(other as char),
+        }
+    }
+    out
+}
+
+fn hex_digit(nibble: u8) -> char {
+    match nibble {
+        0..=9 => (b'0' + nibble) as char,
+        _ => (b'A' + (nibble - 10)) as char,
+    }
+}
+
+/// Boots Chronos Navi and blocks until all browser windows close.
+pub fn run(
+    options: Options,
+    cef: Arc<CefController>,
+    services: AppServices,
+) -> crate::error::AppResult<()> {
+    std::fs::create_dir_all(&options.data_dir)?;
+    let _ = options.vault_path();
+    let _ = vault::schema::SCHEMA_VERSION;
+
+    App::run_component::<ChronosNaviApp>(AppInput {
+        options,
+        cef,
+        services,
+        is_private: false,
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_urls_and_queries() {
+        assert_eq!(
+            normalize_input_url("", SearchEngine::DuckDuckGo),
+            START_PAGE_TOKEN
+        );
+        assert_eq!(
+            normalize_input_url("chronos://start", SearchEngine::DuckDuckGo),
+            START_PAGE_TOKEN
+        );
+        assert_eq!(
+            normalize_input_url("youtube.com", SearchEngine::DuckDuckGo),
+            "https://youtube.com"
+        );
+        assert_eq!(
+            normalize_input_url("chrome://gpu", SearchEngine::DuckDuckGo),
+            "chrome://gpu"
+        );
+        assert_eq!(
+            normalize_input_url("localhost:3000", SearchEngine::DuckDuckGo),
+            "http://localhost:3000"
+        );
+        assert_eq!(
+            normalize_input_url("4k hdr video test", SearchEngine::Kagi),
+            "https://kagi.com/search?q=4k+hdr+video+test"
+        );
+    }
+
+    #[test]
+    fn start_page_data_uri_escapes_hash_and_renders_chronos_navi() {
+        let uri = start_page_data_url(42, false, true, true);
+        assert!(uri.starts_with("data:text/html;charset=utf-8,"));
+        assert!(!uri.contains('#'));
+        assert!(uri.contains("Chronos Navi Start Page"));
+        assert!(uri.contains("42 trackers prevented"));
+    }
+
+    #[test]
+    fn icloud_navigation_triggers_policy_interception() {
+        let target = normalize_input_url("icloud.com", SearchEngine::DuckDuckGo);
+        assert!(matches!(
+            vault::policy::evaluate(&target),
+            vault::policy::GuardDecision::Redirect { .. }
+        ));
+    }
+
+    #[test]
+    fn user_data_paths_resolve_under_chronos_navi_user_data() {
+        let opts = Options::default();
+        let data_str = opts.data_dir.to_string_lossy();
+        if std::env::var_os("LOCALAPPDATA").is_some() {
+            assert!(
+                data_str.ends_with(r"Chronos Navi\UserData"),
+                "unexpected data_dir: {data_str}"
+            );
+        }
+        assert_eq!(opts.profile_path(), opts.data_dir.join("Default"));
+        assert_eq!(opts.vault_path(), opts.data_dir.join("vault.sqlite"));
+    }
+}
