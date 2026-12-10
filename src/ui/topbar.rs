@@ -47,6 +47,8 @@ const ICON_FORWARD: &str = "M 5.7,2.9 L 10.8,8 L 5.7,13.1 L 6.7,14.1 L 12.8,8 L 
 const ICON_SHIELD: &str = "M 8,1.5 L 13.5,3.7 V 7.9 C 13.5,11.3 11.1,13.7 8,14.7 C 4.9,13.7 2.5,11.3 2.5,7.9 V 3.7 Z M 8,3.0 V 13.2 C 10.4,12.3 12.1,10.4 12.1,7.9 V 4.6 Z";
 // `lock`: thin-stroke rounded padlock for HTTPS status.
 const ICON_LOCK: &str = "M 5.2,6.8 V 5.2 A 2.8,2.8 0 0 1 10.8,5.2 V 6.8 H 12 A 1.3,1.3 0 0 1 13.3,8.1 V 12.7 A 1.3,1.3 0 0 1 12,14 H 4 A 1.3,1.3 0 0 1 2.7,12.7 V 8.1 A 1.3,1.3 0 0 1 4,6.8 Z M 6.5,5.2 V 6.8 H 9.5 V 5.2 A 1.5,1.5 0 0 0 6.5,5.2 Z M 4,8.1 V 12.7 H 12 V 8.1 Z";
+// `textformat.size` (aA): crisp Safari Page Menu vector glyph (small A + large A).
+const ICON_PAGE_MENU: &str = "M 3.8,6.4 L 6.5,12.8 H 5.2 L 4.65,11.3 H 2.95 L 2.4,12.8 H 1.1 Z M 3.8,8.1 L 3.25,10.2 H 4.35 Z M 11.1,3.0 L 14.9,12.8 H 13.45 L 12.55,10.4 H 9.65 L 8.75,12.8 H 7.3 Z M 11.1,5.0 L 10.05,9.1 H 12.15 Z";
 // `arrow.clockwise`: clean thin circular arrow.
 const ICON_RELOAD: &str = "M 12.7,8 A 4.7,4.7 0 1 1 11.1,4.4 L 9.4,4.4 V 5.7 H 13.5 V 1.6 H 12.2 V 3.2 A 6.0,6.0 0 1 0 14.0,8 Z";
 // `plus`: thin-stroke plus.
@@ -657,22 +659,9 @@ fn build_compact_strip(
 }
 
 fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
-    let btn = Button::new()
-        .min_width(30.0)
-        .min_height(0.0)
-        .width(32.0)
-        .height(26.0)
-        .style(ButtonStyle::Subtle)
-        .resource_overrides(zero_padding_overrides())
-        .horizontal_content_alignment(HorizontalAlignment::Center)
-        .vertical_content_alignment(VerticalAlignment::Center)
-        .on_click(on_click)
-        .content(
-            TextBlock::new()
-                .text("aA")
-                .font_size(11.5)
-                .font_weight(FontWeight::SEMI_BOLD),
-        );
+    let btn = compact_button(38.0, 28.0, true, on_click)
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(vector_icon(ICON_PAGE_MENU));
     if active {
         Border::new()
             .corner_radius(CornerRadius::uniform(6.0))
