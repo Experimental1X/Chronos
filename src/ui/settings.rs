@@ -282,7 +282,7 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::ResetToolbar => {
                 self.services.update_config(|c| c.toolbar.reset_defaults());
-                self.status_message = Some("Toolbar reset to Safari defaults.".into());
+                self.status_message = Some("Toolbar reset to Chronos Navi defaults.".into());
             }
             SettingsMessage::MasterPasswordDraft(p) => {
                 self.master_password_draft = p;
@@ -577,7 +577,7 @@ impl SettingsWindow {
                 .on_click(context.message(SettingsMessage::ResetToolbar))
                 .content(
                     TextBlock::new()
-                        .text("Restore Safari Defaults")
+                        .text("Restore Chronos Navi Defaults")
                         .font_size(12.0),
                 )
                 .into(),
