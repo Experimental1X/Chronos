@@ -400,6 +400,96 @@ impl SitePermissionPolicy {
 }
 
 /// Top-level tabs of the macOS 27 Golden Gate Navi Settings window.
+/// Local custom JS/CSS extension or EasyList filter entry discovered in `Extensions/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExtensionEntry {
+    pub filename: String,
+    pub enabled: bool,
+}
+
+impl Default for ExtensionEntry {
+    fn default() -> Self {
+        Self {
+            filename: String::new(),
+            enabled: true,
+        }
+    }
+}
+
+/// Isolated local browser profile with its own storage directory and accent color.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfileRecord {
+    pub id: String,
+    pub name: String,
+    pub accent_rgb: (u8, u8, u8),
+}
+
+impl Default for ProfileRecord {
+    fn default() -> Self {
+        Self {
+            id: "personal".to_owned(),
+            name: "Personal".to_owned(),
+            accent_rgb: (0x0A, 0x84, 0xFF),
+        }
+    }
+}
+
+/// Background check interval for macOS 27.3 "Notify Me" local page-change watchers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum NotifyInterval {
+    Every15Min,
+    #[default]
+    Hourly,
+    Every6Hours,
+    Daily,
+}
+
+impl NotifyInterval {
+    pub const ALL: [Self; 4] = [
+        Self::Every15Min,
+        Self::Hourly,
+        Self::Every6Hours,
+        Self::Daily,
+    ];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Every15Min => "Every 15 minutes",
+            Self::Hourly => "Every hour",
+            Self::Every6Hours => "Every 6 hours",
+            Self::Daily => "Once a day",
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn to_index(self) -> usize {
+        Self::ALL.iter().position(|&e| e == self).unwrap_or(1)
+    }
+}
+
+/// A webpage tracked by macOS 27.3 "Notify Me" for local change alerts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotifyWatcher {
+    pub url: String,
+    pub enabled: bool,
+}
+
+impl Default for NotifyWatcher {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            enabled: true,
+        }
+    }
+}
+
+/// Top-level tabs of the macOS 27 Golden Gate Navi Settings window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsPane {
     #[default]
@@ -410,11 +500,14 @@ pub enum SettingsPane {
     Privacy,
     Websites,
     Search,
+    Extensions,
+    Profiles,
+    Notifications,
     Advanced,
 }
 
 impl SettingsPane {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::General,
         Self::Appearance,
         Self::Tabs,
@@ -422,6 +515,9 @@ impl SettingsPane {
         Self::Privacy,
         Self::Websites,
         Self::Search,
+        Self::Extensions,
+        Self::Profiles,
+        Self::Notifications,
         Self::Advanced,
     ];
 
@@ -434,6 +530,9 @@ impl SettingsPane {
             Self::Privacy => "Privacy",
             Self::Websites => "Websites",
             Self::Search => "Search",
+            Self::Extensions => "Extensions",
+            Self::Profiles => "Profiles",
+            Self::Notifications => "Notifications",
             Self::Advanced => "Advanced",
         }
     }
@@ -478,6 +577,13 @@ pub struct BrowserConfigData {
     pub show_privacy_on_start: bool,
     pub show_full_url: bool,
     pub min_font_size: MinimumFontSize,
+    pub extensions: Vec<ExtensionEntry>,
+    pub profiles: Vec<ProfileRecord>,
+    pub active_profile_id: String,
+    pub notifications_permission: SitePermissionPolicy,
+    pub quiet_notification_requests: bool,
+    pub notify_me_interval: NotifyInterval,
+    pub notify_me_watchers: Vec<NotifyWatcher>,
     pub developer_mode: bool,
     #[serde(skip)]
     pub version: u64,
@@ -520,6 +626,13 @@ impl Default for BrowserConfigData {
             show_privacy_on_start: true,
             show_full_url: false,
             min_font_size: MinimumFontSize::Off,
+            extensions: Vec::new(),
+            profiles: default_profiles(),
+            active_profile_id: "personal".to_owned(),
+            notifications_permission: SitePermissionPolicy::Ask,
+            quiet_notification_requests: true,
+            notify_me_interval: NotifyInterval::Hourly,
+            notify_me_watchers: Vec::new(),
             developer_mode: true,
             version: 1,
         }
@@ -649,6 +762,55 @@ pub fn default_user_data_dir() -> PathBuf {
             .join("UserData");
     }
     std::env::temp_dir().join("Chronos Navi").join("UserData")
+}
+
+/// Returns the built-in default isolated local profiles.
+pub fn default_profiles() -> Vec<ProfileRecord> {
+    vec![
+        ProfileRecord {
+            id: "personal".to_owned(),
+            name: "Personal".to_owned(),
+            accent_rgb: (0x0A, 0x84, 0xFF),
+        },
+        ProfileRecord {
+            id: "work".to_owned(),
+            name: "Work".to_owned(),
+            accent_rgb: (0x30, 0xD1, 0x58),
+        },
+        ProfileRecord {
+            id: "school".to_owned(),
+            name: "School".to_owned(),
+            accent_rgb: (0xAF, 0x52, 0xDE),
+        },
+    ]
+}
+
+/// Ensures `%LOCALAPPDATA%\Chronos Navi\UserData\Extensions` exists and discovers
+/// local `.js`, `.css`, `.txt` scripts/filters or unpacked extension folders.
+pub fn discover_extensions_in_dir(user_data_dir: &Path) -> Vec<String> {
+    let ext_dir = user_data_dir.join("Extensions");
+    let _ = std::fs::create_dir_all(&ext_dir);
+    let Ok(entries) = std::fs::read_dir(&ext_dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                return Some(name);
+            }
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".js") || lower.ends_with(".css") || lower.ends_with(".txt") {
+                Some(name)
+            } else {
+                None
+            }
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 /// Resolves the default user Downloads folder (`%USERPROFILE%\Downloads`).

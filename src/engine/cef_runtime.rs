@@ -165,6 +165,32 @@ impl CefController {
     pub fn show_dev_tools(&self, tab_id: TabId) {
         self.inner.show_dev_tools(tab_id);
     }
+
+    /// Sets the CEF zoom level for `tab_id` from a percentage (`50..=300`, `100` = default).
+    pub fn set_zoom_percent(&self, tab_id: TabId, percent: u32) {
+        let clamped = percent.clamp(50, 300);
+        let level = if clamped == 100 {
+            0.0
+        } else {
+            (f64::from(clamped) / 100.0).ln() / 1.2_f64.ln()
+        };
+        self.inner.set_zoom_level(tab_id, level);
+    }
+
+    /// Toggles Safari's "Hide Distracting Items" interactive element zapper on `tab_id`.
+    pub fn set_distraction_zapper(&self, tab_id: TabId, enabled: bool) {
+        let script = if enabled {
+            DISTRACTION_ZAPPER_ENABLE_JS
+        } else {
+            DISTRACTION_ZAPPER_DISABLE_JS
+        };
+        self.inner.execute_script(tab_id, script);
+    }
+
+    /// Restores all elements previously hidden by the distraction zapper on `tab_id`.
+    pub fn restore_hidden_items(&self, tab_id: TabId) {
+        self.inner.execute_script(tab_id, DISTRACTION_RESTORE_JS);
+    }
 }
 
 /// Encodes an arbitrary UTF-8 string safely for inline JavaScript execution.
@@ -245,6 +271,54 @@ const PIP_TOGGLE_JS: &str = r#"(() => {
     if (videos.length > 0 && videos[0].requestPictureInPicture) {
         videos[0].requestPictureInPicture().catch(() => {});
     }
+})();"#;
+
+const DISTRACTION_ZAPPER_ENABLE_JS: &str = r#"(() => {
+    if (window.__chronosZapperActive) return;
+    window.__chronosZapperActive = true;
+    let lastEl = null;
+    const onOver = (e) => {
+        if (!window.__chronosZapperActive) return;
+        const t = e.target;
+        if (!t || t === document.body || t === document.documentElement) return;
+        if (lastEl && lastEl !== t) lastEl.style.outline = lastEl.dataset.chronosOrigOutline || '';
+        lastEl = t;
+        if (t.dataset.chronosOrigOutline === undefined) t.dataset.chronosOrigOutline = t.style.outline || '';
+        t.style.outline = '2px solid #0A84FF';
+    };
+    const onClick = (e) => {
+        if (!window.__chronosZapperActive) return;
+        const t = e.target;
+        if (!t || t === document.body || t === document.documentElement) return;
+        e.preventDefault();
+        e.stopPropagation();
+        t.style.outline = t.dataset.chronosOrigOutline || '';
+        t.dataset.chronosZapped = '1';
+        t.dataset.chronosOrigDisplay = t.style.display || '';
+        t.style.display = 'none';
+    };
+    window.__chronosZapperCleanup = () => {
+        window.__chronosZapperActive = false;
+        if (lastEl) lastEl.style.outline = lastEl.dataset.chronosOrigOutline || '';
+        document.removeEventListener('mouseover', onOver, true);
+        document.removeEventListener('click', onClick, true);
+    };
+    document.addEventListener('mouseover', onOver, true);
+    document.addEventListener('click', onClick, true);
+})();"#;
+
+const DISTRACTION_ZAPPER_DISABLE_JS: &str = r#"(() => {
+    if (window.__chronosZapperCleanup) {
+        window.__chronosZapperCleanup();
+        window.__chronosZapperCleanup = null;
+    }
+})();"#;
+
+const DISTRACTION_RESTORE_JS: &str = r#"(() => {
+    document.querySelectorAll('[data-chronos-zapped="1"]').forEach((el) => {
+        el.style.display = el.dataset.chronosOrigDisplay || '';
+        delete el.dataset.chronosZapped;
+    });
 })();"#;
 
 #[cfg(feature = "engine-chromium")]
@@ -638,6 +712,15 @@ mod imp {
                 } else {
                     browser.reload();
                 }
+            }
+        }
+
+        pub(super) fn set_zoom_level(&self, tab_id: TabId, level: f64) {
+            let guard = self.state.lock().expect("cef state lock");
+            if let Some(browser) = guard.browsers.get(&tab_id).and_then(|e| e.browser.as_ref())
+                && let Some(host) = browser.host()
+            {
+                host.set_zoom_level(level);
             }
         }
 
@@ -1269,6 +1352,7 @@ mod imp {
         pub(super) fn go_back(&self, _tab_id: TabId) {}
         pub(super) fn go_forward(&self, _tab_id: TabId) {}
         pub(super) fn reload_or_stop(&self, _tab_id: TabId, _stop: bool) {}
+        pub(super) fn set_zoom_level(&self, _tab_id: TabId, _level: f64) {}
         pub(super) fn execute_script(&self, _tab_id: TabId, _code: &str) {}
         pub(super) fn show_dev_tools(&self, _tab_id: TabId) {}
     }

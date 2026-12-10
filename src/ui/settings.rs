@@ -15,8 +15,10 @@ use windows_reactor::{
 use crate::engine::process;
 use crate::state::{
     AppServices, AutoCloseTabs, AutoPlayPolicy, BrowserConfigData, CrossWindowCommand,
-    MinimumFontSize, NewPageBehavior, PageZoomLevel, PopupPolicy, START_PAGE_TOKEN, SearchEngine,
-    SettingsPane, SitePermissionPolicy, StartupBehavior, TabOpenBehavior, ThemePreference,
+    ExtensionEntry, MinimumFontSize, NewPageBehavior, NotifyInterval, NotifyWatcher,
+    PageZoomLevel, PopupPolicy, ProfileRecord, START_PAGE_TOKEN, SearchEngine, SettingsPane,
+    SitePermissionPolicy, StartupBehavior, TabOpenBehavior, ThemePreference,
+    discover_extensions_in_dir,
 };
 use crate::tabs::{TabBarMode, ToolbarItemId};
 use crate::vault::{VaultStatus, records::Credential};
@@ -87,6 +89,19 @@ pub enum SettingsMessage {
     SetCameraPermission(Option<usize>),
     SetMicrophonePermission(Option<usize>),
     SetLocationPermission(Option<usize>),
+    ReloadExtensions,
+    ToggleExtension(String, bool),
+    SwitchProfile(String),
+    NewProfileNameDraft(String),
+    CreateProfile,
+    DeleteProfile(String),
+    SetNotificationsPermission(Option<usize>),
+    ToggleQuietNotifications(bool),
+    SetNotifyInterval(Option<usize>),
+    NewNotifyUrlDraft(String),
+    AddNotifyWatcher,
+    ToggleNotifyWatcher(String, bool),
+    RemoveNotifyWatcher(String),
     ToggleFullUrl(bool),
     SetMinFontSize(Option<usize>),
     ToggleDevMode(bool),
@@ -103,6 +118,9 @@ pub struct SettingsWindow {
     new_origin_draft: String,
     new_user_draft: String,
     new_pass_draft: String,
+    new_profile_name_draft: String,
+    new_notify_url_draft: String,
+    discovered_extensions: Vec<String>,
     revealed_ids: Vec<i64>,
     status_message: Option<String>,
     native_window: Option<NativeWindow>,
@@ -119,6 +137,7 @@ impl Component for SettingsWindow {
             .settings_window_open
             .store(true, Ordering::Relaxed);
         let cfg = input.services.snapshot_config();
+        let discovered_extensions = discover_extensions_in_dir(&input.services.user_data_dir);
         Self {
             services: input.services.clone(),
             active_pane: input.initial_pane,
@@ -128,6 +147,9 @@ impl Component for SettingsWindow {
             new_origin_draft: String::new(),
             new_user_draft: String::new(),
             new_pass_draft: String::new(),
+            new_profile_name_draft: String::new(),
+            new_notify_url_draft: String::new(),
+            discovered_extensions,
             revealed_ids: Vec::new(),
             status_message: None,
             native_window: None,
@@ -140,7 +162,7 @@ impl Component for SettingsWindow {
         context.window_visuals(
             WindowVisuals::new()
                 .backdrop(WindowBackdrop::Acrylic)
-                .client_size(980.0, 700.0)
+                .client_size(1080.0, 700.0)
                 .theme(cfg.theme.to_window_theme()),
         );
         context.window_title("Navi Settings");
@@ -189,6 +211,18 @@ impl Component for SettingsWindow {
                         Color::rgb(0x30, 0xB0, 0xC7),
                         FontIcon::new().glyph("\u{E721}").into(),
                     ),
+                    SettingsPane::Extensions => (
+                        Color::rgb(0x30, 0xD1, 0x58),
+                        FontIcon::new().glyph("\u{EA86}").into(),
+                    ),
+                    SettingsPane::Profiles => (
+                        Color::rgb(0xFF, 0x37, 0x5F),
+                        FontIcon::new().glyph("\u{E77B}").into(),
+                    ),
+                    SettingsPane::Notifications => (
+                        Color::rgb(0xFF, 0x45, 0x3A),
+                        FontIcon::new().glyph("\u{EA8F}").into(),
+                    ),
                     SettingsPane::Advanced => (
                         Color::rgb(0xE0, 0x7A, 0x38),
                         SymbolIcon::new().symbol(Symbol::Repair).into(),
@@ -209,7 +243,7 @@ impl Component for SettingsWindow {
                 let btn = Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(104.0)
+                    .width(88.0)
                     .height(60.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(zero_padding_overrides())
@@ -247,7 +281,7 @@ impl Component for SettingsWindow {
             .content(
                 StackPanel::new()
                     .orientation(Orientation::Horizontal)
-                    .spacing(8.0)
+                    .spacing(6.0)
                     .horizontal_alignment(HorizontalAlignment::Center)
                     .keyed_children(pane_tabs),
             );
@@ -260,6 +294,9 @@ impl Component for SettingsWindow {
             SettingsPane::Privacy => self.render_privacy(&cfg, context),
             SettingsPane::Websites => self.render_websites(&cfg, context),
             SettingsPane::Search => self.render_search(&cfg, context),
+            SettingsPane::Extensions => self.render_extensions(&cfg, context),
+            SettingsPane::Profiles => self.render_profiles(&cfg, context),
+            SettingsPane::Notifications => self.render_notifications(&cfg, context),
             SettingsPane::Advanced => self.render_advanced(&cfg, context),
         };
 
@@ -595,6 +632,126 @@ impl Component for SettingsWindow {
                     .update_config(|c| c.location_permission = policy);
             }
             SettingsMessage::SetLocationPermission(None) => {}
+            SettingsMessage::ReloadExtensions => {
+                self.discovered_extensions =
+                    discover_extensions_in_dir(&self.services.user_data_dir);
+                let count = self.discovered_extensions.len();
+                self.status_message = Some(format!("Scanned Extensions folder ({count} found)."));
+            }
+            SettingsMessage::ToggleExtension(filename, enabled) => {
+                self.services.update_config(|c| {
+                    if let Some(item) = c.extensions.iter_mut().find(|e| e.filename == filename) {
+                        item.enabled = enabled;
+                    } else {
+                        c.extensions.push(ExtensionEntry { filename, enabled });
+                    }
+                });
+            }
+            SettingsMessage::SwitchProfile(id) => {
+                let target_dir = self.services.user_data_dir.join("Profiles").join(&id);
+                let _ = std::fs::create_dir_all(&target_dir);
+                self.services.update_config(|c| {
+                    c.active_profile_id = id.clone();
+                });
+                self.status_message = Some(format!("Active profile switched to {id}."));
+            }
+            SettingsMessage::NewProfileNameDraft(v) => {
+                self.new_profile_name_draft = v;
+            }
+            SettingsMessage::CreateProfile => {
+                let name = self.new_profile_name_draft.trim().to_owned();
+                if name.is_empty() {
+                    self.status_message = Some("Enter a profile name first.".into());
+                    return;
+                }
+                let id: String = name
+                    .to_ascii_lowercase()
+                    .chars()
+                    .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+                    .collect();
+                let palette = [
+                    (0x0A, 0x84, 0xFF),
+                    (0x30, 0xD1, 0x58),
+                    (0xAF, 0x52, 0xDE),
+                    (0xFF, 0x9F, 0x0A),
+                    (0xFF, 0x37, 0x5F),
+                    (0x64, 0xD2, 0xFF),
+                ];
+                let target_dir = self.services.user_data_dir.join("Profiles").join(&id);
+                let _ = std::fs::create_dir_all(&target_dir);
+                self.new_profile_name_draft.clear();
+                self.services.update_config(|c| {
+                    if !c.profiles.iter().any(|p| p.id == id) {
+                        let rgb = palette[c.profiles.len() % palette.len()];
+                        c.profiles.push(ProfileRecord {
+                            id: id.clone(),
+                            name: name.clone(),
+                            accent_rgb: rgb,
+                        });
+                    }
+                    c.active_profile_id = id;
+                });
+                self.status_message = Some(format!("Created isolated profile "{name}"."));
+            }
+            SettingsMessage::DeleteProfile(id) => {
+                if id == "personal" {
+                    return;
+                }
+                self.services.update_config(|c| {
+                    c.profiles.retain(|p| p.id != id);
+                    if c.active_profile_id == id {
+                        c.active_profile_id = "personal".to_owned();
+                    }
+                });
+                self.status_message = Some(format!("Removed profile {id}."));
+            }
+            SettingsMessage::SetNotificationsPermission(Some(idx)) => {
+                let policy = SitePermissionPolicy::from_index(idx);
+                self.services
+                    .update_config(|c| c.notifications_permission = policy);
+            }
+            SettingsMessage::SetNotificationsPermission(None) => {}
+            SettingsMessage::ToggleQuietNotifications(v) => {
+                self.services
+                    .update_config(|c| c.quiet_notification_requests = v);
+            }
+            SettingsMessage::SetNotifyInterval(Some(idx)) => {
+                let interval = NotifyInterval::from_index(idx);
+                self.services
+                    .update_config(|c| c.notify_me_interval = interval);
+            }
+            SettingsMessage::SetNotifyInterval(None) => {}
+            SettingsMessage::NewNotifyUrlDraft(v) => {
+                self.new_notify_url_draft = v;
+            }
+            SettingsMessage::AddNotifyWatcher => {
+                let url = self.new_notify_url_draft.trim().to_owned();
+                if url.is_empty() {
+                    return;
+                }
+                self.new_notify_url_draft.clear();
+                self.services.update_config(|c| {
+                    if !c.notify_me_watchers.iter().any(|w| w.url == url) {
+                        c.notify_me_watchers.push(NotifyWatcher {
+                            url: url.clone(),
+                            enabled: true,
+                        });
+                    }
+                });
+                self.status_message = Some(format!("Added Notify Me watcher for {url}."));
+            }
+            SettingsMessage::ToggleNotifyWatcher(url, enabled) => {
+                self.services.update_config(|c| {
+                    if let Some(w) = c.notify_me_watchers.iter_mut().find(|w| w.url == url) {
+                        w.enabled = enabled;
+                    }
+                });
+            }
+            SettingsMessage::RemoveNotifyWatcher(url) => {
+                self.services.update_config(|c| {
+                    c.notify_me_watchers.retain(|w| w.url != url);
+                });
+            }
             SettingsMessage::ToggleFullUrl(v) => {
                 self.services.update_config(|c| c.show_full_url = v);
                 self.status_message = Some(if v {
@@ -1394,6 +1551,292 @@ impl SettingsWindow {
         ]);
 
         stack_cards(vec![engine_card, smart_card])
+    }
+
+    fn render_extensions(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+        let ext_dir = self.services.user_data_dir.join("Extensions");
+        let mut list_rows: Vec<View> = vec![
+            section_title("Local Extensions & Filter Lists"),
+            TextBlock::new()
+                .text(format!(
+                    "Drop custom .js / .css user scripts or EasyList .txt files into:
+{}",
+                    ext_dir.display()
+                ))
+                .font_size(11.5)
+                .text_wrapping(TextWrapping::Wrap)
+                .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF)))
+                .into(),
+            Button::new()
+                .height(30.0)
+                .on_click(context.message(SettingsMessage::ReloadExtensions))
+                .content(
+                    TextBlock::new()
+                        .text("Reload Extensions Folder")
+                        .font_size(12.0),
+                )
+                .into(),
+        ];
+
+        if self.discovered_extensions.is_empty() {
+            list_rows.push(
+                TextBlock::new()
+                    .text("No local extensions or filter files found yet.")
+                    .font_size(12.0)
+                    .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                    .into(),
+            );
+        } else {
+            for name in &self.discovered_extensions {
+                let enabled = cfg
+                    .extensions
+                    .iter()
+                    .find(|e| &e.filename == name)
+                    .is_none_or(|e| e.enabled);
+                let name_owned = name.clone();
+                list_rows.push(toggle_setting(
+                    name,
+                    enabled,
+                    context.callback(move |v| {
+                        SettingsMessage::ToggleExtension(name_owned.clone(), v)
+                    }),
+                ));
+            }
+        }
+
+        stack_cards(vec![setting_card(list_rows)])
+    }
+
+    fn render_profiles(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+        let mut rows: Vec<View> = vec![
+            section_title("Isolated Browser Profiles"),
+            TextBlock::new()
+                .text("Keep cookies, history, and site storage separated per profile locally on disk.")
+                .font_size(11.5)
+                .text_wrapping(TextWrapping::Wrap)
+                .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF)))
+                .into(),
+        ];
+
+        for prof in &cfg.profiles {
+            let is_active = prof.id == cfg.active_profile_id;
+            let (r, g, b) = prof.accent_rgb;
+            let pid = prof.id.clone();
+            let pid_del = prof.id.clone();
+            let storage_path = self.services.user_data_dir.join("Profiles").join(&prof.id);
+
+            let dot = Border::new()
+                .width(12.0)
+                .height(12.0)
+                .corner_radius(CornerRadius::uniform(6.0))
+                .background(Brush::from(Color::rgb(r, g, b)))
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(0);
+
+            let info = StackPanel::new().grid_column(1).children((
+                TextBlock::new()
+                    .text(if is_active {
+                        format!("{} (Active)", prof.name)
+                    } else {
+                        prof.name.clone()
+                    })
+                    .font_size(12.5)
+                    .font_weight(FontWeight::SEMI_BOLD),
+                TextBlock::new()
+                    .text(storage_path.display().to_string())
+                    .font_size(10.5)
+                    .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF))),
+            ));
+
+            let switch_btn = Button::new()
+                .height(28.0)
+                .is_enabled(!is_active)
+                .style(if is_active {
+                    ButtonStyle::Accent
+                } else {
+                    ButtonStyle::Subtle
+                })
+                .on_click(context.message(SettingsMessage::SwitchProfile(pid)))
+                .grid_column(2)
+                .content(
+                    TextBlock::new()
+                        .text(if is_active { "Active" } else { "Switch" })
+                        .font_size(11.5),
+                );
+
+            let del_btn: View = if prof.id == "personal" {
+                View::empty()
+            } else {
+                Button::new()
+                    .height(28.0)
+                    .style(ButtonStyle::Subtle)
+                    .on_click(context.message(SettingsMessage::DeleteProfile(pid_del)))
+                    .grid_column(3)
+                    .content(TextBlock::new().text("Delete").font_size(11.5))
+                    .into()
+            };
+
+            rows.push(
+                Border::new()
+                    .corner_radius(CornerRadius::uniform(10.0))
+                    .background(Brush::from(Color::argb(0x14, 0xFF, 0xFF, 0xFF)))
+                    .padding(Thickness::new(12.0, 8.0, 12.0, 8.0))
+                    .content(
+                        Grid::new()
+                            .columns([
+                                GridLength::Auto,
+                                GridLength::Star(1.0),
+                                GridLength::Auto,
+                                GridLength::Auto,
+                            ])
+                            .column_spacing(10.0)
+                            .vertical_alignment(VerticalAlignment::Center)
+                            .children((dot, info, switch_btn, del_btn)),
+                    )
+                    .into(),
+            );
+        }
+
+        let create_card = setting_card(vec![
+            section_title("New Profile"),
+            Grid::new()
+                .columns([GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(8.0)
+                .children((
+                    TextBox::new()
+                        .text(self.new_profile_name_draft.clone())
+                        .placeholder_text("Profile name (e.g. Research, Gaming)")
+                        .on_text_changed(context.callback(SettingsMessage::NewProfileNameDraft))
+                        .grid_column(0),
+                    Button::new()
+                        .height(32.0)
+                        .style(ButtonStyle::Accent)
+                        .on_click(context.message(SettingsMessage::CreateProfile))
+                        .grid_column(1)
+                        .content(TextBlock::new().text("Create Profile").font_size(12.0)),
+                ))
+                .into(),
+        ]);
+
+        stack_cards(vec![setting_card(rows), create_card])
+    }
+
+    fn render_notifications(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+        let perm_opts: Vec<&str> = SitePermissionPolicy::ALL
+            .iter()
+            .map(|p| p.display_name())
+            .collect();
+        let interval_opts: Vec<&str> = NotifyInterval::ALL
+            .iter()
+            .map(|i| i.display_name())
+            .collect();
+
+        let site_card = setting_card(vec![
+            section_title("Website Notifications"),
+            combo_setting(
+                "Allow websites to ask for permission to send notifications",
+                perm_opts,
+                cfg.notifications_permission.to_index(),
+                context.callback(SettingsMessage::SetNotificationsPermission),
+            ),
+            toggle_setting(
+                "Use quieter notification prompts",
+                cfg.quiet_notification_requests,
+                context.callback(SettingsMessage::ToggleQuietNotifications),
+            ),
+        ]);
+
+        let mut notify_rows: Vec<View> = vec![
+            section_title("Notify Me (Local Page-Change Watcher)"),
+            TextBlock::new()
+                .text("Track webpages locally and alert when page content changes.")
+                .font_size(11.5)
+                .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF)))
+                .into(),
+            combo_setting(
+                "Background check interval",
+                interval_opts,
+                cfg.notify_me_interval.to_index(),
+                context.callback(SettingsMessage::SetNotifyInterval),
+            ),
+            Grid::new()
+                .columns([GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(8.0)
+                .children((
+                    TextBox::new()
+                        .text(self.new_notify_url_draft.clone())
+                        .placeholder_text("https://example.com/status")
+                        .on_text_changed(context.callback(SettingsMessage::NewNotifyUrlDraft))
+                        .grid_column(0),
+                    Button::new()
+                        .height(32.0)
+                        .style(ButtonStyle::Accent)
+                        .on_click(context.message(SettingsMessage::AddNotifyWatcher))
+                        .grid_column(1)
+                        .content(TextBlock::new().text("Track Page").font_size(12.0)),
+                ))
+                .into(),
+        ];
+
+        if cfg.notify_me_watchers.is_empty() {
+            notify_rows.push(
+                TextBlock::new()
+                    .text("No webpages tracked yet.")
+                    .font_size(12.0)
+                    .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                    .into(),
+            );
+        } else {
+            for watcher in &cfg.notify_me_watchers {
+                let u_toggle = watcher.url.clone();
+                let u_del = watcher.url.clone();
+                notify_rows.push(
+                    Border::new()
+                        .corner_radius(CornerRadius::uniform(8.0))
+                        .background(Brush::from(Color::argb(0x14, 0xFF, 0xFF, 0xFF)))
+                        .padding(Thickness::new(10.0, 6.0, 10.0, 6.0))
+                        .content(
+                            Grid::new()
+                                .columns([
+                                    GridLength::Star(1.0),
+                                    GridLength::Auto,
+                                    GridLength::Auto,
+                                ])
+                                .column_spacing(8.0)
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .children((
+                                    TextBlock::new()
+                                        .text(watcher.url.clone())
+                                        .font_size(12.0)
+                                        .vertical_alignment(VerticalAlignment::Center)
+                                        .grid_column(0),
+                                    ToggleSwitch::new()
+                                        .is_on(watcher.enabled)
+                                        .on_toggled(context.callback(move |v| {
+                                            SettingsMessage::ToggleNotifyWatcher(
+                                                u_toggle.clone(),
+                                                v,
+                                            )
+                                        }))
+                                        .grid_column(1),
+                                    Button::new()
+                                        .height(26.0)
+                                        .style(ButtonStyle::Subtle)
+                                        .on_click(
+                                            context.message(SettingsMessage::RemoveNotifyWatcher(
+                                                u_del,
+                                            )),
+                                        )
+                                        .grid_column(2)
+                                        .content(TextBlock::new().text("Remove").font_size(11.0)),
+                                )),
+                        )
+                        .into(),
+                );
+            }
+        }
+
+        stack_cards(vec![site_card, setting_card(notify_rows)])
     }
 
     fn render_advanced(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {

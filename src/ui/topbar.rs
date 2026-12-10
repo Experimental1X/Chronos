@@ -119,11 +119,12 @@ pub struct TopBarCallbacks {
     pub on_forward: Callback<()>,
     pub on_reload: Callback<()>,
     pub on_privacy_shield: Callback<()>,
+    pub on_page_menu: Callback<()>,
     pub on_address_changed: Callback<String>,
     pub on_begin_address_edit: Callback<()>,
     pub on_submit: Callback<()>,
     pub on_share: Callback<()>,
-    pub on_split_view: Callback<()>,
+    pub on_tab_overview: Callback<()>,
     pub on_reader_mode: Callback<()>,
     pub on_pip: Callback<()>,
     pub on_vault: Callback<()>,
@@ -158,7 +159,7 @@ pub fn compute_drag_layout(
     if toolbar.is_visible(ToolbarItemId::Share) {
         right_btn_count += 1;
     }
-    if toolbar.is_visible(ToolbarItemId::SplitView) {
+    if toolbar.is_visible(ToolbarItemId::TabOverview) {
         right_btn_count += 1;
     }
     if toolbar.is_visible(ToolbarItemId::ReaderMode) {
@@ -242,6 +243,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         model,
         &callbacks.address_ref,
         callbacks.on_privacy_shield,
+        callbacks.on_page_menu,
         callbacks.on_address_changed,
         callbacks.on_begin_address_edit,
         callbacks.on_submit,
@@ -290,14 +292,14 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             callbacks.on_share,
         ));
     }
-    if model.toolbar.is_visible(ToolbarItemId::SplitView) {
+    if model.toolbar.is_visible(ToolbarItemId::TabOverview) {
         right_items.push(accent_path_button(
             ICON_TAB_OVERVIEW,
             TOOLBAR_BTN_W,
             TOOLBAR_BTN_H,
             true,
-            model.split_active,
-            callbacks.on_split_view,
+            model.active_popover == PopoverKind::TabOverview || model.split_active,
+            callbacks.on_tab_overview,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::ReaderMode) {
@@ -331,11 +333,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         ));
     }
     right_items.push(accent_path_button(
-        if model.active_popover == PopoverKind::ActionsAndCustomize {
-            ICON_CLOSE
-        } else {
-            ICON_MORE
-        },
+        ICON_MORE,
         TOOLBAR_BTN_W,
         TOOLBAR_BTN_H,
         true,
@@ -411,6 +409,7 @@ fn build_address_pill(
     model: &TopBarModel,
     address_ref: &ElementRef<TextBox>,
     on_privacy_shield: Callback<()>,
+    on_page_menu: Callback<()>,
     on_address_changed: Callback<String>,
     on_begin_address_edit: Callback<()>,
     on_submit: Callback<()>,
@@ -433,6 +432,13 @@ fn build_address_pill(
             ),
         ));
     }
+    leading_items.push((
+        Key::from("page-menu"),
+        page_menu_button(
+            model.active_popover == PopoverKind::PageMenu || model.reader_active,
+            on_page_menu,
+        ),
+    ));
     leading_items.push((Key::from("lock"), vector_icon(ICON_LOCK).into()));
     if model.is_private {
         leading_items.push((
@@ -638,6 +644,37 @@ fn build_compact_strip(
         .grid_column(0)
         .keyed_children(children)
         .into()
+}
+
+fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
+    let btn = Button::new()
+        .min_width(0.0)
+        .min_height(0.0)
+        .width(30.0)
+        .height(26.0)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_overrides())
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
+        .on_click(on_click)
+        .content(
+            TextBlock::new()
+                .text("aA")
+                .font_size(11.5)
+                .font_weight(FontWeight::SEMI_BOLD),
+        );
+    if active {
+        Border::new()
+            .corner_radius(CornerRadius::uniform(6.0))
+            .background(Brush::from(Color::argb(0x36, 0x0A, 0x84, 0xFF)))
+            .border_thickness(Thickness::uniform(1.0))
+            .border_brush(Brush::from(Color::argb(0x66, 0x5A, 0xAD, 0xFF)))
+            .vertical_alignment(VerticalAlignment::Center)
+            .content(btn)
+            .into()
+    } else {
+        btn.into()
+    }
 }
 
 fn privacy_shield_button(blocked: u64, active: bool, on_click: Callback<()>) -> View {

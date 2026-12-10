@@ -6,8 +6,9 @@
 use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ContentControl,
     CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Key,
-    LayoutControl, PasswordBox, PasswordRevealMode, PathIcon, ScrollBarVisibility, ScrollViewer,
-    StackPanel, TextBlock, TextBox, TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View,
+    LayoutControl, Orientation, PasswordBox, PasswordRevealMode, PathIcon, ResourceOverrides,
+    ResourceValue, ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming,
+    TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View,
 };
 
 use crate::privacy::SitePrivacyReport;
@@ -22,8 +23,55 @@ pub enum PopoverKind {
     #[default]
     None,
     PrivacyReport,
+    PageMenu,
     VaultQuick,
+    TabOverview,
     ActionsAndCustomize,
+}
+
+impl PopoverKind {
+    /// Horizontal viewport inset in DIPs reserved beside the CEF surface when open.
+    pub fn drawer_width(self) -> f64 {
+        match self {
+            Self::None => 0.0,
+            Self::TabOverview => 440.0,
+            Self::PrivacyReport | Self::PageMenu | Self::VaultQuick | Self::ActionsAndCustomize => {
+                POPOVER_DRAWER_WIDTH_DIPS
+            }
+        }
+    }
+}
+
+pub struct PageMenuPopoverModel {
+    pub site_host: String,
+    pub reader_active: bool,
+    pub zoom_percent: u32,
+    pub zapper_active: bool,
+    pub on_toggle_reader: Callback<()>,
+    pub on_zoom_out: Callback<()>,
+    pub on_zoom_reset: Callback<()>,
+    pub on_zoom_in: Callback<()>,
+    pub on_toggle_zapper: Callback<()>,
+    pub on_restore_hidden: Callback<()>,
+    pub on_website_settings: Callback<()>,
+    pub on_close: Callback<()>,
+}
+
+pub struct TabOverviewCard {
+    pub title: String,
+    pub domain: String,
+    pub is_active: bool,
+    pub is_private: bool,
+    pub on_select: Callback<()>,
+    pub on_close: Callback<()>,
+}
+
+pub struct TabOverviewPopoverModel {
+    pub tabs: Vec<TabOverviewCard>,
+    pub split_active: bool,
+    pub on_new_tab: Callback<()>,
+    pub on_toggle_split_view: Callback<()>,
+    pub on_close: Callback<()>,
 }
 
 pub struct PrivacyPopoverModel {
@@ -331,15 +379,262 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
     wrap_popover_card(rows, HorizontalAlignment::Right)
 }
 
-pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
-    let engine_text = if model.engine_connected {
-        "CEF 150 · Proprietary H.264/VP9/AV1 · Ungoogled Privacy"
+pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
+    let subtitle = if model.site_host.is_empty() {
+        "Start Page".to_owned()
     } else {
-        "CEF 150 · Initializing Chromium surface..."
+        model.site_host
     };
 
+    let reader_btn = if model.reader_active {
+        accent_action_btn("Hide Reader View", model.on_toggle_reader)
+    } else {
+        action_btn("Show Reader View", model.on_toggle_reader)
+    };
+
+    let zoom_card: View = Border::new()
+        .corner_radius(CornerRadius::uniform(10.0))
+        .background(Brush::from(Color::argb(0x16, 0xFF, 0xFF, 0xFF)))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+        .padding(Thickness::new(10.0, 8.0, 10.0, 8.0))
+        .content(
+            Grid::new()
+                .columns([
+                    GridLength::Star(1.0),
+                    GridLength::Auto,
+                    GridLength::Auto,
+                    GridLength::Auto,
+                ])
+                .column_spacing(6.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((
+                    TextBlock::new()
+                        .text("Page Zoom")
+                        .font_size(12.0)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .grid_column(0),
+                    Button::new()
+                        .width(34.0)
+                        .height(28.0)
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .resource_overrides(zero_padding_overrides())
+                        .on_click(model.on_zoom_out)
+                        .grid_column(1)
+                        .content(TextBlock::new().text("-").font_size(14.0)),
+                    Button::new()
+                        .width(56.0)
+                        .height(28.0)
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .style(ButtonStyle::Subtle)
+                        .resource_overrides(zero_padding_overrides())
+                        .on_click(model.on_zoom_reset)
+                        .grid_column(2)
+                        .content(
+                            TextBlock::new()
+                                .text(format!("{}%", model.zoom_percent))
+                                .font_size(12.0)
+                                .font_weight(FontWeight::SEMI_BOLD),
+                        ),
+                    Button::new()
+                        .width(34.0)
+                        .height(28.0)
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .resource_overrides(zero_padding_overrides())
+                        .on_click(model.on_zoom_in)
+                        .grid_column(3)
+                        .content(TextBlock::new().text("+").font_size(14.0)),
+                )),
+        )
+        .into();
+
+    let zapper_btn = if model.zapper_active {
+        accent_action_btn("Done Hiding Distracting Items", model.on_toggle_zapper)
+    } else {
+        action_btn("Hide Distracting Items", model.on_toggle_zapper)
+    };
+
+    let rows: Vec<View> = vec![
+        popover_header("Page Menu", &subtitle, model.on_close),
+        reader_btn,
+        zoom_card,
+        zapper_btn,
+        action_btn("Restore Hidden Items", model.on_restore_hidden),
+        action_btn("Website Settings...", model.on_website_settings),
+    ];
+
+    wrap_popover_card_with_width(rows, HorizontalAlignment::Left, 340.0)
+}
+
+pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
+    let count = model.tabs.len();
+    let subtitle = if count == 1 {
+        "1 open tab".to_owned()
+    } else {
+        format!("{count} open tabs")
+    };
+
+    let split_label = if model.split_active {
+        "Exit Split View"
+    } else {
+        "Split View"
+    };
+
+    let top_actions: View = Grid::new()
+        .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
+        .column_spacing(8.0)
+        .children((
+            Button::new()
+                .height(30.0)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .style(ButtonStyle::Accent)
+                .on_click(model.on_new_tab)
+                .grid_column(0)
+                .content(TextBlock::new().text("+ New Tab").font_size(12.0)),
+            Button::new()
+                .height(30.0)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .on_click(model.on_toggle_split_view)
+                .grid_column(1)
+                .content(TextBlock::new().text(split_label).font_size(12.0)),
+        ))
+        .into();
+
     let mut rows: Vec<View> = vec![
-        popover_header("Navi Settings", engine_text, model.on_close),
+        popover_header("Tab Overview", &subtitle, model.on_close),
+        top_actions,
+    ];
+
+    let mut iter = model.tabs.into_iter();
+    while let Some(left) = iter.next() {
+        let left_card = tab_overview_card(left, 0);
+        if let Some(right) = iter.next() {
+            let right_card = tab_overview_card(right, 1);
+            rows.push(
+                Grid::new()
+                    .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
+                    .column_spacing(8.0)
+                    .children((left_card, right_card))
+                    .into(),
+            );
+        } else {
+            rows.push(
+                Grid::new()
+                    .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
+                    .column_spacing(8.0)
+                    .children((left_card,))
+                    .into(),
+            );
+        }
+    }
+
+    wrap_popover_card_with_width(rows, HorizontalAlignment::Right, 416.0)
+}
+
+fn tab_overview_card(tab: TabOverviewCard, col: i32) -> View {
+    let (bg, border) = if tab.is_active {
+        (
+            Color::argb(0x36, 0x0A, 0x84, 0xFF),
+            Color::argb(0x88, 0x5A, 0xAD, 0xFF),
+        )
+    } else if tab.is_private {
+        (
+            Color::argb(0x28, 0x5E, 0x45, 0x90),
+            Color::argb(0x44, 0xA8, 0x82, 0xFF),
+        )
+    } else {
+        (
+            Color::argb(0x18, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x2A, 0xFF, 0xFF, 0xFF),
+        )
+    };
+
+    let close_btn = Button::new()
+        .min_width(0.0)
+        .min_height(0.0)
+        .width(26.0)
+        .height(24.0)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_overrides())
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
+        .on_click(tab.on_close)
+        .grid_column(1)
+        .content(
+            PathIcon::new()
+                .data("M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z")
+                .width(12.0)
+                .height(12.0),
+        );
+
+    let header = Grid::new()
+        .columns([GridLength::Star(1.0), GridLength::Auto])
+        .column_spacing(4.0)
+        .children((
+            TextBlock::new()
+                .text(tab.title)
+                .font_size(12.0)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .max_lines(1)
+                .text_trimming(TextTrimming::CharacterEllipsis)
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(0),
+            close_btn,
+        ));
+
+    let domain_label = TextBlock::new()
+        .text(if tab.domain.is_empty() {
+            "Start Page".to_owned()
+        } else {
+            tab.domain
+        })
+        .font_size(10.5)
+        .max_lines(1)
+        .text_trimming(TextTrimming::CharacterEllipsis)
+        .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)));
+
+    Border::new()
+        .corner_radius(CornerRadius::uniform(10.0))
+        .background(Brush::from(bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(border))
+        .padding(Thickness::new(8.0, 6.0, 6.0, 8.0))
+        .grid_column(col)
+        .content(
+            StackPanel::new().spacing(6.0).children((
+                header,
+                Button::new()
+                    .height(42.0)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .horizontal_content_alignment(HorizontalAlignment::Left)
+                    .vertical_content_alignment(VerticalAlignment::Bottom)
+                    .style(ButtonStyle::Subtle)
+                    .resource_overrides(zero_padding_overrides())
+                    .on_click(tab.on_select)
+                    .content(
+                        StackPanel::new()
+                            .orientation(Orientation::Vertical)
+                            .spacing(2.0)
+                            .children((
+                                domain_label,
+                                TextBlock::new()
+                                    .text(if tab.is_active { "Active Tab" } else { "Switch" })
+                                    .font_size(10.0)
+                                    .foreground(Brush::from(Color::rgb(0x64, 0xD2, 0xFF))),
+                            )),
+                    ),
+            )),
+        )
+        .into()
+}
+
+pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
+    let _ = model.engine_connected;
+    let mut rows: Vec<View> = vec![
+        popover_header("Page & Window Menu", "", model.on_close),
         action_btn("New Tab (Ctrl+T)", model.on_new_tab),
         action_btn("Duplicate Active Tab", model.on_duplicate_tab),
         action_btn(
@@ -391,6 +686,10 @@ pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
 }
 
 fn wrap_popover_card(rows: Vec<View>, align: HorizontalAlignment) -> View {
+    wrap_popover_card_with_width(rows, align, 356.0)
+}
+
+fn wrap_popover_card_with_width(rows: Vec<View>, align: HorizontalAlignment, width: f64) -> View {
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
@@ -399,11 +698,15 @@ fn wrap_popover_card(rows: Vec<View>, align: HorizontalAlignment) -> View {
     let scroll = ScrollViewer::new()
         .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-        .max_height(520.0)
-        .content(StackPanel::new().spacing(8.0).keyed_children(keyed));
+        .max_height(580.0)
+        .content(
+            Border::new()
+                .padding(Thickness::new(0.0, 0.0, 4.0, 14.0))
+                .content(StackPanel::new().spacing(8.0).keyed_children(keyed)),
+        );
 
     Border::new()
-        .width(356.0)
+        .width(width)
         .corner_radius(CornerRadius::uniform(14.0))
         .background(Brush::from(Color::argb(0xF0, 0x22, 0x22, 0x27)))
         .border_thickness(Thickness::uniform(1.0))
@@ -416,11 +719,26 @@ fn wrap_popover_card(rows: Vec<View>, align: HorizontalAlignment) -> View {
         .into()
 }
 
+fn zero_padding_overrides() -> ResourceOverrides {
+    ResourceOverrides::new().set(
+        "ButtonPadding",
+        ResourceValue::Thickness(Thickness::uniform(0.0)),
+    )
+}
+
 fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
-    Grid::new()
-        .columns([GridLength::Star(1.0), GridLength::Auto])
-        .children((
-            StackPanel::new().grid_column(0).children((
+    let title_block: View = if subtitle.is_empty() {
+        TextBlock::new()
+            .text(title)
+            .font_size(15.0)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .vertical_alignment(VerticalAlignment::Center)
+            .grid_column(0)
+            .into()
+    } else {
+        StackPanel::new()
+            .grid_column(0)
+            .children((
                 TextBlock::new()
                     .text(title)
                     .font_size(15.0)
@@ -430,7 +748,13 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
                     .font_size(11.0)
                     .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
                     .text_wrapping(TextWrapping::Wrap),
-            )),
+            ))
+            .into()
+    };
+    Grid::new()
+        .columns([GridLength::Star(1.0), GridLength::Auto])
+        .children((
+            title_block,
             Button::new()
                 .min_width(0.0)
                 .min_height(0.0)

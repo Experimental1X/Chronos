@@ -26,7 +26,7 @@ use crate::tabs::{
     CloseTabOutcome, GroupId, TabBarMode, TabGroupColor, TabId, TabManager, ToolbarItemId,
 };
 use crate::ui;
-use crate::ui::popovers::{POPOVER_DRAWER_WIDTH_DIPS, PopoverKind};
+use crate::ui::popovers::PopoverKind;
 use crate::vault;
 use crate::window::{self, NativeWindow, ShortcutAction};
 
@@ -123,6 +123,11 @@ pub enum Message {
     ToggleSplitView,
     SwapSplitPanes,
     ToggleReaderMode,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    ToggleDistractionZapper,
+    RestoreHiddenItems,
     TogglePip,
     GoBack,
     GoForward,
@@ -225,15 +230,13 @@ impl ChronosNaviApp {
         } else {
             0
         };
-        let popover_px = if self.active_popover != PopoverKind::None {
-            (POPOVER_DRAWER_WIDTH_DIPS * scale).round() as i32
-        } else {
-            0
-        };
+        let popover_px = (self.active_popover.drawer_width() * scale).round() as i32;
         let (left_inset_px, right_inset_px) = match self.active_popover {
             PopoverKind::None => (sidebar_px, 0),
-            PopoverKind::PrivacyReport => (sidebar_px + popover_px, 0),
-            PopoverKind::VaultQuick | PopoverKind::ActionsAndCustomize => (sidebar_px, popover_px),
+            PopoverKind::PrivacyReport | PopoverKind::PageMenu => (sidebar_px + popover_px, 0),
+            PopoverKind::VaultQuick
+            | PopoverKind::TabOverview
+            | PopoverKind::ActionsAndCustomize => (sidebar_px, popover_px),
         };
 
         let (total_w, total_h) = if let Some((cw, ch)) = window::host::client_rect_pixels(parent)
@@ -789,11 +792,12 @@ impl Component for ChronosNaviApp {
                 on_reload: context.message(Message::Reload),
                 on_privacy_shield: context
                     .message(Message::TogglePopover(PopoverKind::PrivacyReport)),
+                on_page_menu: context.message(Message::TogglePopover(PopoverKind::PageMenu)),
                 on_address_changed: context.callback(Message::AddressDraftChanged),
                 on_begin_address_edit: context.message(Message::BeginAddressEdit),
                 on_submit: context.message(Message::SubmitAddress),
                 on_share: context.message(Message::TogglePopover(PopoverKind::ActionsAndCustomize)),
-                on_split_view: context.message(Message::ToggleSplitView),
+                on_tab_overview: context.message(Message::TogglePopover(PopoverKind::TabOverview)),
                 on_reader_mode: context.message(Message::ToggleReaderMode),
                 on_pip: context.message(Message::TogglePip),
                 on_vault: context.message(Message::TogglePopover(PopoverKind::VaultQuick)),
@@ -978,6 +982,47 @@ impl Component for ChronosNaviApp {
                 self.sync_viewports(context);
             }
             Message::ToggleReaderMode => self.toggle_reader_mode(),
+            Message::ZoomIn => {
+                let id = self.tabs.active_tab_id();
+                if let Some(tab) = self.tabs.tab_by_id_mut(id) {
+                    tab.zoom_percent = (tab.zoom_percent + 15).min(300);
+                    let pct = tab.zoom_percent;
+                    self.cef.set_zoom_percent(id, pct);
+                }
+            }
+            Message::ZoomOut => {
+                let id = self.tabs.active_tab_id();
+                if let Some(tab) = self.tabs.tab_by_id_mut(id) {
+                    tab.zoom_percent = tab.zoom_percent.saturating_sub(15).max(50);
+                    let pct = tab.zoom_percent;
+                    self.cef.set_zoom_percent(id, pct);
+                }
+            }
+            Message::ZoomReset => {
+                let id = self.tabs.active_tab_id();
+                if let Some(tab) = self.tabs.tab_by_id_mut(id) {
+                    tab.zoom_percent = 100;
+                    self.cef.set_zoom_percent(id, 100);
+                }
+            }
+            Message::ToggleDistractionZapper => {
+                let id = self.tabs.active_tab_id();
+                if let Some(tab) = self.tabs.tab_by_id_mut(id) {
+                    tab.zapper_active = !tab.zapper_active;
+                    let active = tab.zapper_active;
+                    self.cef.set_distraction_zapper(id, active);
+                }
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+            }
+            Message::RestoreHiddenItems => {
+                let id = self.tabs.active_tab_id();
+                if let Some(tab) = self.tabs.tab_by_id_mut(id) {
+                    tab.zapper_active = false;
+                }
+                self.cef.set_distraction_zapper(id, false);
+                self.cef.restore_hidden_items(id);
+            }
             Message::TogglePip => {
                 let id = self.tabs.active_tab_id();
                 if let Some(tab) = self.tabs.tab_by_id_mut(id) {
@@ -1321,6 +1366,51 @@ impl ChronosNaviApp {
                     on_close: context.message(Message::DismissOverlay),
                 })
             }
+            PopoverKind::PageMenu => {
+                let active_tab = self.tabs.active_tab();
+                let host = extract_clean_domain(active_url);
+                ui::popovers::build_page_menu(ui::popovers::PageMenuPopoverModel {
+                    site_host: host,
+                    reader_active: active_tab.is_some_and(|t| t.reader_active),
+                    zoom_percent: active_tab.map_or(100, |t| t.zoom_percent),
+                    zapper_active: active_tab.is_some_and(|t| t.zapper_active),
+                    on_toggle_reader: context.message(Message::ToggleReaderMode),
+                    on_zoom_out: context.message(Message::ZoomOut),
+                    on_zoom_reset: context.message(Message::ZoomReset),
+                    on_zoom_in: context.message(Message::ZoomIn),
+                    on_toggle_zapper: context.message(Message::ToggleDistractionZapper),
+                    on_restore_hidden: context.message(Message::RestoreHiddenItems),
+                    on_website_settings: context
+                        .message(Message::OpenSettings(SettingsPane::Websites)),
+                    on_close: context.message(Message::DismissOverlay),
+                })
+            }
+            PopoverKind::TabOverview => {
+                let active_id = self.tabs.active_tab_id();
+                let cards: Vec<ui::popovers::TabOverviewCard> = self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .map(|t| {
+                        let tid = t.id;
+                        ui::popovers::TabOverviewCard {
+                            title: t.display_title().to_owned(),
+                            domain: extract_clean_domain(&t.url),
+                            is_active: tid == active_id,
+                            is_private: t.is_private,
+                            on_select: context.message(Message::SelectTab(tid)),
+                            on_close: context.message(Message::CloseTab(tid)),
+                        }
+                    })
+                    .collect();
+                ui::popovers::build_tab_overview(ui::popovers::TabOverviewPopoverModel {
+                    tabs: cards,
+                    split_active: self.tabs.split_view().is_some(),
+                    on_new_tab: context.message(Message::NewTab(None)),
+                    on_toggle_split_view: context.message(Message::ToggleSplitView),
+                    on_close: context.message(Message::DismissOverlay),
+                })
+            }
             PopoverKind::VaultQuick => {
                 let origin = vault::normalize_origin(active_url);
                 let matches = self
@@ -1379,7 +1469,7 @@ impl ChronosNaviApp {
                     (ToolbarItemId::Sidebar, "Show Sidebar Button"),
                     (ToolbarItemId::PrivacyShield, "Show Privacy Shield"),
                     (ToolbarItemId::Share, "Show Share Button"),
-                    (ToolbarItemId::SplitView, "Show Tab Overview / Split Button"),
+                    (ToolbarItemId::TabOverview, "Show Tab Overview Button"),
                     (ToolbarItemId::ReaderMode, "Show Reader Mode Button"),
                     (ToolbarItemId::Pip, "Show Picture-in-Picture Button"),
                     (ToolbarItemId::PasswordVault, "Show Passwords Vault Button"),
