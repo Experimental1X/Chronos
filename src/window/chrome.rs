@@ -310,12 +310,8 @@ pub fn hit_test_window_with_layout(
         }
         let mut effective = *layout;
         effective.top_bar_height = input.top_bar_height;
-        let drag_rects = compute_top_bar_drag_rects(
-            &effective,
-            input.client_width,
-            input.is_maximized,
-            metrics,
-        );
+        let drag_rects =
+            compute_top_bar_drag_rects(&effective, input.client_width, input.is_maximized, metrics);
         if drag_rects.iter().any(|r| r.contains(input.x, input.y)) {
             return HitTestRegion::Caption;
         }
