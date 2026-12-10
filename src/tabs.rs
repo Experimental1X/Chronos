@@ -19,12 +19,25 @@ pub enum TabBarMode {
 }
 
 impl TabBarMode {
-    /// Logical DIP height occupied above the Chromium viewport.
-    pub fn top_chrome_height(self) -> f64 {
+    /// Logical DIP height of the top navigation bar row.
+    pub fn top_bar_height(self) -> f64 {
         match self {
-            Self::Separate => 88.0,
+            Self::Separate => 52.0,
             Self::Compact => 58.0,
         }
+    }
+
+    /// Logical DIP height of the floating tab strip row below the top bar.
+    pub fn tab_strip_height(self) -> f64 {
+        match self {
+            Self::Separate => 36.0,
+            Self::Compact => 0.0,
+        }
+    }
+
+    /// Logical DIP height occupied above the Chromium viewport.
+    pub fn top_chrome_height(self) -> f64 {
+        self.top_bar_height() + self.tab_strip_height()
     }
 
     pub fn label(self) -> &'static str {
