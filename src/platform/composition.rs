@@ -70,8 +70,8 @@ impl Easing {
                 if zeta < 1.0 {
                     // Underdamped: the response oscillates around the target.
                     let omega_d = omega * (1.0 - zeta * zeta).sqrt();
-                    let response = (omega_d * t).cos()
-                        + (zeta * omega / omega_d) * (omega_d * t).sin();
+                    let response =
+                        (omega_d * t).cos() + (zeta * omega / omega_d) * (omega_d * t).sin();
                     (1.0 - (-zeta * omega * t).exp() * response).clamp(0.0, 1.0)
                 } else {
                     // Critically damped or overdamped: no overshoot.
@@ -261,7 +261,9 @@ mod tests {
         let animation = Animation::new(Duration::from_millis(100), Easing::Linear);
         let id = context.start_scale(1.0, 2.0, animation, Duration::ZERO);
 
-        let scale = context.scale_at(id, Duration::from_millis(50)).expect("scale");
+        let scale = context
+            .scale_at(id, Duration::from_millis(50))
+            .expect("scale");
         assert!((scale - 1.5).abs() < 1e-6);
     }
 

@@ -115,25 +115,22 @@ pub enum GuardDecision {
 /// The browser only needs the authority for policy decisions, and keeping the
 /// dependency surface small keeps the privacy-relevant code easy to audit.
 pub fn host_of(url: &str) -> Option<&str> {
-    let rest = url
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(url);
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
     let authority = rest.split(['/', '?', '#']).next()?;
-    let authority = authority.rsplit_once('@').map(|(_, host)| host).unwrap_or(authority);
+    let authority = authority
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(authority);
     let host = match authority.rfind(':') {
-        Some(index) if !authority[index + 1..].is_empty()
-            && authority[index + 1..].bytes().all(|b| b.is_ascii_digit()) =>
+        Some(index)
+            if !authority[index + 1..].is_empty()
+                && authority[index + 1..].bytes().all(|b| b.is_ascii_digit()) =>
         {
             &authority[..index]
         }
         _ => authority,
     };
-    if host.is_empty() {
-        None
-    } else {
-        Some(host)
-    }
+    if host.is_empty() { None } else { Some(host) }
 }
 
 /// Evaluates `url` against the interception table.
@@ -190,7 +187,11 @@ mod tests {
     fn icloud_keychain_is_redirected_to_the_local_vault() {
         let decision = evaluate("https://www.icloud.com/keychain");
         match decision {
-            GuardDecision::Redirect { service, action, local_url } => {
+            GuardDecision::Redirect {
+                service,
+                action,
+                local_url,
+            } => {
                 assert_eq!(service, CloudService::Keychain);
                 assert_eq!(action, OfflineAction::OpenLocalVault);
                 assert_eq!(local_url, "safari27://vault");
@@ -223,8 +224,14 @@ mod tests {
 
     #[test]
     fn host_parsing_handles_ports_and_credentials() {
-        assert_eq!(host_of("https://www.icloud.com:443/x"), Some("www.icloud.com"));
-        assert_eq!(host_of("https://user:pw@www.icloud.com"), Some("www.icloud.com"));
+        assert_eq!(
+            host_of("https://www.icloud.com:443/x"),
+            Some("www.icloud.com")
+        );
+        assert_eq!(
+            host_of("https://user:pw@www.icloud.com"),
+            Some("www.icloud.com")
+        );
         assert_eq!(host_of("not a url"), Some("not a url"));
     }
 }

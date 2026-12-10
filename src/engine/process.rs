@@ -128,7 +128,5 @@ impl Drop for EngineProcess {
 /// Phase 1 ships without the engine binary; phase 2 vendors it under
 /// `vendor/vanadium/` and this path resolves to it.
 pub fn default_executable(root: &Path) -> PathBuf {
-    root.join("vendor")
-        .join("vanadium")
-        .join("chrome.exe")
+    root.join("vendor").join("vanadium").join("chrome.exe")
 }

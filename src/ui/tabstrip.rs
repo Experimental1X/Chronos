@@ -6,7 +6,7 @@
 
 use windows_reactor::{Component, View, ViewContext};
 
-use crate::ui::{render, xaml_loader, Actions};
+use crate::ui::{Actions, render, xaml_loader};
 
 /// Identifier of the new tab button.
 pub const NEW_TAB_BUTTON_ID: &str = "TabStripNewTabButton";

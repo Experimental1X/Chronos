@@ -22,7 +22,11 @@ pub mod records;
 pub mod schema;
 pub mod store;
 
+#[allow(unused_imports)]
 pub use crate::vault::crypto::{KdfParams, VaultKey};
+#[allow(unused_imports)]
 pub use crate::vault::error::VaultError;
+#[allow(unused_imports)]
 pub use crate::vault::records::Credential;
+#[allow(unused_imports)]
 pub use crate::vault::store::VaultStore;

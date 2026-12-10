@@ -8,8 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use windows_reactor::{
-    App, Component, ComponentContext, View, ViewContext, WindowBackdrop, WindowTheme,
-    WindowVisuals,
+    App, Component, ComponentContext, View, ViewContext, WindowBackdrop, WindowTheme, WindowVisuals,
 };
 
 use crate::engine;

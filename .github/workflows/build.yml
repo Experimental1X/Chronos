@@ -47,9 +47,18 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --all-features
 
-      - name: Upload binary artifact
+      - name: Package portable release archive
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
+          Copy-Item target/release/safari-winclone.exe dist/stage/
+          Get-ChildItem target/release -Filter *.dll -ErrorAction SilentlyContinue | Copy-Item -Destination dist/stage/
+          Compress-Archive -Path dist/stage/* -DestinationPath dist/chronos-windows-x64.zip -Force
+          Remove-Item -Recurse -Force dist/stage
+
+      - name: Upload portable release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: safari-winclone-windows-x64
-          path: target/release/safari-winclone.exe
-          if-no-files-found: warn
+          name: chronos-windows-x64
+          path: dist/chronos-windows-x64.zip
+          if-no-files-found: error

@@ -206,21 +206,7 @@ where
             None => Key::from(index),
         };
 
-        let mut view = render(child, context, actions);
-
-        if let Some(row) = integer(child, "Grid.Row") {
-            view = view.grid_row(row);
-        }
-        if let Some(column) = integer(child, "Grid.Column") {
-            view = view.grid_column(column);
-        }
-        if let Some(span) = integer(child, "Grid.RowSpan") {
-            view = view.grid_row_span(span);
-        }
-        if let Some(span) = integer(child, "Grid.ColumnSpan") {
-            view = view.grid_column_span(span);
-        }
-
+        let view = render(child, context, actions);
         rendered.push((key, view));
     }
 
@@ -232,7 +218,7 @@ fn is_track_definition(element: &str) -> bool {
     matches!(element, "Grid.RowDefinitions" | "Grid.ColumnDefinitions")
 }
 
-/// Applies the layout attributes shared by every control.
+/// Applies the layout and grid-placement attributes shared by every control.
 fn with_layout<T: LayoutControl>(element: T, node: &UiNode) -> T {
     let mut element = element;
 
@@ -253,6 +239,18 @@ fn with_layout<T: LayoutControl>(element: T, node: &UiNode) -> T {
     }
     if let Some(value) = vertical_alignment(node) {
         element = element.vertical_alignment(value);
+    }
+    if let Some(row) = integer(node, "Grid.Row") {
+        element = element.grid_row(row);
+    }
+    if let Some(column) = integer(node, "Grid.Column") {
+        element = element.grid_column(column);
+    }
+    if let Some(span) = integer(node, "Grid.RowSpan") {
+        element = element.grid_row_span(span);
+    }
+    if let Some(span) = integer(node, "Grid.ColumnSpan") {
+        element = element.grid_column_span(span);
     }
 
     element

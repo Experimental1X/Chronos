@@ -20,5 +20,7 @@ pub mod bindings;
 pub mod process;
 pub mod viewport;
 
+#[allow(unused_imports)]
 pub use bindings::NativeSurface;
+#[allow(unused_imports)]
 pub use viewport::{ViewportState, placeholder_view};

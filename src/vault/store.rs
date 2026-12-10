@@ -55,7 +55,9 @@ impl VaultStore {
     pub fn upsert(&self, credential: &mut Credential) -> Result<i64, VaultError> {
         credential.validate()?;
 
-        let sealed_secret = self.key.seal(credential.password.as_bytes(), credential.aad())?;
+        let sealed_secret = self
+            .key
+            .seal(credential.password.as_bytes(), credential.aad())?;
         let sealed_notes = match &credential.notes {
             Some(notes) => Some(self.key.seal(notes.as_bytes(), credential.aad())?),
             None => None,
@@ -254,10 +256,12 @@ mod tests {
         let other = VaultStore::open_in_memory(VaultKey::random().expect("key")).expect("store");
         // The row is invisible to the other store because it is a different
         // database; the sealed bytes still cannot be forged.
-        assert!(other
-            .get(credential.id.expect("id"))
-            .expect("get")
-            .is_none());
+        assert!(
+            other
+                .get(credential.id.expect("id"))
+                .expect("get")
+                .is_none()
+        );
     }
 
     #[test]

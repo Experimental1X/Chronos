@@ -16,5 +16,7 @@ pub mod backdrop;
 pub mod chrome;
 pub mod host;
 
+#[allow(unused_imports)]
 pub use backdrop::{BackdropKind, apply_backdrop};
+#[allow(unused_imports)]
 pub use host::{NativeWindow, resolve_current_window};

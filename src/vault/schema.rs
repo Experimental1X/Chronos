@@ -70,11 +70,9 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     let current = read_version(conn)?;
     if current > SCHEMA_VERSION {
-        return Err(rusqlite::Error::InvalidParameterName(
-            format!(
-                "vault schema version {current} is newer than this build supports ({SCHEMA_VERSION})"
-            ),
-        ));
+        return Err(rusqlite::Error::InvalidParameterName(format!(
+            "vault schema version {current} is newer than this build supports ({SCHEMA_VERSION})"
+        )));
     }
 
     for (index, statement) in MIGRATIONS.iter().enumerate() {

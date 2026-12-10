@@ -6,7 +6,7 @@
 
 use windows_reactor::{Component, View, ViewContext};
 
-use crate::ui::{render, xaml_loader, Actions};
+use crate::ui::{Actions, render, xaml_loader};
 
 /// Identifier of the sidebar toggle.
 pub const SIDEBAR_BUTTON_ID: &str = "TopBarSidebarButton";
@@ -46,11 +46,7 @@ pub struct TopBarModel {
 }
 
 /// Builds the top bar and binds it to `actions`.
-pub fn build<C, M>(
-    model: &TopBarModel,
-    context: &mut ViewContext<C>,
-    actions: &Actions<M>,
-) -> View
+pub fn build<C, M>(model: &TopBarModel, context: &mut ViewContext<C>, actions: &Actions<M>) -> View
 where
     C: Component<Message = M>,
     M: Clone,

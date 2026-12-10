@@ -58,7 +58,9 @@ impl KdfParams {
     /// panicking, so a corrupted preference file can never lock the user out
     /// of their own vault.
     pub fn as_argon2(&self) -> Params {
-        Params::new(self.memory_kib, self.time_cost, self.parallelism).unwrap_or_default()
+        let output_len = Some(KEY_LEN);
+        let params = Params::new(self.memory_kib, self.time_cost, self.parallelism, output_len);
+        params.unwrap_or_default()
     }
 }
 
@@ -157,13 +159,7 @@ impl VaultKey {
         let body = &sealed[NONCE_LEN..];
 
         cipher
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: body,
-                    aad,
-                },
-            )
+            .decrypt(nonce, Payload { msg: body, aad })
             .map_err(|_| VaultError::Unauthenticated)
     }
 }

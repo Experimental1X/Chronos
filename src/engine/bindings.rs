@@ -39,9 +39,7 @@ pub unsafe fn surface_create(
     height: i32,
     user_data_dir: *const c_char,
 ) -> SurfaceHandle {
-    unsafe {
-        vanadium_surface_create(renderer_process_id, width, height, user_data_dir)
-    }
+    unsafe { vanadium_surface_create(renderer_process_id, width, height, user_data_dir) }
 }
 
 /// Destroys a native surface.
@@ -102,13 +100,7 @@ unsafe extern "C" {
 
     fn vanadium_surface_navigate(surface: SurfaceHandle, url: *const c_char) -> i32;
 
-    fn vanadium_surface_set_bounds(
-        surface: SurfaceHandle,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-    );
+    fn vanadium_surface_set_bounds(surface: SurfaceHandle, x: i32, y: i32, width: i32, height: i32);
 
     fn vanadium_surface_child_hwnd(surface: SurfaceHandle) -> SurfaceHandle;
 }
@@ -223,7 +215,12 @@ impl NativeSurface {
 
         #[cfg(feature = "engine-chromium")]
         let handle = unsafe {
-            self::surface_create(renderer_process_id, width, height, path.as_ptr() as *const c_char)
+            self::surface_create(
+                renderer_process_id,
+                width,
+                height,
+                path.as_ptr() as *const c_char,
+            )
         };
 
         #[cfg(not(feature = "engine-chromium"))]

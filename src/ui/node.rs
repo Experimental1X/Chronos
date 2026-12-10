@@ -83,7 +83,9 @@ impl UiNode {
         if self.id() == Some(id) {
             return Some(self);
         }
-        self.children.iter_mut().find_map(|child| child.find_mut(id))
+        self.children
+            .iter_mut()
+            .find_map(|child| child.find_mut(id))
     }
 }
 
