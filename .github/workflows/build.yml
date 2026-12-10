@@ -123,6 +123,13 @@ jobs:
         with:
           workspaces: . -> target
 
+      - name: Ensure WinAppSDK runtime staging runs on cache restore
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "target/release/Microsoft.WindowsAppRuntime.dll")) {
+            (Get-Item build.rs).LastWriteTimeUtc = [DateTime]::UtcNow
+          }
+
       - name: Build
         run: cargo build --release --all-targets
 
@@ -137,16 +144,28 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
-          Copy-Item target/release/safari-winclone.exe dist/stage/
-          foreach ($pattern in @("*.dll", "*.pri", "*.bin", "*.dat", "*.pak")) {
-            Get-ChildItem target/release -Filter $pattern -ErrorAction SilentlyContinue |
+
+          # Copy CEF 150 (BoCEFwPC proprietary-codec build) runtime files directly from $CEF_DIR
+          # because Cargo split OUT_DIR nests cef-dll-sys one level deeper than expected.
+          foreach ($pattern in @("*.dll", "*.bin", "*.dat", "*.pak")) {
+            Get-ChildItem $env:CEF_DIR -Filter $pattern -File -ErrorAction SilentlyContinue |
               Copy-Item -Destination dist/stage/
           }
           foreach ($extra in @("vk_swiftshader_icd.json", "CREDITS.html")) {
-            $path = Join-Path "target/release" $extra
+            $path = Join-Path $env:CEF_DIR $extra
             if (Test-Path $path) {
               Copy-Item $path dist/stage/
             }
+          }
+          if (Test-Path (Join-Path $env:CEF_DIR "locales")) {
+            Copy-Item -Recurse -Force (Join-Path $env:CEF_DIR "locales") dist/stage/locales
+          }
+
+          # Copy safari-winclone.exe and self-contained Windows App SDK runtime assets staged by build.rs.
+          Copy-Item target/release/safari-winclone.exe dist/stage/
+          foreach ($pattern in @("*.dll", "*.pri", "*.bin", "*.dat", "*.pak")) {
+            Get-ChildItem target/release -Filter $pattern -File -ErrorAction SilentlyContinue |
+              Copy-Item -Destination dist/stage/
           }
           Get-ChildItem target/release -Directory | Where-Object {
             $_.Name -notin @('build', 'deps', 'examples', 'incremental', '.fingerprint')
@@ -168,12 +187,14 @@ jobs:
             "resources.pri"
           )) {
             if (-not (Test-Path (Join-Path "dist/stage" $required))) {
-              throw "Missing required portable runtime entry in dist/stage: $required"
+              $top = (Get-ChildItem dist/stage | Select-Object -ExpandProperty Name) -join ", "
+              throw "Missing required portable runtime entry in dist/stage: $required (present: $top)"
             }
           }
 
+          $exePath = (Resolve-Path "dist/stage/safari-winclone.exe").Path
           $manifestOut = Join-Path $env:RUNNER_TEMP "embedded.manifest"
-          & mt.exe "-inputresource:dist/stage/safari-winclone.exe;#1" "-out:$manifestOut"
+          & mt.exe "-inputresource:$exePath;#1" "-out:$manifestOut"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $manifestOut)) {
             throw "Failed to extract embedded Win32 manifest from safari-winclone.exe"
           }
@@ -181,8 +202,9 @@ jobs:
           if ($manifestXml -notmatch 'windows-reactor-self-contained' -or $manifestXml -notmatch 'activatableClass') {
             throw "Embedded manifest missing windows-reactor self-contained / reg-free WinRT entries"
           }
+          $activatableCount = ([regex]::Matches($manifestXml, 'activatableClass')).Count
           Remove-Item -Force $manifestOut
-          Write-Host "Verified embedded reg-free WinRT manifest ($($manifestXml.Length) chars)"
+          Write-Host "Verified embedded reg-free WinRT manifest ($activatableCount activatableClass entries, $($manifestXml.Length) chars)"
 
           $stagedFiles = (Get-ChildItem dist/stage -Recurse -File).Count
           $stagedMb = [math]::Round(((Get-ChildItem dist/stage -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 2)
