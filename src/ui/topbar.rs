@@ -26,10 +26,9 @@ pub const ADDRESS_FIELD_ID: &str = "TopBarAddressText";
 const TEMPLATE: &str = include_str!("xaml/TopBar.xaml");
 
 /// Toolbar icon button dimensions sized to clear WinUI 3's default `ButtonPadding`
-/// (11, 5, 11, 6) cleanly while keeping `FontIcon` glyphs at 14 DIPs unclipped.
+/// (11, 5, 11, 6) cleanly while keeping `FontIcon` glyphs completely unclipped.
 const TOOLBAR_BTN_W: f64 = 40.0;
 const TOOLBAR_BTN_H: f64 = 30.0;
-const TOOLBAR_ICON_SIZE: f64 = 14.0;
 
 /// Tab representation displayed inline when [`TabBarMode::Compact`] is active.
 #[derive(Debug, Clone)]
@@ -95,7 +94,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
         left_items.push(accent_glyph_button(
             "\u{E8A0}",
-            TOOLBAR_ICON_SIZE,
             TOOLBAR_BTN_W,
             TOOLBAR_BTN_H,
             true,
@@ -105,7 +103,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     left_items.push(glyph_button(
         "\u{E72B}",
-        TOOLBAR_ICON_SIZE,
         TOOLBAR_BTN_W,
         TOOLBAR_BTN_H,
         model.can_go_back,
@@ -113,7 +110,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     ));
     left_items.push(glyph_button(
         "\u{E72A}",
-        TOOLBAR_ICON_SIZE,
         TOOLBAR_BTN_W,
         TOOLBAR_BTN_H,
         model.can_go_forward,
@@ -125,7 +121,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         } else {
             "\u{E72C}"
         },
-        TOOLBAR_ICON_SIZE,
         TOOLBAR_BTN_W,
         TOOLBAR_BTN_H,
         true,
@@ -175,7 +170,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     if model.toolbar.is_visible(ToolbarItemId::SplitView) {
         right_items.push(accent_glyph_button(
             "\u{E89A}",
-            TOOLBAR_ICON_SIZE,
             TOOLBAR_BTN_W,
             TOOLBAR_BTN_H,
             true,
@@ -186,7 +180,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     if model.toolbar.is_visible(ToolbarItemId::ReaderMode) {
         right_items.push(accent_glyph_button(
             "\u{E736}",
-            TOOLBAR_ICON_SIZE,
             TOOLBAR_BTN_W,
             TOOLBAR_BTN_H,
             true,
@@ -197,7 +190,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     if model.toolbar.is_visible(ToolbarItemId::Pip) {
         right_items.push(accent_glyph_button(
             "\u{E8A7}",
-            TOOLBAR_ICON_SIZE,
             TOOLBAR_BTN_W,
             TOOLBAR_BTN_H,
             true,
@@ -212,7 +204,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             } else {
                 "\u{E72E}"
             },
-            TOOLBAR_ICON_SIZE,
             TOOLBAR_BTN_W,
             TOOLBAR_BTN_H,
             true,
@@ -226,7 +217,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         } else {
             "\u{E712}"
         },
-        TOOLBAR_ICON_SIZE,
         TOOLBAR_BTN_W,
         TOOLBAR_BTN_H,
         true,
@@ -327,9 +317,9 @@ fn build_address_pill(
         .on_text_changed(on_address_changed)
         .grid_column(1);
 
-    let go_button = compact_button(38.0, 28.0, true, on_submit.clone())
+    let go_button = compact_button(40.0, 28.0, true, on_submit.clone())
         .grid_column(2)
-        .content(sized_icon("\u{E72A}", 12.0, 14.0));
+        .content(centered_icon("\u{E72A}"));
 
     let leading: View = if model.is_private {
         StackPanel::new()
@@ -338,7 +328,7 @@ fn build_address_pill(
             .vertical_alignment(VerticalAlignment::Center)
             .grid_column(0)
             .children((
-                FontIcon::new().glyph(glyph).font_size(13.0),
+                centered_icon(glyph),
                 Border::new()
                     .corner_radius(CornerRadius::uniform(6.0))
                     .background(Brush::from(Color::argb(0x66, 0x8E, 0x62, 0xFF)))
@@ -354,7 +344,6 @@ fn build_address_pill(
     } else {
         FontIcon::new()
             .glyph(glyph)
-            .font_size(13.0)
             .vertical_alignment(VerticalAlignment::Center)
             .grid_column(0)
             .into()
@@ -419,7 +408,6 @@ fn build_compact_strip(
                 } else {
                     "\u{E774}"
                 })
-                .font_size(12.0)
                 .into()
         };
 
@@ -441,8 +429,8 @@ fn build_compact_strip(
                     .children((dot_view, label)),
             );
 
-        let close_btn = compact_button(36.0, 26.0, true, tab.on_close)
-            .content(sized_icon("\u{E711}", 10.0, 12.0));
+        let close_btn = compact_button(38.0, 26.0, true, tab.on_close)
+            .content(centered_icon("\u{E711}"));
 
         let pill = Border::new()
             .height(32.0)
@@ -462,7 +450,7 @@ fn build_compact_strip(
         children.push((Key::from(format!("tab-{}", tab.id)), pill.into()));
     }
 
-    let add_btn = glyph_button("\u{E710}", 13.0, 38.0, 28.0, true, on_new_tab);
+    let add_btn = glyph_button("\u{E710}", 40.0, 28.0, true, on_new_tab);
     children.push((Key::from("compact-add"), add_btn));
 
     StackPanel::new()
@@ -482,7 +470,7 @@ fn privacy_shield_button(blocked: u64, active: bool, on_click: Callback<()>) -> 
             .spacing(4.0)
             .vertical_alignment(VerticalAlignment::Center)
             .children((
-                sized_icon("\u{EA18}", TOOLBAR_ICON_SIZE, 16.0),
+                centered_icon("\u{EA18}"),
                 TextBlock::new()
                     .text(blocked.to_string())
                     .font_size(11.0)
@@ -491,7 +479,7 @@ fn privacy_shield_button(blocked: u64, active: bool, on_click: Callback<()>) -> 
             ))
             .into()
     } else {
-        sized_icon("\u{EA18}", TOOLBAR_ICON_SIZE, 16.0).into()
+        centered_icon("\u{EA18}").into()
     };
 
     let width = if blocked > 0 { 60.0 } else { TOOLBAR_BTN_W };
@@ -531,12 +519,9 @@ fn brand_badge(is_private: bool) -> View {
         .into()
 }
 
-fn sized_icon(glyph: &str, font_size: f64, box_size: f64) -> FontIcon {
+fn centered_icon(glyph: &str) -> FontIcon {
     FontIcon::new()
         .glyph(glyph)
-        .font_size(font_size)
-        .width(box_size)
-        .height(box_size)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
 }
@@ -561,20 +546,18 @@ fn compact_button(width: f64, height: f64, enabled: bool, on_click: Callback<()>
 
 fn glyph_button(
     glyph: &str,
-    font_size: f64,
     width: f64,
     height: f64,
     enabled: bool,
     on_click: Callback<()>,
 ) -> View {
     compact_button(width, height, enabled, on_click)
-        .content(sized_icon(glyph, font_size, 16.0))
+        .content(centered_icon(glyph))
         .into()
 }
 
 fn accent_glyph_button(
     glyph: &str,
-    font_size: f64,
     width: f64,
     height: f64,
     enabled: bool,
@@ -582,14 +565,14 @@ fn accent_glyph_button(
     on_click: Callback<()>,
 ) -> View {
     let view: View = compact_button(width, height, enabled, on_click)
-        .content(sized_icon(glyph, font_size, 16.0))
+        .content(centered_icon(glyph))
         .into();
     wrap_active_tint(view, active)
 }
 
 fn caption_glyph_button(glyph: &str, is_close: bool, on_click: Callback<()>) -> View {
     let btn: View = compact_button(40.0, TOOLBAR_BTN_H, true, on_click)
-        .content(sized_icon(glyph, 12.0, 14.0))
+        .content(centered_icon(glyph))
         .into();
     if !is_close {
         return btn;

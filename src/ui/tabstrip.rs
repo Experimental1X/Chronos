@@ -82,8 +82,8 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
         strip_children.push((Key::from(format!("tab-{}", tab.id)), build_tab_pill(tab)));
     }
 
-    let add_icon = sized_icon("\u{E710}", 13.0, 14.0);
-    let new_tab_btn = zero_pad_button(38.0, 28.0, callbacks.on_new_tab)
+    let add_icon = centered_icon("\u{E710}");
+    let new_tab_btn = zero_pad_button(40.0, 28.0, callbacks.on_new_tab)
         .vertical_alignment(VerticalAlignment::Center)
         .content(add_icon);
     strip_children.push((Key::from("add-tab"), new_tab_btn.into()));
@@ -218,7 +218,7 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
             .vertical_alignment(VerticalAlignment::Center)
             .into()
     } else {
-        sized_icon(icon, 13.0, 14.0).into()
+        centered_icon(icon).into()
     };
 
     let title = if tab.title.trim().is_empty() {
@@ -276,8 +276,8 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
                 .keyed_children(label_parts),
         );
 
-    let close_btn = zero_pad_button(36.0, 26.0, tab.on_close.clone())
-        .content(sized_icon("\u{E711}", 10.0, 12.0));
+    let close_btn =
+        zero_pad_button(38.0, 26.0, tab.on_close.clone()).content(centered_icon("\u{E711}"));
 
     let bg = if tab.is_active {
         Color::argb(0x2A, 0xFF, 0xFF, 0xFF)
@@ -308,12 +308,9 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
         .into()
 }
 
-fn sized_icon(glyph: &str, font_size: f64, box_size: f64) -> FontIcon {
+fn centered_icon(glyph: &str) -> FontIcon {
     FontIcon::new()
         .glyph(glyph)
-        .font_size(font_size)
-        .width(box_size)
-        .height(box_size)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
 }

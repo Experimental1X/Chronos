@@ -433,14 +433,14 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
             Button::new()
                 .min_width(0.0)
                 .min_height(0.0)
-                .width(36.0)
+                .width(40.0)
                 .height(28.0)
                 .style(ButtonStyle::Subtle)
                 .horizontal_content_alignment(HorizontalAlignment::Center)
                 .vertical_content_alignment(VerticalAlignment::Center)
                 .grid_column(1)
                 .on_click(on_close)
-                .content(FontIcon::new().glyph("\u{E711}").font_size(12.0)),
+                .content(FontIcon::new().glyph("\u{E711}")),
         ))
         .into()
 }
