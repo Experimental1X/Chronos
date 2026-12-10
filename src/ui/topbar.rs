@@ -123,11 +123,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .content(TextBlock::new().text("→").font_size(12.0));
 
     let address_grid = Grid::new()
-        .columns([
-            GridLength::Auto,
-            GridLength::Star(1.0),
-            GridLength::Auto,
-        ])
+        .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
         .column_spacing(6.0)
         .key_accelerators(KeyAccelerators::new([KeyAccelerator::new(
             AcceleratorKey::Enter,
@@ -179,11 +175,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
 
     Grid::new()
         .height(52.0)
-        .columns([
-            GridLength::Auto,
-            GridLength::Star(1.0),
-            GridLength::Auto,
-        ])
+        .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
         .background(Brush::from(Color::argb(0, 0, 0, 0)))
         .grid_row(0)
         .children((left_controls, address_pill, right_controls))

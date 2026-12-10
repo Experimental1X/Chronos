@@ -489,7 +489,11 @@ mod imp {
         let _ = api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
         let args = args::Args::new();
         let mut app = ChronosCefApp::new(None);
-        let code = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
+        let code = execute_process(
+            Some(args.as_main_args()),
+            Some(&mut app),
+            std::ptr::null_mut(),
+        );
         if code >= 0 { Some(code) } else { None }
     }
 

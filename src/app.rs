@@ -587,8 +587,8 @@ impl Component for SafariApp {
             }
             Message::WindowResized(size) => {
                 self.window_size = size;
-                let chrome_height = chrome::SAFARI_METRICS.top_bar_height
-                    + chrome::SAFARI_METRICS.tab_strip_height;
+                let chrome_height =
+                    chrome::SAFARI_METRICS.top_bar_height + chrome::SAFARI_METRICS.tab_strip_height;
                 self.viewport_size_dips =
                     Some((size.width, (size.height - chrome_height).max(0.0)));
                 self.sync_viewport();
