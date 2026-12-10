@@ -1,11 +1,17 @@
-//! Resolution, claiming, positioning, and keyboard hooks for native Win32 HWNDs.
+//! Resolution, claiming, borderless `WM_NCHITTEST` chrome subclassing,
+//! positioning, and keyboard hooks for native Win32 HWNDs.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use crate::window::backdrop::{BackdropKind, apply_liquid_glass_frame};
+use crate::window::chrome::{CHRONOS_METRICS, HitTestInput, hit_test_window};
+
 /// `GW_OWNER`.
 const GW_OWNER: u32 = 4;
+/// `GWLP_WNDPROC`.
+const GWLP_WNDPROC: i32 = -4;
 /// `GWL_STYLE`.
 const GWL_STYLE: i32 = -16;
 /// `WS_CLIPCHILDREN`.
@@ -20,18 +26,36 @@ const SWP_NOMOVE: u32 = 0x0002;
 const SWP_NOZORDER: u32 = 0x0004;
 /// `SWP_NOACTIVATE`.
 const SWP_NOACTIVATE: u32 = 0x0010;
+/// `SWP_FRAMECHANGED`.
+const SWP_FRAMECHANGED: u32 = 0x0020;
 /// `SWP_SHOWWINDOW`.
 const SWP_SHOWWINDOW: u32 = 0x0040;
 /// `SW_HIDE`.
 const SW_HIDE: i32 = 0;
+/// `SW_MAXIMIZE`.
+const SW_MAXIMIZE: i32 = 3;
 /// `SW_SHOW`.
 const SW_SHOW: i32 = 5;
+/// `SW_MINIMIZE`.
+const SW_MINIMIZE: i32 = 6;
+/// `SW_RESTORE`.
+const SW_RESTORE: i32 = 9;
 /// `RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN`.
 const RDW_REFRESH_CHILD: u32 = 0x0181;
 /// `HWND_TOP`.
 const HWND_TOP: *mut core::ffi::c_void = core::ptr::null_mut();
 /// `HWND_BOTTOM`.
 const HWND_BOTTOM: *mut core::ffi::c_void = 1usize as *mut core::ffi::c_void;
+
+const WM_CLOSE: u32 = 0x0010;
+const WM_GETMINMAXINFO: u32 = 0x0024;
+const WM_NCDESTROY: u32 = 0x0082;
+const WM_NCCALCSIZE: u32 = 0x0083;
+const WM_NCHITTEST: u32 = 0x0084;
+const HTTRANSPARENT: isize = -1;
+const SM_CXSIZEFRAME: i32 = 32;
+const SM_CYSIZEFRAME: i32 = 33;
+const SM_CXPADDEDBORDER: i32 = 92;
 
 const WH_KEYBOARD: i32 = 2;
 const VK_TAB: u32 = 0x09;
@@ -40,6 +64,9 @@ const VK_CONTROL: i32 = 0x11;
 const VK_MENU: i32 = 0x12;
 const VK_F5: u32 = 0x74;
 const VK_OEM_COMMA: u32 = 0xBC;
+
+const MIN_WINDOW_WIDTH_DIPS: f64 = 720.0;
+const MIN_WINDOW_HEIGHT_DIPS: f64 = 480.0;
 
 static CLAIMED_WINDOWS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
@@ -87,6 +114,27 @@ struct WinRect {
     top: i32,
     right: i32,
     bottom: i32,
+}
+
+#[repr(C)]
+struct WinPoint {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+struct NcCalcSizeParams {
+    rgrc: [WinRect; 3],
+    lppos: *mut core::ffi::c_void,
+}
+
+#[repr(C)]
+struct MinMaxInfo {
+    pt_reserved: WinPoint,
+    pt_max_size: WinPoint,
+    pt_max_position: WinPoint,
+    pt_min_track_size: WinPoint,
+    pt_max_track_size: WinPoint,
 }
 
 /// A native window handle.
@@ -143,15 +191,31 @@ unsafe extern "system" {
     fn GetWindowThreadProcessId(window: *mut core::ffi::c_void, process_id: *mut u32) -> u32;
     fn IsWindow(window: *mut core::ffi::c_void) -> i32;
     fn IsWindowVisible(window: *mut core::ffi::c_void) -> i32;
+    fn IsZoomed(window: *mut core::ffi::c_void) -> i32;
     fn GetWindow(window: *mut core::ffi::c_void, cmd: u32) -> *mut core::ffi::c_void;
     fn GetParent(window: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
     fn GetClassNameW(window: *mut core::ffi::c_void, class_name: *mut u16, max_count: i32) -> i32;
     fn GetWindowTextW(window: *mut core::ffi::c_void, text: *mut u16, max_count: i32) -> i32;
     fn SetWindowTextW(window: *mut core::ffi::c_void, text: *const u16) -> i32;
     fn GetClientRect(window: *mut core::ffi::c_void, rect: *mut WinRect) -> i32;
+    fn ScreenToClient(window: *mut core::ffi::c_void, point: *mut WinPoint) -> i32;
     fn GetDpiForWindow(window: *mut core::ffi::c_void) -> u32;
+    fn GetSystemMetrics(index: i32) -> i32;
     fn GetWindowLongPtrW(window: *mut core::ffi::c_void, index: i32) -> isize;
     fn SetWindowLongPtrW(window: *mut core::ffi::c_void, index: i32, new_long: isize) -> isize;
+    fn CallWindowProcW(
+        prev_wnd_func: isize,
+        hwnd: *mut core::ffi::c_void,
+        msg: u32,
+        w_param: usize,
+        l_param: isize,
+    ) -> isize;
+    fn PostMessageW(
+        hwnd: *mut core::ffi::c_void,
+        msg: u32,
+        w_param: usize,
+        l_param: isize,
+    ) -> i32;
     fn SetWindowPos(
         window: *mut core::ffi::c_void,
         insert_after: *mut core::ffi::c_void,
@@ -387,6 +451,7 @@ pub fn claim_matching_window(required_title: &str) -> Option<NativeWindow> {
 
 /// Releases a previously claimed top-level HWND when a window closes.
 pub fn release_window(window: NativeWindow) {
+    uninstall_borderless_chrome(window);
     uninstall_window_shortcut_hook(window);
     if let Ok(mut claimed) = CLAIMED_WINDOWS.lock() {
         claimed.retain(|&raw| raw != window.as_isize());
@@ -435,6 +500,55 @@ pub fn set_window_title(window: NativeWindow, title: &str) {
     // SAFETY: `window` is checked non-null and `wide` is NUL-terminated UTF-16.
     unsafe {
         SetWindowTextW(window.as_raw(), wide.as_ptr());
+    }
+}
+
+/// Minimizes a top-level window.
+pub fn minimize_window(window: NativeWindow) {
+    if !window.is_valid() {
+        return;
+    }
+    // SAFETY: `window` is validated non-null.
+    unsafe {
+        ShowWindowAsync(window.as_raw(), SW_MINIMIZE);
+    }
+}
+
+/// Returns whether a top-level window is currently maximized.
+pub fn is_window_maximized(window: NativeWindow) -> bool {
+    if !window.is_valid() {
+        return false;
+    }
+    // SAFETY: `IsZoomed` safely inspects a valid HWND.
+    unsafe { IsZoomed(window.as_raw()) != 0 }
+}
+
+/// Toggles between maximized and restored states, returning the new maximized state.
+pub fn toggle_maximize_window(window: NativeWindow) -> bool {
+    if !window.is_valid() {
+        return false;
+    }
+    let currently_max = is_window_maximized(window);
+    let cmd = if currently_max {
+        SW_RESTORE
+    } else {
+        SW_MAXIMIZE
+    };
+    // SAFETY: `window` is validated non-null.
+    unsafe {
+        ShowWindowAsync(window.as_raw(), cmd);
+    }
+    !currently_max
+}
+
+/// Requests that Windows close a top-level window cleanly via `WM_CLOSE`.
+pub fn close_window(window: NativeWindow) {
+    if !window.is_valid() {
+        return;
+    }
+    // SAFETY: posting `WM_CLOSE` to a valid HWND initiates standard teardown.
+    unsafe {
+        PostMessageW(window.as_raw(), WM_CLOSE, 0, 0);
     }
 }
 
@@ -619,6 +733,318 @@ pub fn set_child_visible(window: NativeWindow, visible: bool) {
     }
 }
 
+struct BorderlessSubclass {
+    prev_proc: isize,
+    top_bar_height_dips: f64,
+    bridge_hwnd: isize,
+}
+
+struct BridgeSubclass {
+    prev_proc: isize,
+    parent_hwnd: isize,
+}
+
+thread_local! {
+    static BORDERLESS_SUBCLASSES: RefCell<HashMap<isize, BorderlessSubclass>> =
+        RefCell::new(HashMap::new());
+    static BRIDGE_SUBCLASSES: RefCell<HashMap<isize, BridgeSubclass>> =
+        RefCell::new(HashMap::new());
+}
+
+struct BridgeSearch {
+    parent: *mut core::ffi::c_void,
+    found: *mut core::ffi::c_void,
+}
+
+unsafe extern "system" fn find_bridge_callback(
+    window: *mut core::ffi::c_void,
+    parameter: isize,
+) -> i32 {
+    // SAFETY: `parameter` points to a live `BridgeSearch` on the caller's stack.
+    let state = unsafe { &mut *(parameter as *mut BridgeSearch) };
+    if unsafe { GetParent(window) } != state.parent {
+        return 1;
+    }
+    let class_name = window_class_name(window);
+    if class_name.contains("DesktopChildSiteBridge") {
+        state.found = window;
+        return 0;
+    }
+    1
+}
+
+/// Installs borderless custom title bar framing (`WM_NCCALCSIZE`, `WM_NCHITTEST`,
+/// `WM_GETMINMAXINFO`), Windows 11 rounded corners, and DWM Liquid Glass sheet
+/// extension on `window`.
+pub fn install_borderless_chrome(window: NativeWindow, top_bar_height_dips: f64) {
+    if !window.is_valid() {
+        return;
+    }
+
+    let key = window.as_isize();
+    let already_installed = BORDERLESS_SUBCLASSES.with(|cell| cell.borrow().contains_key(&key));
+    if already_installed {
+        update_borderless_chrome_height(window, top_bar_height_dips);
+        return;
+    }
+
+    let mut search = BridgeSearch {
+        parent: window.as_raw(),
+        found: std::ptr::null_mut(),
+    };
+    // SAFETY: synchronous child enumeration with `search` live on stack.
+    unsafe {
+        EnumChildWindows(
+            window.as_raw(),
+            Some(find_bridge_callback),
+            (&raw mut search) as isize,
+        );
+    }
+
+    let bridge_key = if !search.found.is_null() {
+        let bk = search.found as isize;
+        let bridge_proc = bridge_nchittest_wndproc as *const () as usize as isize;
+        // SAFETY: subclassing WinUI's direct bridge child HWND on the UI thread.
+        let prev = unsafe { SetWindowLongPtrW(search.found, GWLP_WNDPROC, bridge_proc) };
+        if prev != 0 {
+            BRIDGE_SUBCLASSES.with(|cell| {
+                cell.borrow_mut().insert(
+                    bk,
+                    BridgeSubclass {
+                        prev_proc: prev,
+                        parent_hwnd: key,
+                    },
+                );
+            });
+            bk
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+
+    let main_proc = borderless_wndproc as *const () as usize as isize;
+    // SAFETY: subclassing the top-level WinUI HWND on its owning UI thread.
+    let prev_proc = unsafe { SetWindowLongPtrW(window.as_raw(), GWLP_WNDPROC, main_proc) };
+    if prev_proc != 0 {
+        BORDERLESS_SUBCLASSES.with(|cell| {
+            cell.borrow_mut().insert(
+                key,
+                BorderlessSubclass {
+                    prev_proc,
+                    top_bar_height_dips,
+                    bridge_hwnd: bridge_key,
+                },
+            );
+        });
+    }
+
+    let _ = apply_liquid_glass_frame(window, BackdropKind::MicaAlt);
+
+    // SAFETY: `SWP_FRAMECHANGED` triggers `WM_NCCALCSIZE` immediately so the
+    // standard Win32 title bar disappears on the first frame.
+    unsafe {
+        SetWindowPos(
+            window.as_raw(),
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// Updates the top bar DIP height used by the borderless `WM_NCHITTEST` subclass
+/// (e.g. when toggling between Separate 52 DIP and Compact 58 DIP modes).
+pub fn update_borderless_chrome_height(window: NativeWindow, top_bar_height_dips: f64) {
+    if !window.is_valid() {
+        return;
+    }
+    BORDERLESS_SUBCLASSES.with(|cell| {
+        if let Some(entry) = cell.borrow_mut().get_mut(&window.as_isize()) {
+            entry.top_bar_height_dips = top_bar_height_dips;
+        }
+    });
+}
+
+/// Restores original Win32 window procedures when a borderless window closes.
+pub fn uninstall_borderless_chrome(window: NativeWindow) {
+    if !window.is_valid() {
+        return;
+    }
+    let key = window.as_isize();
+    let removed = BORDERLESS_SUBCLASSES.with(|cell| cell.borrow_mut().remove(&key));
+    if let Some(entry) = removed {
+        if entry.bridge_hwnd != 0 {
+            let bridge_removed =
+                BRIDGE_SUBCLASSES.with(|cell| cell.borrow_mut().remove(&entry.bridge_hwnd));
+            if let Some(b) = bridge_removed {
+                let b_raw = entry.bridge_hwnd as *mut core::ffi::c_void;
+                // SAFETY: restoring previous WNDPROC while HWND is still valid.
+                if unsafe { IsWindow(b_raw) } != 0 {
+                    unsafe {
+                        SetWindowLongPtrW(b_raw, GWLP_WNDPROC, b.prev_proc);
+                    }
+                }
+            }
+        }
+        // SAFETY: restoring previous WNDPROC while HWND is still valid.
+        if unsafe { IsWindow(window.as_raw()) } != 0 {
+            unsafe {
+                SetWindowLongPtrW(window.as_raw(), GWLP_WNDPROC, entry.prev_proc);
+            }
+        }
+    }
+}
+
+fn evaluate_nchittest_for_parent(
+    parent_hwnd: *mut core::ffi::c_void,
+    l_param: isize,
+    top_bar_height_dips: f64,
+) -> crate::window::chrome::HitTestRegion {
+    let screen_x = (l_param as i32) as i16 as i32;
+    let screen_y = ((l_param >> 16) as i32) as i16 as i32;
+    let mut pt = WinPoint {
+        x: screen_x,
+        y: screen_y,
+    };
+    let mut rect = WinRect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `parent_hwnd` is the active window receiving `WM_NCHITTEST`.
+    let (ok_pt, ok_rect, is_max) = unsafe {
+        (
+            ScreenToClient(parent_hwnd, &raw mut pt) != 0,
+            GetClientRect(parent_hwnd, &raw mut rect) != 0,
+            IsZoomed(parent_hwnd) != 0,
+        )
+    };
+    if !ok_pt || !ok_rect {
+        return crate::window::chrome::HitTestRegion::Client;
+    }
+
+    // SAFETY: `parent_hwnd` is valid during window message dispatch.
+    let scale = window_scale_factor(unsafe { NativeWindow::from_raw(parent_hwnd) }).max(1.0);
+    let input = HitTestInput {
+        x: f64::from(pt.x) / scale,
+        y: f64::from(pt.y) / scale,
+        client_width: f64::from(rect.right - rect.left) / scale,
+        client_height: f64::from(rect.bottom - rect.top) / scale,
+        top_bar_height: top_bar_height_dips,
+        is_maximized: is_max,
+    };
+    hit_test_window(input, &CHRONOS_METRICS)
+}
+
+unsafe extern "system" fn borderless_wndproc(
+    hwnd: *mut core::ffi::c_void,
+    msg: u32,
+    w_param: usize,
+    l_param: isize,
+) -> isize {
+    let key = hwnd as isize;
+    let entry = BORDERLESS_SUBCLASSES.with(|cell| {
+        cell.borrow()
+            .get(&key)
+            .map(|e| (e.prev_proc, e.top_bar_height_dips))
+    });
+    let Some((prev_proc, top_bar_h)) = entry else {
+        return 0;
+    };
+
+    match msg {
+        WM_NCCALCSIZE if w_param != 0 => {
+            // SAFETY: when `w_param != 0`, `l_param` points to `NCCALCSIZE_PARAMS`.
+            if unsafe { IsZoomed(hwnd) } != 0 {
+                let params = unsafe { &mut *(l_param as *mut NcCalcSizeParams) };
+                let pad = unsafe { GetSystemMetrics(SM_CXPADDEDBORDER) };
+                let inset_x = unsafe { GetSystemMetrics(SM_CXSIZEFRAME) } + pad;
+                let inset_y = unsafe { GetSystemMetrics(SM_CYSIZEFRAME) } + pad;
+                params.rgrc[0].left += inset_x;
+                params.rgrc[0].top += inset_y;
+                params.rgrc[0].right -= inset_x;
+                params.rgrc[0].bottom -= inset_y;
+            }
+            return 0;
+        }
+        WM_NCHITTEST => {
+            let region = evaluate_nchittest_for_parent(hwnd, l_param, top_bar_h);
+            if region.is_non_client_passthrough() {
+                return region.to_win32_ht();
+            }
+        }
+        WM_GETMINMAXINFO => {
+            // SAFETY: `l_param` points to a valid `MINMAXINFO` struct for this message.
+            let mmi = unsafe { &mut *(l_param as *mut MinMaxInfo) };
+            let scale = window_scale_factor(unsafe { NativeWindow::from_raw(hwnd) }).max(1.0);
+            mmi.pt_min_track_size.x = (MIN_WINDOW_WIDTH_DIPS * scale).round() as i32;
+            mmi.pt_min_track_size.y = (MIN_WINDOW_HEIGHT_DIPS * scale).round() as i32;
+            return 0;
+        }
+        WM_NCDESTROY => {
+            BORDERLESS_SUBCLASSES.with(|cell| {
+                cell.borrow_mut().remove(&key);
+            });
+            // SAFETY: restore original WNDPROC before final destruction.
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev_proc);
+            }
+        }
+        _ => {}
+    }
+
+    // SAFETY: forwarding unhandled messages to the original WinUI WNDPROC.
+    unsafe { CallWindowProcW(prev_proc, hwnd, msg, w_param, l_param) }
+}
+
+unsafe extern "system" fn bridge_nchittest_wndproc(
+    hwnd: *mut core::ffi::c_void,
+    msg: u32,
+    w_param: usize,
+    l_param: isize,
+) -> isize {
+    let key = hwnd as isize;
+    let entry = BRIDGE_SUBCLASSES.with(|cell| {
+        cell.borrow()
+            .get(&key)
+            .map(|e| (e.prev_proc, e.parent_hwnd))
+    });
+    let Some((prev_proc, parent_key)) = entry else {
+        return 0;
+    };
+
+    if msg == WM_NCHITTEST {
+        let top_bar_h = BORDERLESS_SUBCLASSES.with(|cell| {
+            cell.borrow()
+                .get(&parent_key)
+                .map(|e| e.top_bar_height_dips)
+                .unwrap_or(CHRONOS_METRICS.top_bar_height)
+        });
+        let parent_raw = parent_key as *mut core::ffi::c_void;
+        let region = evaluate_nchittest_for_parent(parent_raw, l_param, top_bar_h);
+        if region.is_non_client_passthrough() {
+            return HTTRANSPARENT;
+        }
+    } else if msg == WM_NCDESTROY {
+        BRIDGE_SUBCLASSES.with(|cell| {
+            cell.borrow_mut().remove(&key);
+        });
+        // SAFETY: restoring original bridge WNDPROC before final teardown.
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev_proc);
+        }
+    }
+
+    // SAFETY: forwarding all other messages to WinUI's bridge WNDPROC.
+    unsafe { CallWindowProcW(prev_proc, hwnd, msg, w_param, l_param) }
+}
+
 struct HookThreadState {
     hook: *mut core::ffi::c_void,
     handlers: HashMap<isize, Box<dyn Fn(ShortcutAction)>>,
@@ -717,7 +1143,7 @@ mod tests {
     }
 
     #[test]
-    fn shortcut_classification_matches_safari_bindings() {
+    fn shortcut_classification_matches_chronos_bindings() {
         assert_eq!(
             classify_shortcut(true, false, false, 0x54),
             Some(ShortcutAction::NewTab)
