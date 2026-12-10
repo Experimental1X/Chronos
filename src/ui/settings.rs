@@ -2004,22 +2004,18 @@ impl SettingsWindow {
                                             Button::new()
                                                 .height(26.0)
                                                 .grid_column(1)
-                                                .on_click(
-                                                    context.message(
-                                                        SettingsMessage::CopyCardNumber(copy_num),
-                                                    ),
-                                                )
+                                                .on_click(context.message(
+                                                    SettingsMessage::CopyCardNumber(copy_num),
+                                                ))
                                                 .content(
                                                     TextBlock::new().text("Copy").font_size(11.0),
                                                 ),
                                             Button::new()
                                                 .height(26.0)
                                                 .grid_column(2)
-                                                .on_click(
-                                                    context.message(
-                                                        SettingsMessage::DeletePaymentCard(del_id),
-                                                    ),
-                                                )
+                                                .on_click(context.message(
+                                                    SettingsMessage::DeletePaymentCard(del_id),
+                                                ))
                                                 .content(
                                                     TextBlock::new().text("Delete").font_size(11.0),
                                                 ),
@@ -2105,7 +2101,10 @@ impl SettingsWindow {
                                                     .font_size(12.0)
                                                     .font_weight(FontWeight::SEMI_BOLD),
                                                 TextBlock::new()
-                                                    .text(format!("{}  ·  {status_tag}", alias.site))
+                                                    .text(format!(
+                                                        "{}  ·  {status_tag}",
+                                                        alias.site
+                                                    ))
                                                     .font_size(11.0)
                                                     .foreground(Brush::from(Color::argb(
                                                         0xBB, 0xFF, 0xFF, 0xFF,
@@ -2115,9 +2114,9 @@ impl SettingsWindow {
                                                 .height(26.0)
                                                 .grid_column(1)
                                                 .on_click(
-                                                    context.message(
-                                                        SettingsMessage::CopyAlias(copy_addr),
-                                                    ),
+                                                    context.message(SettingsMessage::CopyAlias(
+                                                        copy_addr,
+                                                    )),
                                                 )
                                                 .content(
                                                     TextBlock::new().text("Copy").font_size(11.0),
@@ -2134,11 +2133,9 @@ impl SettingsWindow {
                                             Button::new()
                                                 .height(26.0)
                                                 .grid_column(3)
-                                                .on_click(
-                                                    context.message(
-                                                        SettingsMessage::DeleteEmailAlias(del_id),
-                                                    ),
-                                                )
+                                                .on_click(context.message(
+                                                    SettingsMessage::DeleteEmailAlias(del_id),
+                                                ))
                                                 .content(
                                                     TextBlock::new().text("Delete").font_size(11.0),
                                                 ),

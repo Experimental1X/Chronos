@@ -809,7 +809,10 @@ fn normalize_host_or_rp(raw: &str) -> String {
         return String::new();
     }
     let after_scheme = trimmed.split("://").nth(1).unwrap_or(trimmed);
-    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or(after_scheme);
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(after_scheme);
     let host = authority.split(':').next().unwrap_or(authority);
     host.strip_prefix("www.")
         .unwrap_or(host)
