@@ -64,7 +64,7 @@ impl TabBarMode {
 }
 
 /// Tahoe swatch palette for collapsible tab groups.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TabGroupColor {
     #[default]
     Blue,
@@ -115,7 +115,7 @@ impl TabGroupColor {
 }
 
 /// Collapsible colored Tab Group inside a browser window.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabGroup {
     pub id: GroupId,
     pub name: String,
@@ -547,6 +547,90 @@ impl TabManager {
             .filter(|w| w.is_valid())
             .collect()
     }
+
+    /// Exports non-private open tabs and tab groups to a portable local JSON snapshot.
+    pub fn export_session_json(&self) -> Result<String, String> {
+        let exported_tabs: Vec<ExportedTab> = self
+            .tabs
+            .iter()
+            .filter(|t| !t.is_private)
+            .map(|t| ExportedTab {
+                title: t.title.clone(),
+                url: t.url.clone(),
+                group_id: t.group_id,
+            })
+            .collect();
+        let payload = TabSessionExport {
+            version: 1,
+            exported_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or_default(),
+            groups: self.groups.clone(),
+            tabs: exported_tabs,
+        };
+        serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
+    }
+
+    /// Imports tabs and tab groups from a local JSON snapshot and returns newly created
+    /// `(TabId, url)` pairs ready to spawn in CEF.
+    pub fn import_session_json(
+        &mut self,
+        raw_json: &str,
+        mut alloc_tab_id: impl FnMut() -> TabId,
+    ) -> Result<Vec<(TabId, String)>, String> {
+        let snapshot: TabSessionExport =
+            serde_json::from_str(raw_json).map_err(|e| format!("invalid tab session JSON: {e}"))?;
+        let mut group_id_map = std::collections::HashMap::new();
+        for grp in snapshot.groups {
+            let new_gid = self.next_group_id;
+            self.next_group_id += 1;
+            self.groups.push(TabGroup {
+                id: new_gid,
+                name: grp.name,
+                color: grp.color,
+                collapsed: grp.collapsed,
+            });
+            group_id_map.insert(grp.id, new_gid);
+        }
+
+        let mut spawned = Vec::new();
+        for tab in snapshot.tabs {
+            let trimmed = tab.url.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let new_id = alloc_tab_id();
+            let mapped_group = tab.group_id.and_then(|old| group_id_map.get(&old).copied());
+            self.push_created_tab(new_id, trimmed.to_owned(), mapped_group, false);
+            if let Some(rec) = self.tab_by_id_mut(new_id)
+                && !tab.title.trim().is_empty()
+            {
+                rec.title = tab.title;
+            }
+            spawned.push((new_id, trimmed.to_owned()));
+        }
+        Ok(spawned)
+    }
+}
+
+/// Serializable tab entry stored in a local JSON tab session export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedTab {
+    pub title: String,
+    pub url: String,
+    pub group_id: Option<GroupId>,
+}
+
+/// Portable local JSON snapshot of open tabs and Tahoe Tab Groups.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabSessionExport {
+    pub version: u32,
+    pub exported_at: u64,
+    #[serde(default)]
+    pub groups: Vec<TabGroup>,
+    #[serde(default)]
+    pub tabs: Vec<ExportedTab>,
 }
 
 #[cfg(test)]

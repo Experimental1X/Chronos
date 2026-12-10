@@ -128,6 +128,17 @@ pub enum Message {
     ZoomReset,
     ToggleDistractionZapper,
     RestoreHiddenItems,
+    TranslateActivePage,
+    AutofillPaymentCard {
+        cardholder: String,
+        number: String,
+        exp_month: String,
+        exp_year: String,
+        cvc: String,
+    },
+    ShareNative,
+    ShareCopyLink,
+    ShareSaveShortcut,
     TogglePip,
     GoBack,
     GoForward,
@@ -180,6 +191,7 @@ pub struct ChronosNaviApp {
     vault_new_user_draft: String,
     vault_new_pass_draft: String,
     vault_error: Option<String>,
+    share_notice: Option<String>,
     vault_hello_busy: bool,
     cef: Arc<CefController>,
     services: AppServices,
@@ -236,6 +248,7 @@ impl ChronosNaviApp {
             PopoverKind::PrivacyReport | PopoverKind::PageMenu => (sidebar_px + popover_px, 0),
             PopoverKind::VaultQuick
             | PopoverKind::TabOverview
+            | PopoverKind::ShareHandoff
             | PopoverKind::ActionsAndCustomize => (sidebar_px, popover_px),
         };
 
@@ -635,6 +648,7 @@ impl Component for ChronosNaviApp {
             vault_new_user_draft: String::new(),
             vault_new_pass_draft: String::new(),
             vault_error: None,
+            share_notice: None,
             vault_hello_busy: false,
             cef: Arc::clone(&input.cef),
             services: input.services.clone(),
@@ -796,7 +810,7 @@ impl Component for ChronosNaviApp {
                 on_address_changed: context.callback(Message::AddressDraftChanged),
                 on_begin_address_edit: context.message(Message::BeginAddressEdit),
                 on_submit: context.message(Message::SubmitAddress),
-                on_share: context.message(Message::TogglePopover(PopoverKind::ActionsAndCustomize)),
+                on_share: context.message(Message::TogglePopover(PopoverKind::ShareHandoff)),
                 on_tab_overview: context.message(Message::TogglePopover(PopoverKind::TabOverview)),
                 on_reader_mode: context.message(Message::ToggleReaderMode),
                 on_pip: context.message(Message::TogglePip),
@@ -1023,6 +1037,86 @@ impl Component for ChronosNaviApp {
                 self.cef.set_distraction_zapper(id, false);
                 self.cef.restore_hidden_items(id);
             }
+            Message::TranslateActivePage => {
+                let active_id = self.tabs.active_tab_id();
+                let cfg = self.services.snapshot_config();
+                self.cef.translate_page(
+                    active_id,
+                    &cfg.translation_endpoint,
+                    cfg.translation_target_lang.iso_code(),
+                );
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+            }
+            Message::AutofillPaymentCard {
+                cardholder,
+                number,
+                exp_month,
+                exp_year,
+                cvc,
+            } => {
+                let active_id = self.tabs.active_tab_id();
+                self.cef.autofill_payment_card(
+                    active_id,
+                    &cardholder,
+                    &number,
+                    &exp_month,
+                    &exp_year,
+                    &cvc,
+                );
+                self.active_popover = PopoverKind::None;
+                self.sync_viewports(context);
+            }
+            Message::ShareNative => {
+                let (title, url) = self
+                    .tabs
+                    .active_tab()
+                    .map(|t| (t.display_title().to_owned(), t.url.clone()))
+                    .unwrap_or_default();
+                let clean_url = if url == START_PAGE_TOKEN {
+                    String::new()
+                } else {
+                    url
+                };
+                self.share_notice = Some(window::host::trigger_windows_share(&clean_url, &title));
+            }
+            Message::ShareCopyLink => {
+                let url = self
+                    .tabs
+                    .active_tab()
+                    .map(|t| t.url.clone())
+                    .unwrap_or_default();
+                if url.is_empty() || url == START_PAGE_TOKEN {
+                    self.share_notice = Some("Open a website first to copy its link.".to_owned());
+                } else if window::host::copy_text_to_clipboard(&url) {
+                    self.share_notice = Some("Copied page link to Windows clipboard.".to_owned());
+                }
+            }
+            Message::ShareSaveShortcut => {
+                let cfg = self.services.snapshot_config();
+                let (title, url) = self
+                    .tabs
+                    .active_tab()
+                    .map(|t| (t.display_title().to_owned(), t.url.clone()))
+                    .unwrap_or_default();
+                let clean_url = if url == START_PAGE_TOKEN {
+                    String::new()
+                } else {
+                    url
+                };
+                match window::host::save_url_shortcut(
+                    std::path::Path::new(&cfg.download_dir),
+                    &title,
+                    &clean_url,
+                ) {
+                    Ok(path) => {
+                        self.share_notice = Some(format!("Saved shortcut to {}", path.display()));
+                    }
+                    Err(err) => {
+                        self.share_notice = Some(err);
+                    }
+                }
+            }
             Message::TogglePip => {
                 let id = self.tabs.active_tab_id();
                 if let Some(tab) = self.tabs.tab_by_id_mut(id) {
@@ -1245,6 +1339,28 @@ impl Component for ChronosNaviApp {
                             let id = self.tabs.active_tab_id();
                             self.navigate_tab(id, START_PAGE_TOKEN, context);
                         }
+                        CrossWindowCommand::ExportTabsSession => {
+                            let cfg = self.services.snapshot_config();
+                            let sync_dir = std::path::PathBuf::from(&cfg.tab_sync_folder);
+                            let _ = std::fs::create_dir_all(&sync_dir);
+                            let path = sync_dir.join("chronos-navi-tabs.json");
+                            if let Ok(json) = self.tabs.export_session_json() {
+                                let _ = std::fs::write(&path, json);
+                            }
+                        }
+                        CrossWindowCommand::ImportTabsSession => {
+                            let cfg = self.services.snapshot_config();
+                            let path = std::path::PathBuf::from(&cfg.tab_sync_folder)
+                                .join("chronos-navi-tabs.json");
+                            if let Ok(raw) = std::fs::read_to_string(&path)
+                                && let Ok(spawned) =
+                                    self.tabs.import_session_json(&raw, alloc_tab_id)
+                                && !spawned.is_empty()
+                            {
+                                self.sync_address_from_active();
+                                self.sync_viewports(context);
+                            }
+                        }
                     }
                 }
                 let ver = self.last_config_version;
@@ -1379,6 +1495,8 @@ impl ChronosNaviApp {
                     on_zoom_reset: context.message(Message::ZoomReset),
                     on_zoom_in: context.message(Message::ZoomIn),
                     on_toggle_zapper: context.message(Message::ToggleDistractionZapper),
+                    translation_target_label: cfg.translation_target_lang.display_name().to_owned(),
+                    on_translate_page: context.message(Message::TranslateActivePage),
                     on_restore_hidden: context.message(Message::RestoreHiddenItems),
                     on_website_settings: context
                         .message(Message::OpenSettings(SettingsPane::Websites)),
@@ -1433,6 +1551,30 @@ impl ChronosNaviApp {
                     })
                     .collect();
 
+                let cards = self
+                    .services
+                    .vault
+                    .list_payment_cards()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|card| {
+                        let masked = card.masked_number();
+                        let expiry = format!("{}/{}", card.exp_month, card.exp_year);
+                        ui::popovers::VaultQuickCard {
+                            label: card.label,
+                            masked,
+                            expiry,
+                            on_autofill: context.message(Message::AutofillPaymentCard {
+                                cardholder: card.cardholder,
+                                number: card.number,
+                                exp_month: card.exp_month,
+                                exp_year: card.exp_year,
+                                cvc: card.cvc,
+                            }),
+                        }
+                    })
+                    .collect();
+
                 ui::popovers::build_vault_quick(ui::popovers::VaultPopoverModel {
                     status: self.services.vault.status(),
                     current_origin: if active_url == START_PAGE_TOKEN {
@@ -1446,6 +1588,7 @@ impl ChronosNaviApp {
                     setup_enroll_hello: self.vault_setup_hello,
                     error_banner: self.vault_error.clone(),
                     matches,
+                    cards,
                     on_password_changed: context.callback(Message::VaultMasterPasswordDraft),
                     on_toggle_setup_hello: context.callback(Message::VaultToggleSetupHello),
                     on_setup_vault: context.message(Message::VaultSetup),
@@ -1457,6 +1600,27 @@ impl ChronosNaviApp {
                     on_lock: context.message(Message::VaultLock),
                     on_open_passwords_settings: context
                         .message(Message::OpenSettings(SettingsPane::AutoFill)),
+                    on_close: context.message(Message::DismissOverlay),
+                })
+            }
+            PopoverKind::ShareHandoff => {
+                let (title, url) = self
+                    .tabs
+                    .active_tab()
+                    .map(|t| (t.display_title().to_owned(), t.url.clone()))
+                    .unwrap_or_default();
+                let clean_url = if url == START_PAGE_TOKEN {
+                    String::new()
+                } else {
+                    url
+                };
+                ui::popovers::build_share_handoff(ui::popovers::ShareHandoffPopoverModel {
+                    title,
+                    url: clean_url,
+                    status_notice: self.share_notice.clone(),
+                    on_native_share: context.message(Message::ShareNative),
+                    on_copy_link: context.message(Message::ShareCopyLink),
+                    on_save_shortcut: context.message(Message::ShareSaveShortcut),
                     on_close: context.message(Message::DismissOverlay),
                 })
             }

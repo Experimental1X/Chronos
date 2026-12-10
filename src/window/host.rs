@@ -1374,3 +1374,60 @@ mod tests {
         assert_eq!(classify_shortcut(false, false, false, 0x54), None);
     }
 }
+
+/// Saves a Windows `.url` Internet Shortcut file into `dir` for quick desktop/file sharing.
+pub fn save_url_shortcut(
+    dir: &std::path::Path,
+    title: &str,
+    url: &str,
+) -> Result<std::path::PathBuf, String> {
+    if url.trim().is_empty() {
+        return Err("No active page URL to save.".to_owned());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("failed to create directory: {e}"))?;
+    let slug: String = title
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(48)
+        .collect();
+    let filename = if slug.is_empty() {
+        "Chronos-Navi-Link.url".to_owned()
+    } else {
+        format!("{slug}.url")
+    };
+    let path = dir.join(filename);
+    let body = format!("[InternetShortcut]\r\nURL={}\r\n", url.trim());
+    std::fs::write(&path, body).map_err(|e| format!("failed to write shortcut: {e}"))?;
+    Ok(path)
+}
+
+/// Triggers the Windows native share / handoff flow for `url` (copies to clipboard and
+/// launches Windows shell share / mailto fallback).
+pub fn trigger_windows_share(url: &str, title: &str) -> String {
+    let clean_url = url.trim();
+    if clean_url.is_empty() {
+        return "No active URL to share.".to_owned();
+    }
+    let _ = copy_text_to_clipboard(clean_url);
+    let encoded_subject = title.replace(' ', "%20");
+    let encoded_body = clean_url.replace(' ', "%20");
+    let mailto = format!("mailto:?subject={encoded_subject}&body={encoded_body}");
+    let launched = std::process::Command::new("cmd")
+        .args(["/C", "start", "", &mailto])
+        .spawn()
+        .is_ok();
+    if launched {
+        "Link copied & Windows Share mail handler launched.".to_owned()
+    } else {
+        "Link copied to Windows clipboard for sharing.".to_owned()
+    }
+}

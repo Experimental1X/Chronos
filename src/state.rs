@@ -538,6 +538,114 @@ impl SettingsPane {
     }
 }
 
+/// Local DNS-over-HTTPS (DoH) provider replacing iCloud Private Relay DNS routing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DohProvider {
+    #[default]
+    Cloudflare,
+    Quad9,
+    Mullvad,
+    Custom,
+}
+
+impl DohProvider {
+    pub const ALL: [Self; 4] = [Self::Cloudflare, Self::Quad9, Self::Mullvad, Self::Custom];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Cloudflare => "Cloudflare (1.1.1.1)",
+            Self::Quad9 => "Quad9 (9.9.9.9)",
+            Self::Mullvad => "Mullvad DNS",
+            Self::Custom => "Custom DoH URL",
+        }
+    }
+
+    pub fn template_url(self, custom: &str) -> Option<String> {
+        match self {
+            Self::Cloudflare => Some("https://cloudflare-dns.com/dns-query".to_owned()),
+            Self::Quad9 => Some("https://dns.quad9.net/dns-query".to_owned()),
+            Self::Mullvad => Some("https://dns.mullvad.net/dns-query".to_owned()),
+            Self::Custom => {
+                let trimmed = custom.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                }
+            }
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn to_index(self) -> usize {
+        Self::ALL.iter().position(|&p| p == self).unwrap_or(0)
+    }
+}
+
+/// Target language for optional local / custom endpoint page translation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TranslationLanguage {
+    #[default]
+    English,
+    Spanish,
+    French,
+    German,
+    Japanese,
+    Hindi,
+    Chinese,
+    Portuguese,
+}
+
+impl TranslationLanguage {
+    pub const ALL: [Self; 8] = [
+        Self::English,
+        Self::Spanish,
+        Self::French,
+        Self::German,
+        Self::Japanese,
+        Self::Hindi,
+        Self::Chinese,
+        Self::Portuguese,
+    ];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::English => "English (en)",
+            Self::Spanish => "Spanish (es)",
+            Self::French => "French (fr)",
+            Self::German => "German (de)",
+            Self::Japanese => "Japanese (ja)",
+            Self::Hindi => "Hindi (hi)",
+            Self::Chinese => "Chinese (zh)",
+            Self::Portuguese => "Portuguese (pt)",
+        }
+    }
+
+    pub fn iso_code(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Spanish => "es",
+            Self::French => "fr",
+            Self::German => "de",
+            Self::Japanese => "ja",
+            Self::Hindi => "hi",
+            Self::Chinese => "zh",
+            Self::Portuguese => "pt",
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn to_index(self) -> usize {
+        Self::ALL.iter().position(|&l| l == self).unwrap_or(0)
+    }
+}
+
 /// Shared persisted/mutable browser preferences across all windows.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -584,6 +692,15 @@ pub struct BrowserConfigData {
     pub quiet_notification_requests: bool,
     pub notify_me_interval: NotifyInterval,
     pub notify_me_watchers: Vec<NotifyWatcher>,
+    pub doh_enabled: bool,
+    pub doh_provider: DohProvider,
+    pub custom_doh_url: String,
+    pub strict_anti_fingerprinting: bool,
+    pub custom_proxy_url: String,
+    pub translation_endpoint: String,
+    pub translation_target_lang: TranslationLanguage,
+    pub tab_sync_folder: String,
+    pub hide_my_email_base: String,
     pub developer_mode: bool,
     #[serde(skip)]
     pub version: u64,
@@ -633,6 +750,15 @@ impl Default for BrowserConfigData {
             quiet_notification_requests: true,
             notify_me_interval: NotifyInterval::Hourly,
             notify_me_watchers: Vec::new(),
+            doh_enabled: true,
+            doh_provider: DohProvider::Cloudflare,
+            custom_doh_url: String::new(),
+            strict_anti_fingerprinting: true,
+            custom_proxy_url: String::new(),
+            translation_endpoint: "http://127.0.0.1:5000".to_owned(),
+            translation_target_lang: TranslationLanguage::English,
+            tab_sync_folder: default_tab_sync_dir(),
+            hide_my_email_base: String::new(),
             developer_mode: true,
             version: 1,
         }
@@ -682,6 +808,8 @@ impl BrowserConfigData {
 pub enum CrossWindowCommand {
     OpenDevTools,
     ReloadAllStartPages,
+    ExportTabsSession,
+    ImportTabsSession,
 }
 
 /// Bundle of shared, thread-safe services passed into browser windows and the
@@ -811,6 +939,14 @@ pub fn discover_extensions_in_dir(user_data_dir: &Path) -> Vec<String> {
         .collect();
     found.sort();
     found
+}
+
+/// Resolves the default local folder for JSON tab & tab-group sync exports.
+pub fn default_tab_sync_dir() -> String {
+    default_user_data_dir()
+        .join("TabSync")
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Resolves the default user Downloads folder (`%USERPROFILE%\Downloads`).

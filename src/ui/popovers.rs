@@ -26,6 +26,7 @@ pub enum PopoverKind {
     PageMenu,
     VaultQuick,
     TabOverview,
+    ShareHandoff,
     ActionsAndCustomize,
 }
 
@@ -35,9 +36,11 @@ impl PopoverKind {
         match self {
             Self::None => 0.0,
             Self::TabOverview => 440.0,
-            Self::PrivacyReport | Self::PageMenu | Self::VaultQuick | Self::ActionsAndCustomize => {
-                POPOVER_DRAWER_WIDTH_DIPS
-            }
+            Self::PrivacyReport
+            | Self::PageMenu
+            | Self::VaultQuick
+            | Self::ShareHandoff
+            | Self::ActionsAndCustomize => POPOVER_DRAWER_WIDTH_DIPS,
         }
     }
 }
@@ -52,6 +55,8 @@ pub struct PageMenuPopoverModel {
     pub on_zoom_reset: Callback<()>,
     pub on_zoom_in: Callback<()>,
     pub on_toggle_zapper: Callback<()>,
+    pub translation_target_label: String,
+    pub on_translate_page: Callback<()>,
     pub on_restore_hidden: Callback<()>,
     pub on_website_settings: Callback<()>,
     pub on_close: Callback<()>,
@@ -87,9 +92,26 @@ pub struct PrivacyPopoverModel {
     pub on_close: Callback<()>,
 }
 
+pub struct ShareHandoffPopoverModel {
+    pub title: String,
+    pub url: String,
+    pub status_notice: Option<String>,
+    pub on_native_share: Callback<()>,
+    pub on_copy_link: Callback<()>,
+    pub on_save_shortcut: Callback<()>,
+    pub on_close: Callback<()>,
+}
+
 pub struct VaultQuickCredential {
     pub origin: String,
     pub username: String,
+    pub on_autofill: Callback<()>,
+}
+
+pub struct VaultQuickCard {
+    pub label: String,
+    pub masked: String,
+    pub expiry: String,
     pub on_autofill: Callback<()>,
 }
 
@@ -102,6 +124,7 @@ pub struct VaultPopoverModel {
     pub setup_enroll_hello: bool,
     pub error_banner: Option<String>,
     pub matches: Vec<VaultQuickCredential>,
+    pub cards: Vec<VaultQuickCard>,
     pub on_password_changed: Callback<String>,
     pub on_toggle_setup_hello: Callback<bool>,
     pub on_setup_vault: Callback<()>,
@@ -350,6 +373,52 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
                 }
             }
 
+            if !model.cards.is_empty() {
+                rows.push(
+                    TextBlock::new()
+                        .text("Local Payment Cards")
+                        .font_size(11.0)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .margin(Thickness::new(0.0, 4.0, 0.0, 0.0))
+                        .into(),
+                );
+                for card in model.cards {
+                    rows.push(
+                        Border::new()
+                            .corner_radius(CornerRadius::uniform(8.0))
+                            .background(Brush::from(Color::argb(0x14, 0xFF, 0xFF, 0xFF)))
+                            .padding(Thickness::new(10.0, 6.0, 10.0, 6.0))
+                            .content(
+                                Grid::new()
+                                    .columns([GridLength::Star(1.0), GridLength::Auto])
+                                    .children((
+                                        StackPanel::new().grid_column(0).children((
+                                            TextBlock::new()
+                                                .text(card.label)
+                                                .font_size(12.0)
+                                                .font_weight(FontWeight::SEMI_BOLD),
+                                            TextBlock::new()
+                                                .text(format!("{}  ·  {}", card.masked, card.expiry))
+                                                .font_size(10.0)
+                                                .foreground(Brush::from(Color::argb(
+                                                    0x99, 0xFF, 0xFF, 0xFF,
+                                                ))),
+                                        )),
+                                        Button::new()
+                                            .height(26.0)
+                                            .style(ButtonStyle::Accent)
+                                            .grid_column(1)
+                                            .on_click(card.on_autofill)
+                                            .content(
+                                                TextBlock::new().text("Fill Card").font_size(11.0),
+                                            ),
+                                    )),
+                            )
+                            .into(),
+                    );
+                }
+            }
+
             if !model.current_origin.is_empty() {
                 rows.push(
                     TextBox::new()
@@ -462,6 +531,10 @@ pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
         reader_btn,
         zoom_card,
         zapper_btn,
+        action_btn(
+            &format!("Translate Page (to {})", model.translation_target_label),
+            model.on_translate_page,
+        ),
         action_btn("Restore Hidden Items", model.on_restore_hidden),
         action_btn("Website Settings...", model.on_website_settings),
     ];
@@ -633,6 +706,110 @@ fn tab_overview_card(tab: TabOverviewCard, col: i32) -> View {
             )),
         )
         .into()
+}
+
+pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
+    let subtitle = if model.url.trim().is_empty() {
+        "Open a website to share or hand off".to_owned()
+    } else {
+        model.url.clone()
+    };
+
+    let mut rows: Vec<View> = vec![popover_header("Share & Handoff", &subtitle, model.on_close)];
+
+    if !model.url.trim().is_empty() {
+        if let Some(qr_view) = render_offline_qr_card(&model.url) {
+            rows.push(qr_view);
+        }
+        rows.push(
+            TextBlock::new()
+                .text("Scan with your phone camera for instant offline URL handoff — generated 100% locally with zero network requests.")
+                .font_size(11.0)
+                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .text_wrapping(TextWrapping::Wrap)
+                .into(),
+        );
+    }
+
+    rows.push(accent_action_btn("Windows Native Share", model.on_native_share));
+    rows.push(action_btn("Copy Page Link", model.on_copy_link));
+    rows.push(action_btn("Save .url Shortcut to Downloads", model.on_save_shortcut));
+
+    if let Some(notice) = model.status_notice {
+        rows.push(
+            TextBlock::new()
+                .text(notice)
+                .font_size(11.0)
+                .foreground(Brush::from(Color::rgb(0x64, 0xD2, 0xFF)))
+                .text_wrapping(TextWrapping::Wrap)
+                .into(),
+        );
+    }
+
+    let _ = model.title;
+    wrap_popover_card(rows, HorizontalAlignment::Right)
+}
+
+/// Renders an offline QR code for `payload` using merged horizontal module runs inside a
+/// pure white quiet-zone card so iOS/Android cameras scan reliably in both Dark and Light mode.
+fn render_offline_qr_card(payload: &str) -> Option<View> {
+    let code = qrcode::QrCode::new(payload.as_bytes()).ok()?;
+    let dim = code.width();
+    if dim == 0 {
+        return None;
+    }
+    let target_size = 180.0_f64;
+    let module_px = (target_size / (dim as f64)).floor().max(2.0);
+    let actual_size = module_px * (dim as f64);
+
+    let mut rects: Vec<(Key, View)> = Vec::new();
+    let mut key_idx = 0usize;
+    for y in 0..dim {
+        let mut x = 0usize;
+        while x < dim {
+            if code[(x, y)] == qrcode::Color::Dark {
+                let start_x = x;
+                while x < dim && code[(x, y)] == qrcode::Color::Dark {
+                    x += 1;
+                }
+                let run_w = ((x - start_x) as f64) * module_px;
+                let rect: View = Border::new()
+                    .width(run_w)
+                    .height(module_px)
+                    .background(Brush::from(Color::rgb(0x0B, 0x0B, 0x0B)))
+                    .horizontal_alignment(HorizontalAlignment::Left)
+                    .vertical_alignment(VerticalAlignment::Top)
+                    .margin(Thickness::new(
+                        (start_x as f64) * module_px,
+                        (y as f64) * module_px,
+                        0.0,
+                        0.0,
+                    ))
+                    .into();
+                rects.push((Key::from(key_idx), rect));
+                key_idx += 1;
+            } else {
+                x += 1;
+            }
+        }
+    }
+
+    let qr_grid = Grid::new()
+        .width(actual_size)
+        .height(actual_size)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+        .keyed_children(rects);
+
+    Some(
+        Border::new()
+            .corner_radius(CornerRadius::uniform(12.0))
+            .background(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF)))
+            .padding(Thickness::uniform(14.0))
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .content(qr_grid)
+            .into(),
+    )
 }
 
 pub fn build_actions_customize(model: ActionsPopoverModel) -> View {

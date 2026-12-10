@@ -191,6 +191,107 @@ impl CefController {
     pub fn restore_hidden_items(&self, tab_id: TabId) {
         self.inner.execute_script(tab_id, DISTRACTION_RESTORE_JS);
     }
+
+    /// Autofills a locally decrypted payment card into checkout form fields in `tab_id`.
+    pub fn autofill_payment_card(
+        &self,
+        tab_id: TabId,
+        cardholder: &str,
+        number: &str,
+        exp_month: &str,
+        exp_year: &str,
+        cvc: &str,
+    ) {
+        let holder_lit = js_string_literal(cardholder);
+        let num_lit = js_string_literal(number);
+        let mm_lit = js_string_literal(exp_month);
+        let yy_lit = js_string_literal(exp_year);
+        let exp_lit = js_string_literal(&format!("{exp_month}/{exp_year}"));
+        let cvc_lit = js_string_literal(cvc);
+        let script = format!(
+            "(() => {{
+                const setVal = (sel, val) => {{
+                    if (!val) return;
+                    const el = document.querySelector(sel);
+                    if (!el) return;
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+                    if (setter) setter.call(el, val); else el.value = val;
+                    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                }};
+                setVal('input[autocomplete="cc-name"],input[name*="cardholder" i],input[name*="ccname" i]', {holder_lit});
+                setVal('input[autocomplete="cc-number"],input[name*="cardnumber" i],input[name*="ccnum" i],input[name*="card" i][type="text"]', {num_lit});
+                setVal('input[autocomplete="cc-exp-month"],input[name*="exp_month" i],input[name*="expmonth" i]', {mm_lit});
+                setVal('input[autocomplete="cc-exp-year"],input[name*="exp_year" i],input[name*="expyear" i]', {yy_lit});
+                setVal('input[autocomplete="cc-exp"],input[name*="exp" i]', {exp_lit});
+                setVal('input[autocomplete="cc-csc"],input[name*="cvc" i],input[name*="cvv" i]', {cvc_lit});
+            }})();"
+        );
+        self.inner.execute_script(tab_id, &script);
+    }
+
+    /// Translates visible page text via the user-configured local or custom translation endpoint
+    /// (default `http://127.0.0.1:5000` for offline LibreTranslate).
+    pub fn translate_page(&self, tab_id: TabId, endpoint: &str, target_lang: &str) {
+        let base = endpoint.trim().trim_end_matches('/');
+        let url = if base.ends_with("/translate") {
+            base.to_owned()
+        } else {
+            format!("{base}/translate")
+        };
+        let url_lit = js_string_literal(&url);
+        let lang_lit = js_string_literal(target_lang);
+        let script = format!(
+            "(() => {{
+                const endpoint = {url_lit};
+                const target = {lang_lit};
+                const toastId = '__chronos_translate_toast__';
+                const showToast = (msg, isErr) => {{
+                    let el = document.getElementById(toastId);
+                    if (!el) {{
+                        el = document.createElement('div');
+                        el.id = toastId;
+                        el.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483647;padding:10px 14px;border-radius:10px;font:12px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,0.4);max-width:340px;';
+                        document.body.appendChild(el);
+                    }}
+                    el.style.background = isErr ? 'rgba(180,45,45,0.94)' : 'rgba(24,28,36,0.92)';
+                    el.textContent = msg;
+                    clearTimeout(el.__t);
+                    el.__t = setTimeout(() => el.remove(), isErr ? 6000 : 3500);
+                }};
+                const nodes = Array.from(document.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,figcaption'))
+                    .filter(el => el.offsetParent !== null && (el.innerText || '').trim().length > 2)
+                    .slice(0, 36);
+                if (!nodes.length) {{ showToast('No translatable text found on this page.', false); return; }}
+                showToast('Translating ' + nodes.length + ' blocks to ' + target + '...', false);
+                (async () => {{
+                    let ok = 0;
+                    for (const el of nodes) {{
+                        const text = el.innerText.trim();
+                        if (!text) continue;
+                        try {{
+                            const res = await fetch(endpoint, {{
+                                method: 'POST',
+                                headers: {{ 'Content-Type': 'application/json' }},
+                                body: JSON.stringify({{ q: text, source: 'auto', target, format: 'text' }})
+                            }});
+                            if (!res.ok) throw new Error('HTTP ' + res.status);
+                            const data = await res.json();
+                            if (data && typeof data.translatedText === 'string') {{
+                                el.innerText = data.translatedText;
+                                ok++;
+                            }}
+                        }} catch (err) {{
+                            showToast('Translation endpoint unreachable (' + endpoint + '). Start local LibreTranslate or configure endpoint in Navi Settings.', true);
+                            return;
+                        }}
+                    }}
+                    showToast('Translated ' + ok + ' blocks to ' + target + '.', false);
+                }})();
+            }})();"
+        );
+        self.inner.execute_script(tab_id, &script);
+    }
 }
 
 /// Encodes an arbitrary UTF-8 string safely for inline JavaScript execution.
@@ -800,6 +901,38 @@ mod imp {
                         }
                         None => cmd.append_switch(Some(&key)),
                     }
+                }
+                let cfg = crate::state::BrowserConfigData::load_from_dir(
+                    &crate::state::default_user_data_dir(),
+                );
+                if cfg.doh_enabled
+                    && let Some(doh_url) = cfg.doh_provider.template_url(&cfg.custom_doh_url)
+                {
+                    cmd.append_switch_with_value(
+                        Some(&CefString::from("dns-over-https-mode")),
+                        Some(&CefString::from("secure")),
+                    );
+                    cmd.append_switch_with_value(
+                        Some(&CefString::from("dns-over-https-templates")),
+                        Some(&CefString::from(doh_url.as_str())),
+                    );
+                }
+                if cfg.strict_anti_fingerprinting {
+                    cmd.append_switch(Some(&CefString::from(
+                        "fingerprinting-canvas-image-data-noise",
+                    )));
+                    cmd.append_switch(Some(&CefString::from("disable-webgl-draft-extensions")));
+                    cmd.append_switch_with_value(
+                        Some(&CefString::from("force-webrtc-ip-handling-policy")),
+                        Some(&CefString::from("disable_non_proxied_udp")),
+                    );
+                }
+                let proxy = cfg.custom_proxy_url.trim();
+                if !proxy.is_empty() {
+                    cmd.append_switch_with_value(
+                        Some(&CefString::from("proxy-server")),
+                        Some(&CefString::from(proxy)),
+                    );
                 }
                 cmd.append_switch(Some(&CefString::from("no-sandbox")));
             }

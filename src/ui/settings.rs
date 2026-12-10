@@ -14,10 +14,11 @@ use windows_reactor::{
 
 use crate::engine::process;
 use crate::state::{
-    AppServices, AutoCloseTabs, AutoPlayPolicy, BrowserConfigData, CrossWindowCommand,
+    AppServices, AutoCloseTabs, AutoPlayPolicy, BrowserConfigData, CrossWindowCommand, DohProvider,
     ExtensionEntry, MinimumFontSize, NewPageBehavior, NotifyInterval, NotifyWatcher, PageZoomLevel,
     PopupPolicy, ProfileRecord, START_PAGE_TOKEN, SearchEngine, SettingsPane, SitePermissionPolicy,
-    StartupBehavior, TabOpenBehavior, ThemePreference, discover_extensions_in_dir,
+    StartupBehavior, TabOpenBehavior, ThemePreference, TranslationLanguage,
+    discover_extensions_in_dir,
 };
 use crate::tabs::{TabBarMode, ToolbarItemId};
 use crate::vault::{VaultStatus, records::Credential};
@@ -105,6 +106,44 @@ pub enum SettingsMessage {
     SetMinFontSize(Option<usize>),
     ToggleDevMode(bool),
     OpenDevTools,
+    TranslationEndpointDraft(String),
+    ApplyTranslationEndpoint,
+    ResetTranslationEndpoint,
+    SetTranslationLanguage(Option<usize>),
+    TabSyncFolderDraft(String),
+    ApplyTabSyncFolder,
+    ExportTabsSession,
+    ImportTabsSession,
+    VaultExportPassDraft(String),
+    ExportEncryptedVault,
+    ImportEncryptedVault,
+    PasskeyRpDraft(String),
+    PasskeyUserDraft(String),
+    EnrollPasskey,
+    DeletePasskey(String),
+    CardLabelDraft(String),
+    CardHolderDraft(String),
+    CardNumberDraft(String),
+    CardExpMonthDraft(String),
+    CardExpYearDraft(String),
+    CardCvcDraft(String),
+    SavePaymentCard,
+    CopyCardNumber(String),
+    DeletePaymentCard(String),
+    AliasBaseDraft(String),
+    AliasSiteDraft(String),
+    GenerateEmailAlias,
+    CopyAlias(String),
+    ToggleAliasActive(String, bool),
+    DeleteEmailAlias(String),
+    ToggleDohEnabled(bool),
+    SetDohProvider(Option<usize>),
+    CustomDohDraft(String),
+    ApplyCustomDoh,
+    ToggleStrictAntiFingerprinting(bool),
+    CustomProxyDraft(String),
+    ApplyCustomProxy,
+    ClearCustomProxy,
     CloseWindow,
 }
 
@@ -119,6 +158,21 @@ pub struct SettingsWindow {
     new_pass_draft: String,
     new_profile_name_draft: String,
     new_notify_url_draft: String,
+    translation_endpoint_draft: String,
+    tab_sync_folder_draft: String,
+    vault_export_pass_draft: String,
+    passkey_rp_draft: String,
+    passkey_user_draft: String,
+    card_label_draft: String,
+    card_holder_draft: String,
+    card_number_draft: String,
+    card_exp_month_draft: String,
+    card_exp_year_draft: String,
+    card_cvc_draft: String,
+    alias_base_draft: String,
+    alias_site_draft: String,
+    custom_doh_draft: String,
+    custom_proxy_draft: String,
     discovered_extensions: Vec<String>,
     revealed_ids: Vec<i64>,
     status_message: Option<String>,
@@ -148,6 +202,21 @@ impl Component for SettingsWindow {
             new_pass_draft: String::new(),
             new_profile_name_draft: String::new(),
             new_notify_url_draft: String::new(),
+            translation_endpoint_draft: cfg.translation_endpoint,
+            tab_sync_folder_draft: cfg.tab_sync_folder,
+            vault_export_pass_draft: String::new(),
+            passkey_rp_draft: String::new(),
+            passkey_user_draft: String::new(),
+            card_label_draft: String::new(),
+            card_holder_draft: String::new(),
+            card_number_draft: String::new(),
+            card_exp_month_draft: String::new(),
+            card_exp_year_draft: String::new(),
+            card_cvc_draft: String::new(),
+            alias_base_draft: cfg.hide_my_email_base,
+            alias_site_draft: String::new(),
+            custom_doh_draft: cfg.custom_doh_url,
+            custom_proxy_draft: cfg.custom_proxy_url,
             discovered_extensions,
             revealed_ids: Vec::new(),
             status_message: None,
@@ -772,6 +841,271 @@ impl Component for SettingsWindow {
                 self.status_message =
                     Some("Requested Chromium Web Inspector on active tab.".into());
             }
+            SettingsMessage::TranslationEndpointDraft(v) => {
+                self.translation_endpoint_draft = v;
+            }
+            SettingsMessage::ApplyTranslationEndpoint => {
+                let endpoint = self.translation_endpoint_draft.trim().to_owned();
+                let next = if endpoint.is_empty() {
+                    "http://127.0.0.1:5000".to_owned()
+                } else {
+                    endpoint
+                };
+                self.translation_endpoint_draft = next.clone();
+                self.services
+                    .update_config(|c| c.translation_endpoint = next.clone());
+                self.status_message = Some(format!("Translation endpoint saved: {next}"));
+            }
+            SettingsMessage::ResetTranslationEndpoint => {
+                let default_ep = "http://127.0.0.1:5000".to_owned();
+                self.translation_endpoint_draft = default_ep.clone();
+                self.services
+                    .update_config(|c| c.translation_endpoint = default_ep);
+                self.status_message =
+                    Some("Translation endpoint reset to local http://127.0.0.1:5000.".to_owned());
+            }
+            SettingsMessage::SetTranslationLanguage(Some(idx)) => {
+                let lang = TranslationLanguage::from_index(idx);
+                self.services
+                    .update_config(|c| c.translation_target_lang = lang);
+                self.status_message =
+                    Some(format!("Translation target set to {}.", lang.display_name()));
+            }
+            SettingsMessage::SetTranslationLanguage(None) => {}
+            SettingsMessage::TabSyncFolderDraft(v) => {
+                self.tab_sync_folder_draft = v;
+            }
+            SettingsMessage::ApplyTabSyncFolder => {
+                let folder = self.tab_sync_folder_draft.trim().to_owned();
+                if !folder.is_empty() {
+                    let _ = std::fs::create_dir_all(&folder);
+                    self.services
+                        .update_config(|c| c.tab_sync_folder = folder.clone());
+                    self.status_message = Some(format!("Tab sync folder saved: {folder}"));
+                }
+            }
+            SettingsMessage::ExportTabsSession => {
+                self.services
+                    .push_command(CrossWindowCommand::ExportTabsSession);
+                self.status_message =
+                    Some("Exported open tabs & tab groups to chronos-navi-tabs.json.".to_owned());
+            }
+            SettingsMessage::ImportTabsSession => {
+                self.services
+                    .push_command(CrossWindowCommand::ImportTabsSession);
+                self.status_message =
+                    Some("Imported tabs & tab groups from chronos-navi-tabs.json.".to_owned());
+            }
+            SettingsMessage::VaultExportPassDraft(v) => {
+                self.vault_export_pass_draft = v;
+            }
+            SettingsMessage::ExportEncryptedVault => {
+                let backup_path = self
+                    .services
+                    .user_data_dir
+                    .join("chronos-navi-backup.navi-vault");
+                match self
+                    .services
+                    .vault
+                    .export_encrypted_vault(&backup_path, &self.vault_export_pass_draft)
+                {
+                    Ok((path, count)) => {
+                        self.vault_export_pass_draft.clear();
+                        self.status_message = Some(format!(
+                            "Exported {count} encrypted items to {}.",
+                            path.display()
+                        ));
+                    }
+                    Err(err) => {
+                        self.status_message = Some(format!("Vault export failed: {err}"));
+                    }
+                }
+            }
+            SettingsMessage::ImportEncryptedVault => {
+                let backup_path = self
+                    .services
+                    .user_data_dir
+                    .join("chronos-navi-backup.navi-vault");
+                match self
+                    .services
+                    .vault
+                    .import_encrypted_vault(&backup_path, &self.vault_export_pass_draft)
+                {
+                    Ok((creds, extras)) => {
+                        self.vault_export_pass_draft.clear();
+                        self.status_message = Some(format!(
+                            "Imported {creds} passwords and {extras} passkeys/cards/aliases."
+                        ));
+                    }
+                    Err(err) => {
+                        self.status_message = Some(format!("Vault import failed: {err}"));
+                    }
+                }
+            }
+            SettingsMessage::PasskeyRpDraft(v) => self.passkey_rp_draft = v,
+            SettingsMessage::PasskeyUserDraft(v) => self.passkey_user_draft = v,
+            SettingsMessage::EnrollPasskey => {
+                let owner = self.native_window.map(|w| w.as_isize());
+                match self.services.vault.enroll_passkey(
+                    &self.passkey_rp_draft,
+                    &self.passkey_user_draft,
+                    &self.passkey_user_draft,
+                    true,
+                    owner,
+                ) {
+                    Ok(pk) => {
+                        self.passkey_rp_draft.clear();
+                        self.passkey_user_draft.clear();
+                        let mode = if pk.windows_hello_backed {
+                            "Windows Hello verified"
+                        } else {
+                            "vault-backed"
+                        };
+                        self.status_message =
+                            Some(format!("Enrolled {mode} passkey for {}.", pk.rp_id));
+                    }
+                    Err(err) => {
+                        self.status_message = Some(format!("Passkey enrollment failed: {err}"));
+                    }
+                }
+            }
+            SettingsMessage::DeletePasskey(id) => {
+                let _ = self.services.vault.delete_passkey(&id);
+                self.status_message = Some("Deleted passkey from encrypted vault.".to_owned());
+            }
+            SettingsMessage::CardLabelDraft(v) => self.card_label_draft = v,
+            SettingsMessage::CardHolderDraft(v) => self.card_holder_draft = v,
+            SettingsMessage::CardNumberDraft(v) => self.card_number_draft = v,
+            SettingsMessage::CardExpMonthDraft(v) => self.card_exp_month_draft = v,
+            SettingsMessage::CardExpYearDraft(v) => self.card_exp_year_draft = v,
+            SettingsMessage::CardCvcDraft(v) => self.card_cvc_draft = v,
+            SettingsMessage::SavePaymentCard => {
+                match self.services.vault.save_payment_card(
+                    &self.card_label_draft,
+                    &self.card_holder_draft,
+                    &self.card_number_draft,
+                    &self.card_exp_month_draft,
+                    &self.card_exp_year_draft,
+                    &self.card_cvc_draft,
+                ) {
+                    Ok(card) => {
+                        self.card_label_draft.clear();
+                        self.card_holder_draft.clear();
+                        self.card_number_draft.clear();
+                        self.card_exp_month_draft.clear();
+                        self.card_exp_year_draft.clear();
+                        self.card_cvc_draft.clear();
+                        self.status_message = Some(format!(
+                            "Saved encrypted card {} ({}).",
+                            card.label,
+                            card.masked_number()
+                        ));
+                    }
+                    Err(err) => {
+                        self.status_message = Some(format!("Could not save card: {err}"));
+                    }
+                }
+            }
+            SettingsMessage::CopyCardNumber(num) => {
+                if host::copy_text_to_clipboard(&num) {
+                    self.status_message = Some("Copied card number to clipboard.".to_owned());
+                }
+            }
+            SettingsMessage::DeletePaymentCard(id) => {
+                let _ = self.services.vault.delete_payment_card(&id);
+                self.status_message = Some("Deleted payment card from vault.".to_owned());
+            }
+            SettingsMessage::AliasBaseDraft(v) => self.alias_base_draft = v,
+            SettingsMessage::AliasSiteDraft(v) => self.alias_site_draft = v,
+            SettingsMessage::GenerateEmailAlias => {
+                let base = self.alias_base_draft.trim().to_owned();
+                if !base.is_empty() {
+                    self.services
+                        .update_config(|c| c.hide_my_email_base = base.clone());
+                }
+                match self
+                    .services
+                    .vault
+                    .generate_email_alias(&base, &self.alias_site_draft, "")
+                {
+                    Ok(alias) => {
+                        let _ = host::copy_text_to_clipboard(&alias.alias);
+                        self.alias_site_draft.clear();
+                        self.status_message = Some(format!(
+                            "Generated & copied local alias: {}",
+                            alias.alias
+                        ));
+                    }
+                    Err(err) => {
+                        self.status_message = Some(format!("Alias generator error: {err}"));
+                    }
+                }
+            }
+            SettingsMessage::CopyAlias(addr) => {
+                if host::copy_text_to_clipboard(&addr) {
+                    self.status_message = Some(format!("Copied alias {addr} to clipboard."));
+                }
+            }
+            SettingsMessage::ToggleAliasActive(id, active) => {
+                let _ = self.services.vault.toggle_email_alias(&id, active);
+            }
+            SettingsMessage::DeleteEmailAlias(id) => {
+                let _ = self.services.vault.delete_email_alias(&id);
+                self.status_message = Some("Deleted email alias record.".to_owned());
+            }
+            SettingsMessage::ToggleDohEnabled(enabled) => {
+                self.services.update_config(|c| c.doh_enabled = enabled);
+                self.status_message = Some(if enabled {
+                    "DNS-over-HTTPS (DoH) enabled (applies on next launch).".to_owned()
+                } else {
+                    "DNS-over-HTTPS (DoH) disabled (applies on next launch).".to_owned()
+                });
+            }
+            SettingsMessage::SetDohProvider(Some(idx)) => {
+                let provider = DohProvider::from_index(idx);
+                self.services.update_config(|c| c.doh_provider = provider);
+                self.status_message = Some(format!(
+                    "DoH provider set to {} (applies on next launch).",
+                    provider.display_name()
+                ));
+            }
+            SettingsMessage::SetDohProvider(None) => {}
+            SettingsMessage::CustomDohDraft(v) => self.custom_doh_draft = v,
+            SettingsMessage::ApplyCustomDoh => {
+                let url = self.custom_doh_draft.trim().to_owned();
+                self.services.update_config(|c| {
+                    c.custom_doh_url = url.clone();
+                    if !url.is_empty() {
+                        c.doh_provider = DohProvider::Custom;
+                    }
+                });
+                self.status_message =
+                    Some("Saved custom DoH endpoint (applies on next launch).".to_owned());
+            }
+            SettingsMessage::ToggleStrictAntiFingerprinting(enabled) => {
+                self.services
+                    .update_config(|c| c.strict_anti_fingerprinting = enabled);
+                self.status_message = Some(
+                    "Updated strict anti-fingerprinting flags (applies on next launch).".to_owned(),
+                );
+            }
+            SettingsMessage::CustomProxyDraft(v) => self.custom_proxy_draft = v,
+            SettingsMessage::ApplyCustomProxy => {
+                let proxy = self.custom_proxy_draft.trim().to_owned();
+                self.services
+                    .update_config(|c| c.custom_proxy_url = proxy.clone());
+                self.status_message = Some(if proxy.is_empty() {
+                    "Cleared custom proxy (direct connection on next launch).".to_owned()
+                } else {
+                    format!("Saved custom proxy {proxy} (applies on next launch).")
+                });
+            }
+            SettingsMessage::ClearCustomProxy => {
+                self.custom_proxy_draft.clear();
+                self.services.update_config(|c| c.custom_proxy_url.clear());
+                self.status_message =
+                    Some("Cleared custom proxy (direct connection on next launch).".to_owned());
+            }
             SettingsMessage::CloseWindow => {
                 if !self.hello_busy {
                     let _ = context.window().request_close();
@@ -892,7 +1226,56 @@ impl SettingsWindow {
             ),
         ]);
 
-        stack_cards(vec![search_card, startup_card, home_card, downloads_card])
+        let lang_opts: Vec<&str> = TranslationLanguage::ALL
+            .iter()
+            .map(|l| l.display_name())
+            .collect();
+        let translation_card = setting_card(vec![
+            section_title("Page Translation (Local / Custom Endpoint)"),
+            TextBlock::new()
+                .text("Triggers from the aA Page Menu using your local LibreTranslate server (default http://127.0.0.1:5000) or any custom endpoint — zero heavy ML models bundled.")
+                .font_size(11.0)
+                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .text_wrapping(TextWrapping::Wrap)
+                .into(),
+            Grid::new()
+                .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
+                .column_spacing(8.0)
+                .children((
+                    TextBox::new()
+                        .text(self.translation_endpoint_draft.clone())
+                        .placeholder_text("http://127.0.0.1:5000")
+                        .on_text_changed(
+                            context.callback(SettingsMessage::TranslationEndpointDraft),
+                        )
+                        .grid_column(0),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(1)
+                        .on_click(context.message(SettingsMessage::ApplyTranslationEndpoint))
+                        .content(TextBlock::new().text("Save").font_size(12.0)),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(2)
+                        .on_click(context.message(SettingsMessage::ResetTranslationEndpoint))
+                        .content(TextBlock::new().text("Local Default").font_size(12.0)),
+                ))
+                .into(),
+            combo_setting(
+                "Target translation language",
+                lang_opts,
+                cfg.translation_target_lang.to_index(),
+                context.callback(SettingsMessage::SetTranslationLanguage),
+            ),
+        ]);
+
+        stack_cards(vec![
+            search_card,
+            startup_card,
+            home_card,
+            downloads_card,
+            translation_card,
+        ])
     }
 
     fn render_appearance(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
@@ -1156,7 +1539,60 @@ impl SettingsWindow {
                 .into(),
         ]);
 
-        stack_cards(vec![layout_card, behavior_card, toolbar_card])
+        let tab_sync_card = setting_card(vec![
+            section_title("Local Session & Tab Group Sync (.json)"),
+            TextBlock::new()
+                .text("Export or import open tabs and Tahoe Tab Groups as local JSON. Point the folder to Syncthing or OneDrive for optional device sync without cloud lock-in.")
+                .font_size(11.0)
+                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .text_wrapping(TextWrapping::Wrap)
+                .into(),
+            Grid::new()
+                .columns([GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(8.0)
+                .children((
+                    TextBox::new()
+                        .text(self.tab_sync_folder_draft.clone())
+                        .placeholder_text("Local sync folder path")
+                        .on_text_changed(context.callback(SettingsMessage::TabSyncFolderDraft))
+                        .grid_column(0),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(1)
+                        .on_click(context.message(SettingsMessage::ApplyTabSyncFolder))
+                        .content(TextBlock::new().text("Save Folder").font_size(12.0)),
+                ))
+                .into(),
+            Grid::new()
+                .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
+                .column_spacing(8.0)
+                .children((
+                    Button::new()
+                        .height(32.0)
+                        .horizontal_alignment(HorizontalAlignment::Stretch)
+                        .style(ButtonStyle::Accent)
+                        .grid_column(0)
+                        .on_click(context.message(SettingsMessage::ExportTabsSession))
+                        .content(
+                            TextBlock::new()
+                                .text("Export Tabs & Groups (.json)")
+                                .font_size(12.0),
+                        ),
+                    Button::new()
+                        .height(32.0)
+                        .horizontal_alignment(HorizontalAlignment::Stretch)
+                        .grid_column(1)
+                        .on_click(context.message(SettingsMessage::ImportTabsSession))
+                        .content(
+                            TextBlock::new()
+                                .text("Import Tabs & Groups (.json)")
+                                .font_size(12.0),
+                        ),
+                ))
+                .into(),
+        ]);
+
+        stack_cards(vec![layout_card, behavior_card, tab_sync_card, toolbar_card])
     }
 
     fn render_autofill(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
@@ -1310,6 +1746,392 @@ impl SettingsWindow {
                     list_rows.extend(entry_views);
                 }
                 cards.push(setting_card(list_rows));
+
+                // Encrypted .navi-vault portable export / import
+                let backup_file = self
+                    .services
+                    .user_data_dir
+                    .join("chronos-navi-backup.navi-vault");
+                cards.push(setting_card(vec![
+                    section_title("Encrypted .navi-vault Export / Import"),
+                    TextBlock::new()
+                        .text(format!(
+                            "Portable Argon2id + AES-256-GCM archive: {}",
+                            backup_file.display()
+                        ))
+                        .font_size(11.0)
+                        .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .into(),
+                    PasswordBox::new()
+                        .password(self.vault_export_pass_draft.clone())
+                        .placeholder_text("Backup encryption passphrase (min 4 chars)")
+                        .password_reveal_mode(PasswordRevealMode::Peek)
+                        .on_password_changed(
+                            context.callback(SettingsMessage::VaultExportPassDraft),
+                        )
+                        .into(),
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
+                        .column_spacing(8.0)
+                        .children((
+                            Button::new()
+                                .height(30.0)
+                                .horizontal_alignment(HorizontalAlignment::Stretch)
+                                .style(ButtonStyle::Accent)
+                                .grid_column(0)
+                                .on_click(context.message(SettingsMessage::ExportEncryptedVault))
+                                .content(
+                                    TextBlock::new().text("Export .navi-vault").font_size(12.0),
+                                ),
+                            Button::new()
+                                .height(30.0)
+                                .horizontal_alignment(HorizontalAlignment::Stretch)
+                                .grid_column(1)
+                                .on_click(context.message(SettingsMessage::ImportEncryptedVault))
+                                .content(
+                                    TextBlock::new().text("Import .navi-vault").font_size(12.0),
+                                ),
+                        ))
+                        .into(),
+                ]));
+
+                // WebAuthn / Windows Hello Passkeys
+                let passkeys = self.services.vault.list_passkeys().unwrap_or_default();
+                let mut pk_rows: Vec<View> = vec![
+                    section_title("WebAuthn & Windows Hello Passkeys"),
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Star(1.0), GridLength::Auto])
+                        .column_spacing(8.0)
+                        .children((
+                            TextBox::new()
+                                .text(self.passkey_rp_draft.clone())
+                                .placeholder_text("Site domain (e.g. github.com)")
+                                .on_text_changed(context.callback(SettingsMessage::PasskeyRpDraft))
+                                .grid_column(0),
+                            TextBox::new()
+                                .text(self.passkey_user_draft.clone())
+                                .placeholder_text("Account / username")
+                                .on_text_changed(
+                                    context.callback(SettingsMessage::PasskeyUserDraft),
+                                )
+                                .grid_column(1),
+                            Button::new()
+                                .height(32.0)
+                                .style(ButtonStyle::Accent)
+                                .grid_column(2)
+                                .on_click(context.message(SettingsMessage::EnrollPasskey))
+                                .content(TextBlock::new().text("Enroll Passkey").font_size(12.0)),
+                        ))
+                        .into(),
+                ];
+                if passkeys.is_empty() {
+                    pk_rows.push(
+                        TextBlock::new()
+                            .text("No local Windows Hello passkeys enrolled yet.")
+                            .font_size(11.5)
+                            .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                            .into(),
+                    );
+                } else {
+                    for pk in passkeys {
+                        let pk_id = pk.id.clone();
+                        let badge = if pk.windows_hello_backed {
+                            "Windows Hello"
+                        } else {
+                            "Vault Passkey"
+                        };
+                        pk_rows.push(
+                            Border::new()
+                                .corner_radius(CornerRadius::uniform(8.0))
+                                .background(Brush::from(Color::argb(0x10, 0xFF, 0xFF, 0xFF)))
+                                .padding(Thickness::new(12.0, 8.0, 12.0, 8.0))
+                                .content(
+                                    Grid::new()
+                                        .columns([GridLength::Star(1.0), GridLength::Auto])
+                                        .column_spacing(8.0)
+                                        .children((
+                                            StackPanel::new().grid_column(0).children((
+                                                TextBlock::new()
+                                                    .text(format!("{}  ·  {}", pk.rp_id, badge))
+                                                    .font_size(12.0)
+                                                    .font_weight(FontWeight::SEMI_BOLD),
+                                                TextBlock::new()
+                                                    .text(pk.username)
+                                                    .font_size(11.0)
+                                                    .foreground(Brush::from(Color::argb(
+                                                        0xBB, 0xFF, 0xFF, 0xFF,
+                                                    ))),
+                                            )),
+                                            Button::new()
+                                                .height(26.0)
+                                                .grid_column(1)
+                                                .on_click(context.message(
+                                                    SettingsMessage::DeletePasskey(pk_id),
+                                                ))
+                                                .content(
+                                                    TextBlock::new().text("Delete").font_size(11.0),
+                                                ),
+                                        )),
+                                )
+                                .into(),
+                        );
+                    }
+                }
+                cards.push(setting_card(pk_rows));
+
+                // Local Encrypted Payment Cards
+                let payment_cards = self.services.vault.list_payment_cards().unwrap_or_default();
+                let mut card_rows: Vec<View> = vec![
+                    section_title("Local Encrypted Payment Cards (Offline AutoFill)"),
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
+                        .column_spacing(8.0)
+                        .children((
+                            TextBox::new()
+                                .text(self.card_label_draft.clone())
+                                .placeholder_text("Card nickname (e.g. Personal Visa)")
+                                .on_text_changed(context.callback(SettingsMessage::CardLabelDraft))
+                                .grid_column(0),
+                            TextBox::new()
+                                .text(self.card_holder_draft.clone())
+                                .placeholder_text("Cardholder name")
+                                .on_text_changed(context.callback(SettingsMessage::CardHolderDraft))
+                                .grid_column(1),
+                        ))
+                        .into(),
+                    Grid::new()
+                        .columns([
+                            GridLength::Star(2.0),
+                            GridLength::Star(0.7),
+                            GridLength::Star(0.7),
+                            GridLength::Star(0.8),
+                            GridLength::Auto,
+                        ])
+                        .column_spacing(6.0)
+                        .children((
+                            TextBox::new()
+                                .text(self.card_number_draft.clone())
+                                .placeholder_text("Card number")
+                                .on_text_changed(context.callback(SettingsMessage::CardNumberDraft))
+                                .grid_column(0),
+                            TextBox::new()
+                                .text(self.card_exp_month_draft.clone())
+                                .placeholder_text("MM")
+                                .on_text_changed(
+                                    context.callback(SettingsMessage::CardExpMonthDraft),
+                                )
+                                .grid_column(1),
+                            TextBox::new()
+                                .text(self.card_exp_year_draft.clone())
+                                .placeholder_text("YY")
+                                .on_text_changed(
+                                    context.callback(SettingsMessage::CardExpYearDraft),
+                                )
+                                .grid_column(2),
+                            PasswordBox::new()
+                                .password(self.card_cvc_draft.clone())
+                                .placeholder_text("CVC")
+                                .password_reveal_mode(PasswordRevealMode::Peek)
+                                .on_password_changed(
+                                    context.callback(SettingsMessage::CardCvcDraft),
+                                )
+                                .grid_column(3),
+                            Button::new()
+                                .height(32.0)
+                                .style(ButtonStyle::Accent)
+                                .grid_column(4)
+                                .on_click(context.message(SettingsMessage::SavePaymentCard))
+                                .content(TextBlock::new().text("Save Card").font_size(12.0)),
+                        ))
+                        .into(),
+                ];
+                if payment_cards.is_empty() {
+                    card_rows.push(
+                        TextBlock::new()
+                            .text("No local payment cards stored yet.")
+                            .font_size(11.5)
+                            .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                            .into(),
+                    );
+                } else {
+                    for card in payment_cards {
+                        let masked = card.masked_number();
+                        let copy_num = card.number.clone();
+                        let del_id = card.id.clone();
+                        card_rows.push(
+                            Border::new()
+                                .corner_radius(CornerRadius::uniform(8.0))
+                                .background(Brush::from(Color::argb(0x10, 0xFF, 0xFF, 0xFF)))
+                                .padding(Thickness::new(12.0, 8.0, 12.0, 8.0))
+                                .content(
+                                    Grid::new()
+                                        .columns([
+                                            GridLength::Star(1.0),
+                                            GridLength::Auto,
+                                            GridLength::Auto,
+                                        ])
+                                        .column_spacing(6.0)
+                                        .children((
+                                            StackPanel::new().grid_column(0).children((
+                                                TextBlock::new()
+                                                    .text(format!("{}  ·  {masked}", card.label))
+                                                    .font_size(12.0)
+                                                    .font_weight(FontWeight::SEMI_BOLD),
+                                                TextBlock::new()
+                                                    .text(format!(
+                                                        "{}  ·  Exp {}/{}",
+                                                        card.cardholder,
+                                                        card.exp_month,
+                                                        card.exp_year
+                                                    ))
+                                                    .font_size(11.0)
+                                                    .foreground(Brush::from(Color::argb(
+                                                        0xBB, 0xFF, 0xFF, 0xFF,
+                                                    ))),
+                                            )),
+                                            Button::new()
+                                                .height(26.0)
+                                                .grid_column(1)
+                                                .on_click(
+                                                    context.message(
+                                                        SettingsMessage::CopyCardNumber(copy_num),
+                                                    ),
+                                                )
+                                                .content(
+                                                    TextBlock::new().text("Copy").font_size(11.0),
+                                                ),
+                                            Button::new()
+                                                .height(26.0)
+                                                .grid_column(2)
+                                                .on_click(
+                                                    context.message(
+                                                        SettingsMessage::DeletePaymentCard(del_id),
+                                                    ),
+                                                )
+                                                .content(
+                                                    TextBlock::new().text("Delete").font_size(11.0),
+                                                ),
+                                        )),
+                                )
+                                .into(),
+                        );
+                    }
+                }
+                cards.push(setting_card(card_rows));
+
+                // Hide My Email — 100% local +alias generator & tracker
+                let aliases = self.services.vault.list_email_aliases().unwrap_or_default();
+                let mut alias_rows: Vec<View> = vec![
+                    section_title("Hide My Email — Local Alias Generator"),
+                    TextBlock::new()
+                        .text("Generates and tracks unique +alias labels locally inside your encrypted vault (zero external APIs).")
+                        .font_size(11.0)
+                        .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .into(),
+                    Grid::new()
+                        .columns([GridLength::Star(1.2), GridLength::Star(1.0), GridLength::Auto])
+                        .column_spacing(8.0)
+                        .children((
+                            TextBox::new()
+                                .text(self.alias_base_draft.clone())
+                                .placeholder_text("Base email (e.g. you@example.com)")
+                                .on_text_changed(context.callback(SettingsMessage::AliasBaseDraft))
+                                .grid_column(0),
+                            TextBox::new()
+                                .text(self.alias_site_draft.clone())
+                                .placeholder_text("Site / label (e.g. newsletter)")
+                                .on_text_changed(context.callback(SettingsMessage::AliasSiteDraft))
+                                .grid_column(1),
+                            Button::new()
+                                .height(32.0)
+                                .style(ButtonStyle::Accent)
+                                .grid_column(2)
+                                .on_click(context.message(SettingsMessage::GenerateEmailAlias))
+                                .content(
+                                    TextBlock::new().text("Generate & Copy").font_size(12.0),
+                                ),
+                        ))
+                        .into(),
+                ];
+                if aliases.is_empty() {
+                    alias_rows.push(
+                        TextBlock::new()
+                            .text("No local email aliases generated yet.")
+                            .font_size(11.5)
+                            .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                            .into(),
+                    );
+                } else {
+                    for alias in aliases {
+                        let copy_addr = alias.alias.clone();
+                        let toggle_id = alias.id.clone();
+                        let del_id = alias.id.clone();
+                        let status_tag = if alias.active { "Active" } else { "Paused" };
+                        alias_rows.push(
+                            Border::new()
+                                .corner_radius(CornerRadius::uniform(8.0))
+                                .background(Brush::from(Color::argb(0x10, 0xFF, 0xFF, 0xFF)))
+                                .padding(Thickness::new(12.0, 8.0, 12.0, 8.0))
+                                .content(
+                                    Grid::new()
+                                        .columns([
+                                            GridLength::Star(1.0),
+                                            GridLength::Auto,
+                                            GridLength::Auto,
+                                            GridLength::Auto,
+                                        ])
+                                        .column_spacing(6.0)
+                                        .children((
+                                            StackPanel::new().grid_column(0).children((
+                                                TextBlock::new()
+                                                    .text(alias.alias)
+                                                    .font_size(12.0)
+                                                    .font_weight(FontWeight::SEMI_BOLD),
+                                                TextBlock::new()
+                                                    .text(format!("{}  ·  {status_tag}", alias.site))
+                                                    .font_size(11.0)
+                                                    .foreground(Brush::from(Color::argb(
+                                                        0xBB, 0xFF, 0xFF, 0xFF,
+                                                    ))),
+                                            )),
+                                            Button::new()
+                                                .height(26.0)
+                                                .grid_column(1)
+                                                .on_click(context.message(
+                                                    SettingsMessage::CopyAlias(copy_addr),
+                                                ))
+                                                .content(
+                                                    TextBlock::new().text("Copy").font_size(11.0),
+                                                ),
+                                            ToggleSwitch::new()
+                                                .is_on(alias.active)
+                                                .on_toggled(context.callback(move |v| {
+                                                    SettingsMessage::ToggleAliasActive(
+                                                        toggle_id.clone(),
+                                                        v,
+                                                    )
+                                                }))
+                                                .grid_column(2),
+                                            Button::new()
+                                                .height(26.0)
+                                                .grid_column(3)
+                                                .on_click(
+                                                    context.message(
+                                                        SettingsMessage::DeleteEmailAlias(del_id),
+                                                    ),
+                                                )
+                                                .content(
+                                                    TextBlock::new().text("Delete").font_size(11.0),
+                                                ),
+                                        )),
+                                )
+                                .into(),
+                        );
+                    }
+                }
+                cards.push(setting_card(alias_rows));
             }
         }
 
@@ -1447,7 +2269,72 @@ impl SettingsWindow {
                 .into(),
         ]);
 
-        stack_cards(vec![tracking_card, ungoogled_card])
+        let doh_opts: Vec<&str> = DohProvider::ALL.iter().map(|p| p.display_name()).collect();
+        let network_privacy_card = setting_card(vec![
+            section_title("Private Network, DNS-over-HTTPS (DoH) & Proxy"),
+            toggle_setting(
+                "Enable Local DNS-over-HTTPS (DoH)",
+                cfg.doh_enabled,
+                context.callback(SettingsMessage::ToggleDohEnabled),
+            ),
+            combo_setting(
+                "DNS-over-HTTPS Provider",
+                doh_opts,
+                cfg.doh_provider.to_index(),
+                context.callback(SettingsMessage::SetDohProvider),
+            ),
+            Grid::new()
+                .columns([GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(8.0)
+                .children((
+                    TextBox::new()
+                        .text(self.custom_doh_draft.clone())
+                        .placeholder_text("Custom DoH URL (e.g. https://dns.nextdns.io/...)")
+                        .on_text_changed(context.callback(SettingsMessage::CustomDohDraft))
+                        .grid_column(0),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(1)
+                        .on_click(context.message(SettingsMessage::ApplyCustomDoh))
+                        .content(TextBlock::new().text("Save DoH").font_size(12.0)),
+                ))
+                .into(),
+            toggle_setting(
+                "Strict Anti-Fingerprinting (Canvas Noise & WebRTC IP Protection)",
+                cfg.strict_anti_fingerprinting,
+                context.callback(SettingsMessage::ToggleStrictAntiFingerprinting),
+            ),
+            Grid::new()
+                .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
+                .column_spacing(8.0)
+                .children((
+                    TextBox::new()
+                        .text(self.custom_proxy_draft.clone())
+                        .placeholder_text(
+                            "Optional proxy (socks5://127.0.0.1:1080 or http://127.0.0.1:8080)",
+                        )
+                        .on_text_changed(context.callback(SettingsMessage::CustomProxyDraft))
+                        .grid_column(0),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(1)
+                        .on_click(context.message(SettingsMessage::ApplyCustomProxy))
+                        .content(TextBlock::new().text("Save Proxy").font_size(12.0)),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(2)
+                        .on_click(context.message(SettingsMessage::ClearCustomProxy))
+                        .content(TextBlock::new().text("Clear").font_size(12.0)),
+                ))
+                .into(),
+            TextBlock::new()
+                .text("DoH, anti-fingerprinting, and proxy Chromium switches apply on next launch.")
+                .font_size(11.0)
+                .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                .into(),
+        ]);
+
+        stack_cards(vec![tracking_card, network_privacy_card, ungoogled_card])
     }
 
     fn render_websites(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
