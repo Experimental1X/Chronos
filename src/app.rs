@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use windows_reactor::{
     App, ChildrenControl, Component, ComponentContext, CompositionHostEvent, ElementRef, Grid,
-    GridChildExt, GridLength, TextBox, View, ViewContext, WindowBackdrop, WindowSize, WindowVisuals,
+    GridChildExt, GridLength, TextBox, View, ViewContext, WindowBackdrop, WindowSize,
+    WindowVisuals,
 };
 
 use crate::engine::{CefController, ChildBounds, EngineEvent, WindowId, viewport};

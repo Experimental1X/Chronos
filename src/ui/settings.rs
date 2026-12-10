@@ -15,8 +15,8 @@ use windows_reactor::{
 use crate::engine::process;
 use crate::state::{
     AppServices, AutoCloseTabs, BrowserConfigData, CrossWindowCommand, MinimumFontSize,
-    NewPageBehavior, START_PAGE_TOKEN, SearchEngine, SettingsPane, StartupBehavior, TabOpenBehavior,
-    ThemePreference,
+    NewPageBehavior, START_PAGE_TOKEN, SearchEngine, SettingsPane, StartupBehavior,
+    TabOpenBehavior, ThemePreference,
 };
 use crate::tabs::{TabBarMode, ToolbarItemId};
 use crate::vault::{VaultStatus, records::Credential};
@@ -315,8 +315,7 @@ impl Component for SettingsWindow {
                 self.status_message = Some("Homepage reset to Chronos Navi Start Page.".into());
             }
             SettingsMessage::ToggleAskForEachDownload(v) => {
-                self.services
-                    .update_config(|c| c.ask_for_each_download = v);
+                self.services.update_config(|c| c.ask_for_each_download = v);
             }
             SettingsMessage::SetGlassTint(tint) => {
                 let clamped = tint.clamp(0.0, 1.0);
