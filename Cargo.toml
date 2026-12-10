@@ -1,13 +1,13 @@
 [package]
-name = "safari-winclone"
-version = "0.1.0"
+name = "chronos-navi"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
-description = "Safari 27 WinClone - a hardware-accelerated, privacy-first WinUI 3 browser shell for Windows"
+description = "Chronos Navi - hardware-accelerated, privacy-first WinUI 3 Liquid Glass browser for Windows"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Experimental1X/Chronos"
 readme = "README.md"
-default-run = "safari-winclone"
+default-run = "chronos-navi"
 keywords = ["winui3", "windows", "browser", "winapp-sdk"]
 categories = ["gui"]
 
@@ -62,12 +62,16 @@ zeroize = { version = "1", features = ["derive"] }
 # `ffmpeg_branding="Chrome"`) via `CEF_PATH`.
 cef = { version = "150.2.1", default-features = false, optional = true }
 
+# Same WinRT runtime version as windows-reactor (`0.100.0`) for blocking
+# `IAsyncOperation` calls on Windows Hello biometric verification threads.
+windows-future = "0.100.0"
+
 # --- Shared --------------------------------------------------------------
 thiserror = "2.0.21"
 
 [build-dependencies]
 # Stages the self-contained Windows App SDK runtime and embeds the reg-free
-# WinRT activation manifest directly into `safari-winclone.exe`.
+# WinRT activation manifest directly into `chronos-navi.exe`.
 windows-reactor-setup = "0.100.0"
 
 [features]

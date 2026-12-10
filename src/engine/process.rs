@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn launch_config_includes_hardened_privacy_flags() {
-        let config = LaunchConfig::new("chronos.exe", "profile");
+        let config = LaunchConfig::new("chronos-navi.exe", "profile");
         let args = config.arguments();
         assert!(args.contains(&"--disable-background-networking".to_string()));
         assert!(args.contains(&"--disable-sync".to_string()));

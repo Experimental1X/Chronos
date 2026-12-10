@@ -1,6 +1,6 @@
 //! Apple-cloud interception policy.
 //!
-//! Safari 27 WinClone never talks to Apple's cloud services. When the user
+//! Chronos Navi never talks to Apple's cloud services. When the user
 //! navigates to a URL that would normally be serviced by iCloud — Keychain
 //! sync, iCloud Drive, Find My — the request is caught *before* it reaches
 //! the network stack and rerouted to a local, offline equivalent.

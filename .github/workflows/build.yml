@@ -161,8 +161,8 @@ jobs:
             Copy-Item -Recurse -Force (Join-Path $env:CEF_DIR "locales") dist/stage/locales
           }
 
-          # Copy safari-winclone.exe and self-contained Windows App SDK runtime assets staged by build.rs.
-          Copy-Item target/release/safari-winclone.exe dist/stage/
+          # Copy chronos-navi.exe and self-contained Windows App SDK runtime assets staged by build.rs.
+          Copy-Item target/release/chronos-navi.exe dist/stage/
           foreach ($pattern in @("*.dll", "*.pri", "*.bin", "*.dat", "*.pak")) {
             Get-ChildItem target/release -Filter $pattern -File -ErrorAction SilentlyContinue |
               Copy-Item -Destination dist/stage/
@@ -174,7 +174,7 @@ jobs:
           }
 
           foreach ($required in @(
-            "safari-winclone.exe",
+            "chronos-navi.exe",
             "libcef.dll",
             "icudtl.dat",
             "resources.pak",
@@ -192,15 +192,18 @@ jobs:
             }
           }
 
-          $exePath = (Resolve-Path "dist/stage/safari-winclone.exe").Path
+          $exePath = (Resolve-Path "dist/stage/chronos-navi.exe").Path
           $manifestOut = Join-Path $env:RUNNER_TEMP "embedded.manifest"
           & mt.exe "-inputresource:$exePath;#1" "-out:$manifestOut"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $manifestOut)) {
-            throw "Failed to extract embedded Win32 manifest from safari-winclone.exe"
+            throw "Failed to extract embedded Win32 manifest from chronos-navi.exe"
           }
           $manifestXml = Get-Content $manifestOut -Raw
           if ($manifestXml -notmatch 'windows-reactor-self-contained' -or $manifestXml -notmatch 'activatableClass') {
             throw "Embedded manifest missing windows-reactor self-contained / reg-free WinRT entries"
+          }
+          if ($manifestXml -notmatch 'Chronos') {
+            throw "Embedded manifest missing Chronos Navi branding metadata"
           }
           $activatableCount = ([regex]::Matches($manifestXml, 'activatableClass')).Count
           Remove-Item -Force $manifestOut
@@ -210,16 +213,16 @@ jobs:
           $stagedMb = [math]::Round(((Get-ChildItem dist/stage -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 2)
           Write-Host "Staged portable payload: $stagedFiles files ($stagedMb MB uncompressed)"
 
-          Compress-Archive -Path dist/stage/* -DestinationPath dist/chronos-windows-x64.zip -Force
+          Compress-Archive -Path dist/stage/* -DestinationPath dist/chronos-navi-windows-x64.zip -Force
           Remove-Item -Recurse -Force dist/stage
 
-          $zipSizeMb = [math]::Round((Get-Item dist/chronos-windows-x64.zip).Length / 1MB, 2)
+          $zipSizeMb = [math]::Round((Get-Item dist/chronos-navi-windows-x64.zip).Length / 1MB, 2)
           Write-Host "Portable archive size: $zipSizeMb MB"
           Get-PSDrive -PSProvider FileSystem | Select-Object Name, Used, Free | Format-Table -AutoSize
 
       - name: Upload portable release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: chronos-windows-x64
-          path: dist/chronos-windows-x64.zip
+          name: chronos-navi-windows-x64
+          path: dist/chronos-navi-windows-x64.zip
           if-no-files-found: error

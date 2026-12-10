@@ -1,108 +1,329 @@
-//! The tab strip.
-//!
-//! Safari 27 renders floating tab segments above or inside the unified chrome.
+//! Multi-tab floating Liquid Glass tab strip with collapsible colored Tab Groups
+//! and Split View controls.
 
 use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, Component,
-    ContentControl, CornerRadius, FontIcon, Grid, GridChildExt, GridLength, HorizontalAlignment,
-    LayoutControl, Orientation, ResourceOverrides, ResourceValue, StackPanel, Symbol, SymbolIcon,
-    TextBlock, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
+    ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt, GridLength,
+    HorizontalAlignment, Key, LayoutControl, Orientation, ResourceOverrides, ResourceValue,
+    ScrollBarVisibility, ScrollViewer, StackPanel, Symbol, SymbolIcon, TextBlock, TextTrimming,
+    Thickness, VerticalAlignment, View, ViewContext,
 };
 
+use crate::tabs::{GroupId, TabBarMode, TabId};
 use crate::ui::{Actions, render, xaml_loader};
 
-/// Identifier of the new tab button.
 pub const NEW_TAB_BUTTON_ID: &str = "TabStripNewTabButton";
-/// Identifier of the tab title text.
 pub const TAB_TITLE_ID: &str = "TabStripTitleText";
 
-/// The markup template.
 const TEMPLATE: &str = include_str!("xaml/TabStrip.xaml");
 
-/// State rendered by the tab strip.
-#[derive(Debug, Clone, Default)]
-pub struct TabStripModel {
-    /// Title of the active tab.
-    pub active_title: String,
-    /// Whether the active tab is currently loading.
-    pub is_loading: bool,
-    /// Number of open tabs.
+/// Visual representation of one Tab Group pill on the strip.
+#[derive(Debug, Clone)]
+pub struct TabGroupItem {
+    pub id: GroupId,
+    pub name: String,
+    pub rgb: (u8, u8, u8),
+    pub collapsed: bool,
     pub tab_count: usize,
+    pub on_toggle_collapse: Callback<()>,
+    pub on_cycle_color: Callback<()>,
 }
 
-/// Builds the live interactive tab strip.
-pub fn build_interactive(model: &TabStripModel, on_new_tab: Callback<()>) -> View {
-    let icon = if model.is_loading {
-        "\u{E72C}"
-    } else {
-        "\u{E774}"
-    };
-    let title = if model.active_title.is_empty() {
-        "Start Page".to_string()
-    } else {
-        model.active_title.clone()
-    };
+/// Visual representation of one tab pill on the strip.
+#[derive(Debug, Clone)]
+pub struct TabPillItem {
+    pub id: TabId,
+    pub title: String,
+    pub is_active: bool,
+    pub is_loading: bool,
+    pub is_private: bool,
+    pub split_role: Option<&'static str>,
+    pub group_rgb: Option<(u8, u8, u8)>,
+    pub on_select: Callback<()>,
+    pub on_close: Callback<()>,
+}
 
-    let tab_inner = StackPanel::new()
-        .orientation(Orientation::Horizontal)
-        .spacing(6.0)
-        .vertical_alignment(VerticalAlignment::Center)
-        .children((
-            FontIcon::new().glyph(icon),
-            TextBlock::new()
-                .text(title)
-                .font_size(12.0)
-                .max_lines(1)
-                .text_trimming(TextTrimming::CharacterEllipsis),
+/// Complete live model for [`build_interactive`].
+#[derive(Debug, Clone, Default)]
+pub struct TabStripModel {
+    pub active_title: String,
+    pub is_loading: bool,
+    pub tab_count: usize,
+    pub mode: TabBarMode,
+    pub is_private: bool,
+    pub split_active: bool,
+    pub groups: Vec<TabGroupItem>,
+    pub tabs: Vec<TabPillItem>,
+}
+
+/// Callbacks triggered from the Separate tab strip.
+pub struct TabStripCallbacks {
+    pub on_new_tab: Callback<()>,
+    pub on_new_group: Callback<()>,
+    pub on_swap_split: Callback<()>,
+}
+
+/// Builds the live floating tab strip, or [`View::empty`] in Compact mode.
+pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) -> View {
+    if model.mode == TabBarMode::Compact {
+        return View::empty();
+    }
+
+    let mut strip_children: Vec<(Key, View)> = Vec::new();
+
+    for group in &model.groups {
+        strip_children.push((
+            Key::from(format!("group-{}", group.id)),
+            build_group_pill(group),
         ));
+    }
 
-    let active_tab = Border::new()
-        .min_width(180.0)
-        .max_width(240.0)
-        .height(28.0)
-        .corner_radius(CornerRadius::uniform(8.0))
-        .background(Brush::from(Color::argb(0x1A, 0xFF, 0xFF, 0xFF)))
-        .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x26, 0xFF, 0xFF, 0xFF)))
-        .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
-        .horizontal_alignment(HorizontalAlignment::Left)
-        .vertical_alignment(VerticalAlignment::Center)
-        .content(tab_inner);
-
-    let tabs_row = StackPanel::new()
-        .orientation(Orientation::Horizontal)
-        .spacing(6.0)
-        .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(0)
-        .children((active_tab,));
+    for tab in &model.tabs {
+        strip_children.push((Key::from(format!("tab-{}", tab.id)), build_tab_pill(tab)));
+    }
 
     let add_icon = SymbolIcon::new().symbol(Symbol::Add);
-    let overrides = ResourceOverrides::new().set(
-        "ButtonPadding",
-        ResourceValue::Thickness(Thickness::uniform(0.0)),
-    );
-    let new_tab_btn = Button::new()
-        .width(32.0)
-        .height(28.0)
-        .style(ButtonStyle::Subtle)
-        .resource_overrides(overrides)
-        .horizontal_content_alignment(HorizontalAlignment::Center)
-        .vertical_content_alignment(VerticalAlignment::Center)
+    let new_tab_btn = zero_pad_button(30.0, 28.0, callbacks.on_new_tab)
         .vertical_alignment(VerticalAlignment::Center)
-        .on_click(on_new_tab)
-        .grid_column(1)
         .content(add_icon);
+    strip_children.push((Key::from("add-tab"), new_tab_btn.into()));
+
+    let tabs_scroll = ScrollViewer::new()
+        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Auto)
+        .vertical_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+        .grid_column(0)
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(6.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .keyed_children(strip_children),
+        );
+
+    let mut right_actions: Vec<(Key, View)> = Vec::new();
+    if model.split_active {
+        let swap_pill = Border::new()
+            .height(26.0)
+            .corner_radius(CornerRadius::uniform(8.0))
+            .background(Brush::from(Color::argb(0x2E, 0x0A, 0x84, 0xFF)))
+            .border_thickness(Thickness::uniform(1.0))
+            .border_brush(Brush::from(Color::argb(0x66, 0x5A, 0xAD, 0xFF)))
+            .content(
+                zero_pad_button(84.0, 26.0, callbacks.on_swap_split).content(
+                    TextBlock::new()
+                        .text("⇄ Swap Split")
+                        .font_size(11.0)
+                        .font_weight(FontWeight::SEMI_BOLD),
+                ),
+            );
+        right_actions.push((Key::from("swap-split"), swap_pill.into()));
+    }
+
+    let new_group_pill = Border::new()
+        .height(26.0)
+        .corner_radius(CornerRadius::uniform(8.0))
+        .background(Brush::from(Color::argb(0x14, 0xFF, 0xFF, 0xFF)))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+        .content(
+            zero_pad_button(78.0, 26.0, callbacks.on_new_group)
+                .content(TextBlock::new().text("+ Group").font_size(11.0)),
+        );
+    right_actions.push((Key::from("new-group"), new_group_pill.into()));
+
+    let right_row = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(6.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .margin(Thickness::new(8.0, 0.0, 0.0, 0.0))
+        .grid_column(1)
+        .keyed_children(right_actions);
+
+    let strip_bg = if model.is_private {
+        Brush::from(Color::argb(0x32, 0x26, 0x1B, 0x3A))
+    } else {
+        Brush::from(Color::argb(0, 0, 0, 0))
+    };
 
     Grid::new()
         .height(36.0)
         .margin(Thickness::new(12.0, 0.0, 12.0, 0.0))
         .columns([GridLength::Star(1.0), GridLength::Auto])
-        .background(Brush::from(Color::argb(0, 0, 0, 0)))
+        .background(strip_bg)
         .grid_row(1)
-        .children((tabs_row, new_tab_btn))
+        .children((tabs_scroll, right_row))
 }
 
-/// Builds the tab strip from the static XAML template and binds it to `actions`.
+fn build_group_pill(group: &TabGroupItem) -> View {
+    let (r, g, b) = group.rgb;
+    let swatch_btn = zero_pad_button(14.0, 14.0, group.on_cycle_color.clone()).content(
+        Border::new()
+            .width(9.0)
+            .height(9.0)
+            .corner_radius(CornerRadius::uniform(5.0))
+            .background(Brush::from(Color::rgb(r, g, b))),
+    );
+
+    let chevron = if group.collapsed { "▸" } else { "▾" };
+    let label = format!("{} {} ({})", chevron, group.name, group.tab_count);
+    let label_btn = Button::new()
+        .height(24.0)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_overrides())
+        .on_click(group.on_toggle_collapse.clone())
+        .content(
+            TextBlock::new()
+                .text(label)
+                .font_size(11.0)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .margin(Thickness::new(4.0, 0.0, 6.0, 0.0)),
+        );
+
+    Border::new()
+        .height(26.0)
+        .corner_radius(CornerRadius::uniform(8.0))
+        .background(Brush::from(Color::argb(0x28, r, g, b)))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(Color::argb(0x70, r, g, b)))
+        .padding(Thickness::new(6.0, 0.0, 4.0, 0.0))
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(4.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((swatch_btn, label_btn)),
+        )
+        .into()
+}
+
+fn build_tab_pill(tab: &TabPillItem) -> View {
+    let icon = if tab.is_loading {
+        "\u{E72C}"
+    } else if tab.is_private {
+        "\u{E727}"
+    } else {
+        "\u{E774}"
+    };
+
+    let leading: View = if let Some((r, g, b)) = tab.group_rgb {
+        Border::new()
+            .width(7.0)
+            .height(7.0)
+            .corner_radius(CornerRadius::uniform(4.0))
+            .background(Brush::from(Color::rgb(r, g, b)))
+            .vertical_alignment(VerticalAlignment::Center)
+            .into()
+    } else {
+        FontIcon::new().glyph(icon).into()
+    };
+
+    let title = if tab.title.trim().is_empty() {
+        "Start Page".to_string()
+    } else {
+        tab.title.clone()
+    };
+
+    let mut label_parts: Vec<(Key, View)> = vec![
+        (Key::from("icon"), leading),
+        (
+            Key::from("title"),
+            TextBlock::new()
+                .text(title)
+                .font_size(12.0)
+                .max_lines(1)
+                .text_trimming(TextTrimming::CharacterEllipsis)
+                .vertical_alignment(VerticalAlignment::Center)
+                .into(),
+        ),
+    ];
+
+    if let Some(role) = tab.split_role {
+        label_parts.push((
+            Key::from("split"),
+            Border::new()
+                .corner_radius(CornerRadius::uniform(4.0))
+                .background(Brush::from(Color::argb(0x44, 0x0A, 0x84, 0xFF)))
+                .padding(Thickness::new(4.0, 0.0, 4.0, 0.0))
+                .content(
+                    TextBlock::new()
+                        .text(role)
+                        .font_size(9.0)
+                        .font_weight(FontWeight::SEMI_BOLD),
+                )
+                .into(),
+        ));
+    }
+
+    let select_btn = Button::new()
+        .height(26.0)
+        .min_width(110.0)
+        .max_width(196.0)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_overrides())
+        .horizontal_content_alignment(HorizontalAlignment::Left)
+        .vertical_content_alignment(VerticalAlignment::Center)
+        .on_click(tab.on_select.clone())
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(6.0)
+                .margin(Thickness::new(8.0, 0.0, 2.0, 0.0))
+                .vertical_alignment(VerticalAlignment::Center)
+                .keyed_children(label_parts),
+        );
+
+    let close_btn = zero_pad_button(20.0, 20.0, tab.on_close.clone())
+        .content(SymbolIcon::new().symbol(Symbol::Cancel));
+
+    let bg = if tab.is_active {
+        Color::argb(0x28, 0xFF, 0xFF, 0xFF)
+    } else {
+        Color::argb(0x10, 0xFF, 0xFF, 0xFF)
+    };
+    let border = if tab.is_active {
+        Color::argb(0x46, 0xFF, 0xFF, 0xFF)
+    } else {
+        Color::argb(0x18, 0xFF, 0xFF, 0xFF)
+    };
+
+    Border::new()
+        .height(28.0)
+        .corner_radius(CornerRadius::uniform(9.0))
+        .background(Brush::from(bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(border))
+        .padding(Thickness::new(0.0, 0.0, 4.0, 0.0))
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(2.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((select_btn, close_btn)),
+        )
+        .into()
+}
+
+fn zero_padding_overrides() -> ResourceOverrides {
+    ResourceOverrides::new().set(
+        "ButtonPadding",
+        ResourceValue::Thickness(Thickness::uniform(0.0)),
+    )
+}
+
+fn zero_pad_button(width: f64, height: f64, on_click: Callback<()>) -> Button {
+    Button::new()
+        .width(width)
+        .height(height)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_overrides())
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
+        .on_click(on_click)
+}
+
+/// Builds the tab strip from XAML.
 #[allow(dead_code)]
 pub fn build<C, M>(
     model: &TabStripModel,
@@ -116,7 +337,13 @@ where
     let mut tree = xaml_loader::parse(TEMPLATE).expect("TabStrip.xaml is well formed");
 
     if let Some(node) = tree.find_mut(TAB_TITLE_ID) {
-        node.set_attr("Text", model.active_title.clone());
+        let prefix = if model.is_loading { "◌ " } else { "" };
+        let title = if model.active_title.is_empty() {
+            "Start Page"
+        } else {
+            &model.active_title
+        };
+        node.set_attr("Text", format!("{prefix}{title}"));
     }
 
     render::render(&tree, context, actions)
@@ -130,5 +357,6 @@ mod tests {
     fn template_parses() {
         let tree = xaml_loader::parse(TEMPLATE).expect("TabStrip.xaml parses");
         assert!(tree.find(NEW_TAB_BUTTON_ID).is_some());
+        assert!(tree.find(TAB_TITLE_ID).is_some());
     }
 }

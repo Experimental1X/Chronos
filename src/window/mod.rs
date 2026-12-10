@@ -19,4 +19,7 @@ pub mod host;
 #[allow(unused_imports)]
 pub use backdrop::{BackdropKind, apply_backdrop};
 #[allow(unused_imports)]
-pub use host::{NativeWindow, resolve_current_window};
+pub use host::{
+    NativeWindow, ShortcutAction, claim_next_window, classify_shortcut, release_window,
+    resolve_current_window,
+};

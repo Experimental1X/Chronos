@@ -70,7 +70,7 @@ pub fn build_interactive(model: &DropdownModel, callbacks: DropdownCallbacks) ->
 
     let mut items = vec![
         TextBlock::new()
-            .text("Chronos Settings")
+            .text("Chronos Navi Quick Actions")
             .font_size(14.0)
             .font_weight(FontWeight::SEMI_BOLD)
             .into(),

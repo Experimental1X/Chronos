@@ -1,8 +1,8 @@
 //! The embedded browser engine.
 //!
-//! Chronos embeds prebuilt Chromium Embedded Framework (CEF) binaries with
+//! Chronos Navi embeds prebuilt Chromium Embedded Framework (CEF) binaries with
 //! proprietary media codecs and Ungoogled Chromium privacy hardening flags,
-//! hosting the Chromium viewport inside the WinUI 3 visual tree.
+//! hosting Chromium viewports inside the WinUI 3 visual tree.
 #![allow(dead_code)]
 
 pub mod bindings;
@@ -13,6 +13,6 @@ pub mod viewport;
 #[allow(unused_imports)]
 pub use bindings::NativeSurface;
 #[allow(unused_imports)]
-pub use cef_runtime::{CefController, CefRuntime, ChildBounds, EngineEvent};
+pub use cef_runtime::{CefController, CefRuntime, ChildBounds, EngineEvent, WindowId};
 #[allow(unused_imports)]
 pub use viewport::{ViewportState, placeholder_view};

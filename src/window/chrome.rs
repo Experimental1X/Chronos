@@ -1,6 +1,6 @@
-//! Geometry of the Safari 27 chrome.
+//! Geometry of the Chronos Navi Liquid Glass chrome.
 //!
-//! Safari draws its caption controls inside the top bar rather than in a
+//! Chronos Navi draws its caption controls inside the top bar rather than in a
 //! separate title bar. The metrics below describe the layout the shell
 //! reproduces, and they are shared by the renderer and by the native
 //! hit-testing that phase 2 adds.
@@ -32,7 +32,7 @@ impl Default for ChromeMetrics {
     }
 }
 
-/// The metrics Safari 27 uses.
+/// The metrics Chronos Navi uses for its Liquid Glass chrome.
 pub const SAFARI_METRICS: ChromeMetrics = ChromeMetrics {
     top_bar_height: 52.0,
     tab_strip_height: 36.0,

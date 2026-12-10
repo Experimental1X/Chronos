@@ -17,7 +17,10 @@
 
 pub mod dropdown;
 pub mod node;
+pub mod popovers;
 pub mod render;
+pub mod settings;
+pub mod sidebar;
 pub mod tabstrip;
 pub mod topbar;
 pub mod xaml_loader;

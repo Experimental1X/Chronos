@@ -202,6 +202,33 @@ impl VaultStore {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Lists and decrypts every stored credential ordered by origin and username.
+    pub fn list_all(&self) -> Result<Vec<Credential>, VaultError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, origin, username, secret, notes, created_at, updated_at
+               FROM credentials
+              ORDER BY origin, username",
+        )?;
+
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Vec<u8>>(3)?,
+                row.get::<_, Option<Vec<u8>>>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, i64>(6)?,
+            ))
+        })?;
+
+        let mut credentials = Vec::new();
+        for row in rows {
+            credentials.push(self.decrypt_row(row?)?);
+        }
+        Ok(credentials)
+    }
+
     /// Deletes a credential. Returns the number of rows removed.
     pub fn delete(&self, id: i64) -> Result<usize, VaultError> {
         Ok(self

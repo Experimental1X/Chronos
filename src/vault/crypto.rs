@@ -109,6 +109,15 @@ impl VaultKey {
         &self.0
     }
 
+    /// Reconstructs a vault key from raw 32-byte key material (for example
+    /// recovered from Windows Credential Manager + DPAPI).
+    pub fn from_bytes(raw: &[u8]) -> Result<Self, VaultError> {
+        let bytes: [u8; KEY_LEN] = raw
+            .try_into()
+            .map_err(|_| VaultError::InvalidKeyLength(KEY_LEN))?;
+        Ok(Self(Zeroizing::new(bytes)))
+    }
+
     /// Builds the AEAD cipher for this key.
     ///
     /// `Key<Aes256Gcm>` is an `Array<u8, U32>` -- the 32 byte key AES-256

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Tab strip. Safari 27 folds the tabs into the unified top bar; this
+  Tab strip. Chronos Navi folds the tabs into the unified top bar in Compact mode; this
   template keeps the tab presentation in one place so it can be merged into
   the toolbar without touching the toolbar markup.
 -->

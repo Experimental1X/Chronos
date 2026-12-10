@@ -1,8 +1,8 @@
-# Safari 27 WinClone
+# Chronos Navi
 
-A hardware-accelerated, privacy-first browser shell for Windows, written in
-pure Rust on top of WinUI 3 (Windows App SDK) and the Windows.UI.Composition
-layer.
+A hardware-accelerated, privacy-first browser for Windows, written in pure
+Rust on top of WinUI 3 (Windows App SDK), `Windows.UI.Composition`, and
+prebuilt Chromium Embedded Framework (CEF 150) with proprietary codecs.
 
 > **Phase 1 — Initialization & Architecture Scaffolding.**
 > This tree delivers the module boundaries, the working WinUI 3 window with a
@@ -24,7 +24,7 @@ src/
 ├── window/
 │   ├── host.rs           Native HWND resolution (raw Win32 FFI)
 │   ├── backdrop.rs       Mica / Mica Alt / Acrylic policy (WinUI + DWM)
-│   └── chrome.rs         Safari 27 chrome metrics and caption hit-testing
+│   └── chrome.rs         Chronos Navi chrome metrics and caption hit-testing
 ├── engine/
 │   ├── bindings.rs       C ABI of the native Chromium surface wrapper
 │   ├── process.rs        Launching and supervising the engine processes
@@ -40,7 +40,7 @@ src/
     ├── node.rs           Platform-neutral layout tree
     ├── xaml_loader.rs    Dependency-free parser for the XAML subset
     ├── render.rs         Layout tree -> live WinUI controls
-    ├── topbar.rs         The unified Safari 27 top bar
+    ├── topbar.rs         The unified Chronos Navi Liquid Glass top bar
     ├── tabstrip.rs       The tab strip
     ├── dropdown.rs       The settings popover
     └── xaml/             The markup templates (TopBar, TabStrip, SettingsDropdown)

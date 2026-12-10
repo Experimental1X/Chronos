@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Safari 27 unified top bar.
+  Chronos Navi Liquid Glass unified top bar.
 
   The markup is a strict subset of WinUI XAML: it parses both with the
   crate's own loader and, unchanged, with Microsoft.UI.Xaml.Markup.XamlReader
