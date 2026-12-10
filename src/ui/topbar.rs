@@ -715,6 +715,13 @@ fn vector_icon(data: &str) -> PathIcon {
         .vertical_alignment(VerticalAlignment::Center)
 }
 
+fn zero_padding_overrides() -> ResourceOverrides {
+    ResourceOverrides::new().set(
+        "ButtonPadding",
+        ResourceValue::Thickness(Thickness::uniform(0.0)),
+    )
+}
+
 fn compact_button(width: f64, height: f64, enabled: bool, on_click: Callback<()>) -> Button {
     let overrides = ResourceOverrides::new().set(
         "ButtonPadding",

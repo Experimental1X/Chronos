@@ -238,9 +238,12 @@ pub fn build(model: SidebarModel) -> View {
     let scroll = ScrollViewer::new()
         .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-        .padding(Thickness::new(10.0, 10.0, 10.0, 10.0))
         .grid_row(0)
-        .content(StackPanel::new().spacing(5.0).keyed_children(keyed));
+        .content(
+            Border::new()
+                .padding(Thickness::new(10.0, 10.0, 10.0, 10.0))
+                .content(StackPanel::new().spacing(5.0).keyed_children(keyed)),
+        );
 
     let settings_footer = Border::new()
         .border_thickness(Thickness::new(0.0, 1.0, 0.0, 0.0))
