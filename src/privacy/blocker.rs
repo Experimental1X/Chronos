@@ -224,7 +224,8 @@ impl PrivacyBlocker {
         let Some(req_host) = extract_host(&lower_url) else {
             return BlockDecision::Allow;
         };
-        let first_host = extract_host(&first_party_url.to_ascii_lowercase());
+        let first_lower = first_party_url.to_ascii_lowercase();
+        let first_host = extract_host(&first_lower);
         let is_third_party = match first_host {
             Some(fp) => !same_registrable_site(req_host, fp),
             None => false,
@@ -513,7 +514,8 @@ impl PrivacyLedger {
 
     /// Builds a summary Privacy Report for `page_url`.
     pub fn report_for_url(&self, page_url: &str) -> SitePrivacyReport {
-        let site = extract_host(&page_url.to_ascii_lowercase()).unwrap_or("unknown");
+        let page_lower = page_url.to_ascii_lowercase();
+        let site = extract_host(&page_lower).unwrap_or("unknown");
         let total = self.total_blocked();
         let Ok(guard) = self.per_site.lock() else {
             return SitePrivacyReport {

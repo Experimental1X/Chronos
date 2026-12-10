@@ -78,7 +78,7 @@ pub struct ActionsPopoverModel {
     pub on_open_devtools: Callback<()>,
     pub on_open_start_page: Callback<()>,
     pub on_open_youtube: Callback<()>,
-    pub on_toggle_toolbar_item: Box<dyn Fn(ToolbarItemId) -> Callback<bool>>,
+    pub toolbar_toggles: Vec<(ToolbarItemId, &'static str, Callback<bool>)>,
     pub on_reset_toolbar: Callback<()>,
     pub on_close: Callback<()>,
 }
@@ -381,20 +381,8 @@ pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
             .into(),
     );
 
-    let items = [
-        (ToolbarItemId::Sidebar, "Show Sidebar Button"),
-        (ToolbarItemId::PrivacyShield, "Show Privacy Shield"),
-        (ToolbarItemId::SplitView, "Show Split View Button"),
-        (ToolbarItemId::ReaderMode, "Show Reader Mode Button"),
-        (ToolbarItemId::Pip, "Show Picture-in-Picture Button"),
-        (ToolbarItemId::PasswordVault, "Show Passwords Vault Button"),
-    ];
-    for (id, label) in items {
-        rows.push(toggle_row(
-            label,
-            model.toolbar.is_visible(id),
-            (model.on_toggle_toolbar_item)(id),
-        ));
+    for (id, label, on_toggle) in model.toolbar_toggles {
+        rows.push(toggle_row(label, model.toolbar.is_visible(id), on_toggle));
     }
     rows.push(action_btn("Reset Default Toolbar", model.on_reset_toolbar));
 

@@ -149,6 +149,9 @@ pub enum Message {
     VaultSaveCredential,
     VaultLock,
     AutofillCredential { username: String, password: String },
+    WindowMinimize,
+    WindowMaximizeRestore,
+    WindowClose,
     Shortcut(ShortcutAction),
     WindowResized(WindowSize),
     ViewportMetrics { width: f64, height: f64, scale: f64 },
@@ -177,6 +180,7 @@ pub struct ChronosNaviApp {
     address_ref: ElementRef<TextBox>,
     viewport_ref: ElementRef<Grid>,
     native_window: Option<NativeWindow>,
+    is_maximized: bool,
     window_size: WindowSize,
     viewport_size_dips: Option<(f64, f64)>,
     viewport_scale: f64,
@@ -285,6 +289,13 @@ impl ChronosNaviApp {
             }
             let claimed = window::host::claim_next_window(&["Settings"]);
             if let Some(win) = claimed {
+                let top_h = self
+                    .services
+                    .snapshot_config()
+                    .tab_bar_mode
+                    .top_bar_height();
+                window::host::install_borderless_chrome(win, top_h);
+                self.is_maximized = window::host::is_window_maximized(win);
                 let sender = context.sender();
                 window::host::install_window_shortcut_hook(
                     win,
@@ -299,9 +310,10 @@ impl ChronosNaviApp {
         let Some(parent) = self.native_window else {
             return;
         };
+        let cfg = self.services.snapshot_config();
+        window::host::update_borderless_chrome_height(parent, cfg.tab_bar_mode.top_bar_height());
         let specs = self.compute_pane_bounds(parent);
         let is_private = self.tabs.is_private_window();
-        let cfg = self.services.snapshot_config();
         let total_blocked = self.services.ledger.total_blocked();
 
         for (tab_id, bounds) in &specs {
@@ -399,10 +411,11 @@ impl ChronosNaviApp {
                 } else {
                     url
                 };
+                let is_private = self.tabs.is_private_window();
                 if let Some(tab) = self.tabs.tab_by_id_mut(tab_id) {
                     tab.url = normalized.clone();
                     if normalized == START_PAGE_TOKEN && tab.title.is_empty() {
-                        tab.title = if self.tabs.is_private_window() {
+                        tab.title = if is_private {
                             "Private Browsing".to_owned()
                         } else {
                             "Start Page".to_owned()
@@ -591,6 +604,7 @@ impl Component for ChronosNaviApp {
             address_ref: ElementRef::new(),
             viewport_ref: ElementRef::new(),
             native_window: None,
+            is_maximized: false,
             window_size: WindowSize {
                 width: 1440.0,
                 height: 900.0,
@@ -719,6 +733,7 @@ impl Component for ChronosNaviApp {
             reader_active: active_tab.is_some_and(|t| t.reader_active),
             pip_active: active_tab.is_some_and(|t| t.pip_active),
             vault_unlocked: self.services.vault.is_unlocked(),
+            is_maximized: self.is_maximized,
             active_popover: self.active_popover,
         };
 
@@ -740,6 +755,9 @@ impl Component for ChronosNaviApp {
                 on_vault: context.message(Message::TogglePopover(PopoverKind::VaultQuick)),
                 on_new_tab: context.message(Message::NewTab(None)),
                 on_menu: context.message(Message::TogglePopover(PopoverKind::ActionsAndCustomize)),
+                on_minimize: context.message(Message::WindowMinimize),
+                on_maximize_restore: context.message(Message::WindowMaximizeRestore),
+                on_close: context.message(Message::WindowClose),
                 compact_tabs,
             },
         );
@@ -848,12 +866,8 @@ impl Component for ChronosNaviApp {
             .grid_row(2)
             .children((sidebar_view, main_pane));
 
-        let row0_h = cfg.tab_bar_mode.top_chrome_height().min(58.0);
-        let row1_h = if cfg.tab_bar_mode == TabBarMode::Compact {
-            0.0
-        } else {
-            36.0
-        };
+        let row0_h = cfg.tab_bar_mode.top_bar_height();
+        let row1_h = cfg.tab_bar_mode.tab_strip_height();
 
         Grid::new()
             .rows([
@@ -1051,9 +1065,27 @@ impl Component for ChronosNaviApp {
                 self.cef
                     .autofill_credentials(self.tabs.active_tab_id(), &username, &password);
             }
+            Message::WindowMinimize => {
+                if let Some(win) = self.native_window {
+                    window::host::minimize_window(win);
+                }
+            }
+            Message::WindowMaximizeRestore => {
+                if let Some(win) = self.native_window {
+                    self.is_maximized = window::host::toggle_maximize_window(win);
+                }
+            }
+            Message::WindowClose => {
+                if let Some(win) = self.native_window {
+                    window::host::close_window(win);
+                }
+            }
             Message::Shortcut(action) => self.handle_shortcut(action, context),
             Message::WindowResized(size) => {
                 self.window_size = size;
+                if let Some(win) = self.native_window {
+                    self.is_maximized = window::host::is_window_maximized(win);
+                }
                 let chrome_h = self
                     .services
                     .snapshot_config()
@@ -1268,7 +1300,23 @@ impl ChronosNaviApp {
                     .tabs
                     .active_tab()
                     .is_some_and(|t| t.cef_window.is_some());
-                let c_toggle = context.sender();
+                let toolbar_toggles = [
+                    (ToolbarItemId::Sidebar, "Show Sidebar Button"),
+                    (ToolbarItemId::PrivacyShield, "Show Privacy Shield"),
+                    (ToolbarItemId::SplitView, "Show Split View Button"),
+                    (ToolbarItemId::ReaderMode, "Show Reader Mode Button"),
+                    (ToolbarItemId::Pip, "Show Picture-in-Picture Button"),
+                    (ToolbarItemId::PasswordVault, "Show Passwords Vault Button"),
+                ]
+                .into_iter()
+                .map(|(id, label)| {
+                    (
+                        id,
+                        label,
+                        context.callback(move |v| Message::ToggleToolbarItem(id, v)),
+                    )
+                })
+                .collect();
                 ui::popovers::build_actions_customize(ui::popovers::ActionsPopoverModel {
                     engine_connected: any_connected,
                     tab_bar_mode: cfg.tab_bar_mode,
@@ -1285,12 +1333,7 @@ impl ChronosNaviApp {
                         .message(Message::NavigateActive(START_PAGE_TOKEN.into())),
                     on_open_youtube: context
                         .message(Message::NavigateActive("https://www.youtube.com".into())),
-                    on_toggle_toolbar_item: Box::new(move |id| {
-                        let s = c_toggle.clone();
-                        windows_reactor::Callback::from(move |v| {
-                            let _ = s.send(Message::ToggleToolbarItem(id, v));
-                        })
-                    }),
+                    toolbar_toggles,
                     on_reset_toolbar: context.message(Message::ResetToolbar),
                     on_close: context.message(Message::DismissOverlay),
                 })

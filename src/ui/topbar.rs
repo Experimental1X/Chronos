@@ -57,6 +57,7 @@ pub struct TopBarModel {
     pub reader_active: bool,
     pub pip_active: bool,
     pub vault_unlocked: bool,
+    pub is_maximized: bool,
     pub active_popover: PopoverKind,
 }
 
@@ -76,6 +77,9 @@ pub struct TopBarCallbacks {
     pub on_vault: Callback<()>,
     pub on_new_tab: Callback<()>,
     pub on_menu: Callback<()>,
+    pub on_minimize: Callback<()>,
+    pub on_maximize_restore: Callback<()>,
+    pub on_close: Callback<()>,
     pub compact_tabs: Vec<CompactTabEntry>,
 }
 
@@ -219,6 +223,26 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         callbacks.on_menu,
     ));
 
+    let divider: View = Border::new()
+        .width(1.0)
+        .height(18.0)
+        .margin(Thickness::new(4.0, 0.0, 4.0, 0.0))
+        .background(Brush::from(Color::argb(0x28, 0xFF, 0xFF, 0xFF)))
+        .vertical_alignment(VerticalAlignment::Center)
+        .into();
+    right_items.push(divider);
+    right_items.push(caption_glyph_button("\u{E921}", false, callbacks.on_minimize));
+    right_items.push(caption_glyph_button(
+        if model.is_maximized {
+            "\u{E923}"
+        } else {
+            "\u{E922}"
+        },
+        false,
+        callbacks.on_maximize_restore,
+    ));
+    right_items.push(caption_glyph_button("\u{E8BB}", true, callbacks.on_close));
+
     let keyed_right: Vec<(Key, View)> = right_items
         .into_iter()
         .enumerate()
@@ -227,24 +251,36 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let right_controls = StackPanel::new()
         .orientation(Orientation::Horizontal)
         .spacing(4.0)
-        .margin(Thickness::new(6.0, 0.0, 12.0, 0.0))
+        .margin(Thickness::new(6.0, 0.0, 6.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .grid_column(2)
         .keyed_children(keyed_right);
 
-    let bar_height = model.tab_bar_mode.top_chrome_height().min(58.0);
+    let bar_height = model.tab_bar_mode.top_bar_height();
     let bar_bg = if model.is_private {
-        Brush::from(Color::argb(0x40, 0x26, 0x1B, 0x3A))
+        Brush::from(Color::argb(0x46, 0x26, 0x1B, 0x3A))
     } else {
-        Brush::from(Color::argb(0, 0, 0, 0))
+        Brush::from(Color::argb(0x10, 0xFF, 0xFF, 0xFF))
+    };
+    let bar_border = if model.is_private {
+        Brush::from(Color::argb(0x44, 0x9E, 0x7A, 0xFF))
+    } else {
+        Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF))
     };
 
-    Grid::new()
+    let bar_grid = Grid::new()
         .height(bar_height)
         .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
+        .children((left_controls, center_region, right_controls));
+
+    Border::new()
+        .height(bar_height)
         .background(bar_bg)
+        .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
+        .border_brush(bar_border)
         .grid_row(0)
-        .children((left_controls, center_region, right_controls))
+        .content(bar_grid)
+        .into()
 }
 
 fn build_address_pill(
@@ -352,7 +388,7 @@ fn build_compact_strip(
             children.push((Key::from(format!("active-{}", tab.id)), active_pill.clone()));
             continue;
         }
-        let dot_view = if let Some((r, g, b)) = tab.group_rgb {
+        let dot_view: View = if let Some((r, g, b)) = tab.group_rgb {
             Border::new()
                 .width(7.0)
                 .height(7.0)
@@ -502,6 +538,23 @@ fn accent_glyph_button(
         .content(FontIcon::new().glyph(glyph))
         .into();
     wrap_active_tint(view, active)
+}
+
+fn caption_glyph_button(glyph: &str, is_close: bool, on_click: Callback<()>) -> View {
+    let btn: View = compact_button(40.0, 30.0, true, on_click)
+        .content(FontIcon::new().glyph(glyph))
+        .into();
+    if !is_close {
+        return btn;
+    }
+    Border::new()
+        .corner_radius(CornerRadius::uniform(8.0))
+        .background(Brush::from(Color::argb(0x22, 0xE8, 0x11, 0x23)))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(Color::argb(0x44, 0xE8, 0x11, 0x23)))
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(btn)
+        .into()
 }
 
 fn wrap_active_tint(child: View, active: bool) -> View {

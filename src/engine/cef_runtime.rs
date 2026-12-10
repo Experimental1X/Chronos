@@ -1037,7 +1037,7 @@ mod imp {
                 &self,
                 _browser: Option<&mut Browser>,
                 event: Option<&KeyEvent>,
-                _os_event: Option<&mut XEvent>,
+                _os_event: Option<&mut cef::sys::MSG>,
                 is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
             ) -> ::std::os::raw::c_int {
                 let Some(ev) = event else {

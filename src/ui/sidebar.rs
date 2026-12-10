@@ -3,7 +3,7 @@
 
 use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ContentControl,
-    CornerRadius, FontWeight, HorizontalAlignment, Key, LayoutControl, Orientation,
+    CornerRadius, FontWeight, GridChildExt, HorizontalAlignment, Key, LayoutControl, Orientation,
     ResourceOverrides, ResourceValue, ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock,
     TextTrimming, Thickness, VerticalAlignment, View,
 };

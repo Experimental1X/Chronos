@@ -336,7 +336,6 @@ impl RuntimeName for UserConsentVerifierClass {
 }
 
 #[windows_core::interface("af4f3f91-564c-4ddc-b8b5-973447627c65")]
-#[allow(non_snake_case)]
 unsafe trait IUserConsentVerifierStatics: windows_core::IUnknown {
     fn GetIids(&self, count: *mut u32, iids: *mut *mut GUID) -> HRESULT;
     fn GetRuntimeClassName(&self, class_name: *mut *mut c_void) -> HRESULT;
@@ -346,7 +345,6 @@ unsafe trait IUserConsentVerifierStatics: windows_core::IUnknown {
 }
 
 #[windows_core::interface("39e050c3-4e74-441a-8dc0-b81104df949c")]
-#[allow(non_snake_case)]
 unsafe trait IUserConsentVerifierInterop: windows_core::IUnknown {
     fn GetIids(&self, count: *mut u32, iids: *mut *mut GUID) -> HRESULT;
     fn GetRuntimeClassName(&self, class_name: *mut *mut c_void) -> HRESULT;
