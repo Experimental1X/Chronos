@@ -90,8 +90,16 @@ pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
             &format!("EasyList / EasyPrivacy ({} rules)", model.rule_count),
             model.on_close,
         ),
-        stat_row("Blocked on this site", &model.site_host, model.report.site_blocked),
-        stat_row("Total blocked this session", "All tabs", model.report.total_blocked),
+        stat_row(
+            "Blocked on this site",
+            &model.site_host,
+            model.report.site_blocked,
+        ),
+        stat_row(
+            "Total blocked this session",
+            "All tabs",
+            model.report.total_blocked,
+        ),
         toggle_row(
             "Tracker & Fingerprinting Blocker",
             model.blocker_enabled,
@@ -142,11 +150,11 @@ pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
                             .columns([GridLength::Star(1.0), GridLength::Auto])
                             .children((
                                 TextBlock::new()
-                                    .text(format!("{domain}  ·  {}", category.label()))
+                                    .text(format!("{domain}  Â·  {}", category.label()))
                                     .font_size(11.0)
                                     .grid_column(0),
                                 TextBlock::new()
-                                    .text(format!("{count}×"))
+                                    .text(format!("{count}Ã—"))
                                     .font_size(11.0)
                                     .font_weight(FontWeight::SEMI_BOLD)
                                     .grid_column(1),
@@ -201,7 +209,10 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
                 model.setup_enroll_hello,
                 model.on_toggle_setup_hello,
             ));
-            rows.push(accent_action_btn("Initialize Encrypted Vault", model.on_setup_vault));
+            rows.push(accent_action_btn(
+                "Initialize Encrypted Vault",
+                model.on_setup_vault,
+            ));
         }
         VaultStatus::Locked {
             hello_enrolled,
@@ -215,7 +226,10 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
                     .on_password_changed(model.on_password_changed)
                     .into(),
             );
-            rows.push(accent_action_btn("Unlock with Password", model.on_unlock_password));
+            rows.push(accent_action_btn(
+                "Unlock with Password",
+                model.on_unlock_password,
+            ));
             if hello_enrolled && hello_available {
                 rows.push(action_btn(
                     "Unlock with Windows Hello",
@@ -227,7 +241,7 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
             rows.push(
                 TextBlock::new()
                     .text(format!(
-                        "Unlocked ({entry_count} stored) · Site: {}",
+                        "Unlocked ({entry_count} stored) Â· Site: {}",
                         if model.current_origin.is_empty() {
                             "Start Page"
                         } else {
@@ -259,29 +273,25 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
                                 Grid::new()
                                     .columns([GridLength::Star(1.0), GridLength::Auto])
                                     .children((
-                                        StackPanel::new()
-                                            .grid_column(0)
-                                            .children((
-                                                TextBlock::new()
-                                                    .text(cred.username)
-                                                    .font_size(12.0)
-                                                    .font_weight(FontWeight::SEMI_BOLD),
-                                                TextBlock::new()
-                                                    .text(cred.origin)
-                                                    .font_size(10.0)
-                                                    .foreground(Brush::from(Color::argb(
-                                                        0x99, 0xFF, 0xFF, 0xFF,
-                                                    ))),
-                                            )),
+                                        StackPanel::new().grid_column(0).children((
+                                            TextBlock::new()
+                                                .text(cred.username)
+                                                .font_size(12.0)
+                                                .font_weight(FontWeight::SEMI_BOLD),
+                                            TextBlock::new()
+                                                .text(cred.origin)
+                                                .font_size(10.0)
+                                                .foreground(Brush::from(Color::argb(
+                                                    0x99, 0xFF, 0xFF, 0xFF,
+                                                ))),
+                                        )),
                                         Button::new()
                                             .height(26.0)
                                             .style(ButtonStyle::Accent)
                                             .grid_column(1)
                                             .on_click(cred.on_autofill)
                                             .content(
-                                                TextBlock::new()
-                                                    .text("Autofill")
-                                                    .font_size(11.0),
+                                                TextBlock::new().text("Autofill").font_size(11.0),
                                             ),
                                     )),
                             )
@@ -321,16 +331,19 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
 
 pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
     let engine_text = if model.engine_connected {
-        "CEF 150 · Proprietary H.264/VP9/AV1 · Ungoogled Privacy"
+        "CEF 150 Â· Proprietary H.264/VP9/AV1 Â· Ungoogled Privacy"
     } else {
-        "CEF 150 · Initializing Chromium surface..."
+        "CEF 150 Â· Initializing Chromium surface..."
     };
 
     let mut rows: Vec<View> = vec![
         popover_header("Chronos Navi", engine_text, model.on_close),
         action_btn("New Tab (Ctrl+T)", model.on_new_tab),
         action_btn("Duplicate Active Tab", model.on_duplicate_tab),
-        action_btn("New Private Window (Ctrl+Shift+N)", model.on_new_private_window),
+        action_btn(
+            "New Private Window (Ctrl+Shift+N)",
+            model.on_new_private_window,
+        ),
         action_btn(
             &format!(
                 "Tab Bar Layout: {} (Click to Switch)",
@@ -338,7 +351,10 @@ pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
             ),
             model.on_toggle_tab_mode,
         ),
-        action_btn("Toggle Split View (Ctrl+Shift+S)", model.on_toggle_split_view),
+        action_btn(
+            "Toggle Split View (Ctrl+Shift+S)",
+            model.on_toggle_split_view,
+        ),
         action_btn("Open Start Page", model.on_open_start_page),
         action_btn("Open YouTube (4K/8K Test)", model.on_open_youtube),
         action_btn("Inspect Element (DevTools)", model.on_open_devtools),
@@ -432,7 +448,7 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
                 .style(ButtonStyle::Subtle)
                 .grid_column(1)
                 .on_click(on_close)
-                .content(TextBlock::new().text("✕").font_size(12.0)),
+                .content(TextBlock::new().text("âœ•").font_size(12.0)),
         ))
         .into()
 }

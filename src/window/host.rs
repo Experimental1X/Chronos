@@ -59,12 +59,7 @@ pub enum ShortcutAction {
 }
 
 /// Maps keystroke modifiers + Win32 virtual-key code into a browser shortcut.
-pub fn classify_shortcut(
-    ctrl: bool,
-    shift: bool,
-    alt: bool,
-    vk: u32,
-) -> Option<ShortcutAction> {
+pub fn classify_shortcut(ctrl: bool, shift: bool, alt: bool, vk: u32) -> Option<ShortcutAction> {
     if vk == VK_F5 && !ctrl && !shift && !alt {
         return Some(ShortcutAction::Reload);
     }
@@ -639,10 +634,7 @@ thread_local! {
 /// Installs a UI-thread `WH_KEYBOARD` hook scoped to `window` so browser
 /// shortcuts (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, `Ctrl+L`, etc.) still fire when
 /// WinUI controls such as the address `TextBox` have keyboard focus.
-pub fn install_window_shortcut_hook(
-    window: NativeWindow,
-    handler: Box<dyn Fn(ShortcutAction)>,
-) {
+pub fn install_window_shortcut_hook(window: NativeWindow, handler: Box<dyn Fn(ShortcutAction)>) {
     if !window.is_valid() {
         return;
     }
@@ -672,11 +664,7 @@ pub fn uninstall_window_shortcut_hook(window: NativeWindow) {
     });
 }
 
-unsafe extern "system" fn keyboard_hook_proc(
-    code: i32,
-    w_param: usize,
-    l_param: isize,
-) -> isize {
+unsafe extern "system" fn keyboard_hook_proc(code: i32, w_param: usize, l_param: isize) -> isize {
     let mut handled = false;
     let hook_handle = HOOK_STATE.with(|cell| {
         let state = cell.borrow();

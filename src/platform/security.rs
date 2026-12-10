@@ -259,10 +259,8 @@ pub fn read_credential_blob(target: &str) -> Result<Zeroizing<Vec<u8>>, String> 
             CredFree(raw.cast::<c_void>());
             return Err("stored Windows credential is empty".into());
         }
-        let slice = std::slice::from_raw_parts(
-            cred.CredentialBlob,
-            cred.CredentialBlobSize as usize,
-        );
+        let slice =
+            std::slice::from_raw_parts(cred.CredentialBlob, cred.CredentialBlobSize as usize);
         let copy = Zeroizing::new(slice.to_vec());
         CredFree(raw.cast::<c_void>());
         copy
@@ -301,14 +299,12 @@ impl windows_core::imp::TypeKind for UserConsentVerifierAvailability {
 }
 
 impl RuntimeType for UserConsentVerifierAvailability {
-    const SIGNATURE: windows_core::imp::ConstBuffer =
-        windows_core::imp::ConstBuffer::from_slice(
-            b"enum(Windows.Security.Credentials.UI.UserConsentVerifierAvailability;i4)",
-        );
-    const NAME: windows_core::imp::ConstBuffer =
-        windows_core::imp::ConstBuffer::from_slice(
-            b"Windows.Security.Credentials.UI.UserConsentVerifierAvailability",
-        );
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.Security.Credentials.UI.UserConsentVerifierAvailability;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Security.Credentials.UI.UserConsentVerifierAvailability",
+    );
 }
 
 #[repr(transparent)]
@@ -325,14 +321,12 @@ impl windows_core::imp::TypeKind for UserConsentVerificationResult {
 }
 
 impl RuntimeType for UserConsentVerificationResult {
-    const SIGNATURE: windows_core::imp::ConstBuffer =
-        windows_core::imp::ConstBuffer::from_slice(
-            b"enum(Windows.Security.Credentials.UI.UserConsentVerificationResult;i4)",
-        );
-    const NAME: windows_core::imp::ConstBuffer =
-        windows_core::imp::ConstBuffer::from_slice(
-            b"Windows.Security.Credentials.UI.UserConsentVerificationResult",
-        );
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.Security.Credentials.UI.UserConsentVerificationResult;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Security.Credentials.UI.UserConsentVerificationResult",
+    );
 }
 
 struct UserConsentVerifierClass;
@@ -348,11 +342,7 @@ unsafe trait IUserConsentVerifierStatics: windows_core::IUnknown {
     fn GetRuntimeClassName(&self, class_name: *mut *mut c_void) -> HRESULT;
     fn GetTrustLevel(&self, level: *mut i32) -> HRESULT;
     fn CheckAvailabilityAsync(&self, result: *mut *mut c_void) -> HRESULT;
-    fn RequestVerificationAsync(
-        &self,
-        message: *mut c_void,
-        result: *mut *mut c_void,
-    ) -> HRESULT;
+    fn RequestVerificationAsync(&self, message: *mut c_void, result: *mut *mut c_void) -> HRESULT;
 }
 
 #[windows_core::interface("39e050c3-4e74-441a-8dc0-b81104df949c")]
@@ -387,9 +377,7 @@ pub fn check_windows_hello_availability() -> HelloAvailability {
     }
 
     // SAFETY: `raw_op` is an owned IAsyncOperation<UserConsentVerifierAvailability>.
-    let op = unsafe {
-        IAsyncOperation::<UserConsentVerifierAvailability>::from_raw(raw_op)
-    };
+    let op = unsafe { IAsyncOperation::<UserConsentVerifierAvailability>::from_raw(raw_op) };
     match op.join() {
         Ok(avail) if avail.0 == UserConsentVerifierAvailability::AVAILABLE => {
             HelloAvailability::Available
@@ -445,8 +433,7 @@ pub fn request_windows_hello_consent(
     }
 
     // SAFETY: `raw_op` is an owned IAsyncOperation<UserConsentVerificationResult>.
-    let op =
-        unsafe { IAsyncOperation::<UserConsentVerificationResult>::from_raw(raw_op) };
+    let op = unsafe { IAsyncOperation::<UserConsentVerificationResult>::from_raw(raw_op) };
     match op.join() {
         Ok(res) if res.0 == UserConsentVerificationResult::VERIFIED => Ok(()),
         Ok(res) if res.0 == UserConsentVerificationResult::CANCELED => {

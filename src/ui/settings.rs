@@ -8,8 +8,8 @@ use windows_reactor::{
     ComponentContext, ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt,
     GridLength, HorizontalAlignment, Key, LayoutControl, Orientation, PasswordBox,
     PasswordRevealMode, ScrollBarVisibility, ScrollViewer, StackPanel, Symbol, SymbolIcon,
-    TextBlock, TextBox, TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View, ViewContext,
-    WindowBackdrop, WindowTheme, WindowVisuals,
+    TextBlock, TextBox, TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View,
+    ViewContext, WindowBackdrop, WindowTheme, WindowVisuals,
 };
 
 use crate::engine::process;
@@ -114,7 +114,7 @@ impl Component for SettingsWindow {
                 .client_size(840.0, 650.0)
                 .theme(WindowTheme::System),
         );
-        context.window_title("Chronos Navi — Settings");
+        context.window_title("Chronos Navi â€” Settings");
 
         let cfg = self.services.snapshot_config();
 
@@ -151,10 +151,7 @@ impl Component for SettingsWindow {
                             .spacing(4.0)
                             .horizontal_alignment(HorizontalAlignment::Center)
                             .vertical_alignment(VerticalAlignment::Center)
-                            .children((
-                                icon,
-                                TextBlock::new().text(pane.label()).font_size(11.0),
-                            )),
+                            .children((icon, TextBlock::new().text(pane.label()).font_size(11.0))),
                     );
 
                 let card: View = Border::new()
@@ -209,7 +206,7 @@ impl Component for SettingsWindow {
                     .text(
                         self.status_message
                             .clone()
-                            .unwrap_or_else(|| "Chronos Navi 0.2.0 — Changes apply live.".into()),
+                            .unwrap_or_else(|| "Chronos Navi 0.2.0 â€” Changes apply live.".into()),
                     )
                     .font_size(11.0)
                     .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
@@ -242,10 +239,8 @@ impl Component for SettingsWindow {
             SettingsMessage::SetSearchEngine(Some(idx)) => {
                 let engine = SearchEngine::from_index(idx);
                 self.services.update_config(|c| c.search_engine = engine);
-                self.status_message = Some(format!(
-                    "Search engine set to {}",
-                    engine.display_name()
-                ));
+                self.status_message =
+                    Some(format!("Search engine set to {}", engine.display_name()));
             }
             SettingsMessage::SetSearchEngine(None) => {}
             SettingsMessage::HomeUrlDraft(draft) => {
@@ -272,8 +267,7 @@ impl Component for SettingsWindow {
                     .update_config(|c| c.show_favorites_on_start = v);
             }
             SettingsMessage::ToggleShowPrivacyStart(v) => {
-                self.services
-                    .update_config(|c| c.show_privacy_on_start = v);
+                self.services.update_config(|c| c.show_privacy_on_start = v);
             }
             SettingsMessage::SetTabBarMode(mode) => {
                 self.services.update_config(|c| c.tab_bar_mode = mode);
@@ -287,8 +281,7 @@ impl Component for SettingsWindow {
                 });
             }
             SettingsMessage::ResetToolbar => {
-                self.services
-                    .update_config(|c| c.toolbar.reset_defaults());
+                self.services.update_config(|c| c.toolbar.reset_defaults());
                 self.status_message = Some("Toolbar reset to Safari defaults.".into());
             }
             SettingsMessage::MasterPasswordDraft(p) => {
@@ -299,7 +292,11 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::SetupVault => {
                 let pw = std::mem::take(&mut self.master_password_draft);
-                match self.services.vault.setup_vault(&pw, self.setup_hello_toggle) {
+                match self
+                    .services
+                    .vault
+                    .setup_vault(&pw, self.setup_hello_toggle)
+                {
                     Ok(_) => self.status_message = Some("Encrypted vault initialized.".into()),
                     Err(e) => self.status_message = Some(format!("Vault setup failed: {e}")),
                 }
@@ -432,10 +429,7 @@ impl SettingsWindow {
         cfg: &crate::state::BrowserConfigData,
         context: &mut ViewContext<Self>,
     ) -> View {
-        let engines: Vec<&str> = SearchEngine::ALL
-            .iter()
-            .map(|e| e.display_name())
-            .collect();
+        let engines: Vec<&str> = SearchEngine::ALL.iter().map(|e| e.display_name()).collect();
 
         let search_row = setting_card(vec![
             TextBlock::new()
@@ -581,7 +575,11 @@ impl SettingsWindow {
             Button::new()
                 .height(30.0)
                 .on_click(context.message(SettingsMessage::ResetToolbar))
-                .content(TextBlock::new().text("Restore Safari Defaults").font_size(12.0))
+                .content(
+                    TextBlock::new()
+                        .text("Restore Safari Defaults")
+                        .font_size(12.0),
+                )
                 .into(),
         ]);
 
@@ -609,9 +607,7 @@ impl SettingsWindow {
                         .password(self.master_password_draft.clone())
                         .placeholder_text("Master Password")
                         .password_reveal_mode(PasswordRevealMode::Peek)
-                        .on_password_changed(
-                            context.callback(SettingsMessage::MasterPasswordDraft),
-                        )
+                        .on_password_changed(context.callback(SettingsMessage::MasterPasswordDraft))
                         .into(),
                     toggle_setting(
                         "Store DPAPI-protected key in Windows Credential Manager for Windows Hello",
@@ -640,9 +636,7 @@ impl SettingsWindow {
                         .password(self.master_password_draft.clone())
                         .placeholder_text("Master Password")
                         .password_reveal_mode(PasswordRevealMode::Peek)
-                        .on_password_changed(
-                            context.callback(SettingsMessage::MasterPasswordDraft),
-                        )
+                        .on_password_changed(context.callback(SettingsMessage::MasterPasswordDraft))
                         .into(),
                     Button::new()
                         .height(32.0)
@@ -758,17 +752,13 @@ impl SettingsWindow {
         stack_cards(cards)
     }
 
-    fn render_credential_row(
-        &self,
-        cred: Credential,
-        context: &mut ViewContext<Self>,
-    ) -> View {
+    fn render_credential_row(&self, cred: Credential, context: &mut ViewContext<Self>) -> View {
         let id = cred.id.unwrap_or_default();
         let revealed = self.revealed_ids.contains(&id);
         let secret_text = if revealed {
             cred.password
         } else {
-            "••••••••••••".to_owned()
+            "â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢".to_owned()
         };
 
         Border::new()
@@ -786,7 +776,7 @@ impl SettingsWindow {
                                 .font_size(12.0)
                                 .font_weight(FontWeight::SEMI_BOLD),
                             TextBlock::new()
-                                .text(format!("{}   ·   {secret_text}", cred.username))
+                                .text(format!("{}   Â·   {secret_text}", cred.username))
                                 .font_size(11.0)
                                 .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF))),
                         )),

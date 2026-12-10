@@ -158,10 +158,7 @@ impl AppServices {
     }
 
     pub fn snapshot_config(&self) -> BrowserConfigData {
-        self.config
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.config.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
     pub fn update_config<F: FnOnce(&mut BrowserConfigData)>(&self, edit: F) -> BrowserConfigData {
@@ -180,10 +177,7 @@ impl AppServices {
     }
 
     pub fn take_command(&self) -> Option<CrossWindowCommand> {
-        self.pending_command
-            .lock()
-            .ok()
-            .and_then(|mut g| g.take())
+        self.pending_command.lock().ok().and_then(|mut g| g.take())
     }
 }
 

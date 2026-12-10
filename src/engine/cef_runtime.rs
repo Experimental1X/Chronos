@@ -250,8 +250,8 @@ const PIP_TOGGLE_JS: &str = r#"(() => {
 #[cfg(feature = "engine-chromium")]
 mod imp {
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Condvar;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
     use cef::*;
@@ -466,9 +466,9 @@ mod imp {
                 .iter()
                 .filter(|(id, _, _, vis)| *vis && specs.iter().any(|(s, _)| s == id))
                 .filter_map(|(_, b, _, _)| {
-                    b.as_ref().and_then(|br| br.host()).map(|h| unsafe {
-                        NativeWindow::from_raw(h.window_handle().0.cast())
-                    })
+                    b.as_ref()
+                        .and_then(|br| br.host())
+                        .map(|h| unsafe { NativeWindow::from_raw(h.window_handle().0.cast()) })
                 })
                 .filter(|w| w.is_valid())
                 .collect();

@@ -86,8 +86,7 @@ impl VaultManager {
 
     /// Returns the current status without prompting for credentials.
     pub fn status(&self) -> VaultStatus {
-        let hello_available =
-            check_windows_hello_availability() == HelloAvailability::Available;
+        let hello_available = check_windows_hello_availability() == HelloAvailability::Available;
         let Ok(guard) = self.inner.lock() else {
             return VaultStatus::Uninitialized;
         };
@@ -121,11 +120,7 @@ impl VaultManager {
     }
 
     /// Initializes a brand-new encrypted vault protected by `master_password`.
-    pub fn setup_vault(
-        &self,
-        master_password: &str,
-        enroll_hello: bool,
-    ) -> AppResult<VaultStatus> {
+    pub fn setup_vault(&self, master_password: &str, enroll_hello: bool) -> AppResult<VaultStatus> {
         if master_password.trim().is_empty() {
             return Err(AppError::Vault(VaultError::Invalid(
                 "master password cannot be empty".into(),
@@ -171,8 +166,11 @@ impl VaultManager {
             AppError::Vault(VaultError::Invalid("vault is not initialized".into()))
         })?;
 
-        let key =
-            VaultKey::derive(master_password.as_bytes(), &meta.salt, &KdfParams::default())?;
+        let key = VaultKey::derive(
+            master_password.as_bytes(),
+            &meta.salt,
+            &KdfParams::default(),
+        )?;
         let plain = key.open(&meta.canary, CANARY_AAD)?;
         if plain.as_slice() != CANARY_PLAINTEXT {
             return Err(AppError::Vault(VaultError::Unauthenticated));
@@ -240,9 +238,8 @@ impl VaultManager {
             .unlocked
             .as_ref()
             .ok_or_else(|| AppError::Vault(VaultError::Invalid("unlock vault first".into())))?;
-        let mut meta = read_meta(&guard.meta_path).ok_or_else(|| {
-            AppError::Vault(VaultError::Invalid("vault metadata missing".into()))
-        })?;
+        let mut meta = read_meta(&guard.meta_path)
+            .ok_or_else(|| AppError::Vault(VaultError::Invalid("vault metadata missing".into())))?;
 
         if enabled {
             enroll_key_in_windows_credential_manager(&guard.cred_target, &state.key)
@@ -360,7 +357,11 @@ pub fn normalize_origin(raw: &str) -> String {
         return with_scheme;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase())
+    format!(
+        "{}://{}",
+        scheme.to_ascii_lowercase(),
+        authority.to_ascii_lowercase()
+    )
 }
 
 fn extract_host_part(origin: &str) -> Option<String> {
@@ -370,7 +371,11 @@ fn extract_host_part(origin: &str) -> Option<String> {
     if host.is_empty() {
         None
     } else {
-        Some(host.strip_prefix("www.").unwrap_or(host).to_ascii_lowercase())
+        Some(
+            host.strip_prefix("www.")
+                .unwrap_or(host)
+                .to_ascii_lowercase(),
+        )
     }
 }
 
@@ -388,9 +393,8 @@ fn read_meta(path: &Path) -> Option<VaultMeta> {
     let hello_enrolled = bytes[8] != 0;
     let mut salt = [0u8; SALT_LEN];
     salt.copy_from_slice(&bytes[9..9 + SALT_LEN]);
-    let canary_len = u32::from_le_bytes(
-        bytes[9 + SALT_LEN..13 + SALT_LEN].try_into().ok()?,
-    ) as usize;
+    let canary_len =
+        u32::from_le_bytes(bytes[9 + SALT_LEN..13 + SALT_LEN].try_into().ok()?) as usize;
     if bytes.len() < header_len + canary_len {
         return None;
     }
@@ -439,13 +443,24 @@ mod tests {
         let status = mgr
             .setup_vault("correct-horse-battery", false)
             .expect("setup");
-        assert!(matches!(status, VaultStatus::Unlocked { entry_count: 0, .. }));
+        assert!(matches!(
+            status,
+            VaultStatus::Unlocked { entry_count: 0, .. }
+        ));
 
         let id = mgr
-            .save_entry(None, "https://github.com/login", "octocat", "ghp_12345", Some("2fa"))
+            .save_entry(
+                None,
+                "https://github.com/login",
+                "octocat",
+                "ghp_12345",
+                Some("2fa"),
+            )
             .expect("save");
         assert_eq!(mgr.list_entries().expect("list").len(), 1);
-        let found = mgr.find_for_url("https://www.github.com/settings").expect("find");
+        let found = mgr
+            .find_for_url("https://www.github.com/settings")
+            .expect("find");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].username, "octocat");
 
@@ -457,7 +472,10 @@ mod tests {
         let unlocked = mgr
             .unlock_with_password("correct-horse-battery")
             .expect("re-unlock");
-        assert!(matches!(unlocked, VaultStatus::Unlocked { entry_count: 1, .. }));
+        assert!(matches!(
+            unlocked,
+            VaultStatus::Unlocked { entry_count: 1, .. }
+        ));
 
         mgr.delete_entry(id).expect("delete");
         assert!(mgr.list_entries().expect("list after delete").is_empty());
@@ -467,7 +485,10 @@ mod tests {
 
     #[test]
     fn origin_normalization_handles_bare_domains_and_paths() {
-        assert_eq!(normalize_origin("GitHub.COM/login?next=/"), "https://github.com");
+        assert_eq!(
+            normalize_origin("GitHub.COM/login?next=/"),
+            "https://github.com"
+        );
         assert_eq!(
             normalize_origin("http://localhost:8080/auth"),
             "http://localhost:8080"

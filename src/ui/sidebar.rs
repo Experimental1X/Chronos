@@ -92,7 +92,7 @@ pub fn build(model: SidebarModel) -> View {
                 .vertical_alignment(VerticalAlignment::Center)
                 .into()
         } else {
-            TextBlock::new().text("•").font_size(12.0).into()
+            TextBlock::new().text("â€¢").font_size(12.0).into()
         };
 
         let btn = Button::new()
@@ -131,14 +131,12 @@ pub fn build(model: SidebarModel) -> View {
         rows.push(section_header("Tab Groups"));
         for group in model.groups {
             let (r, g, b) = group.rgb;
-            let arrow = if group.collapsed { "▸" } else { "▾" };
-            rows.push(
-                sidebar_item_with_dot(
-                    &format!("{arrow} {}", group.name),
-                    Color::rgb(r, g, b),
-                    group.on_toggle,
-                ),
-            );
+            let arrow = if group.collapsed { "â–¸" } else { "â–¾" };
+            rows.push(sidebar_item_with_dot(
+                &format!("{arrow} {}", group.name),
+                Color::rgb(r, g, b),
+                group.on_toggle,
+            ));
         }
     }
 
@@ -163,7 +161,10 @@ pub fn build(model: SidebarModel) -> View {
             .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF)))
             .into(),
     );
-    rows.push(sidebar_action_button("Settings... (Ctrl+,)", model.on_open_settings));
+    rows.push(sidebar_action_button(
+        "Settings... (Ctrl+,)",
+        model.on_open_settings,
+    ));
 
     let keyed: Vec<(Key, View)> = rows
         .into_iter()

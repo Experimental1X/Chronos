@@ -310,8 +310,7 @@ impl ChronosNaviApp {
                 .tab_by_id(*tab_id)
                 .map(|t| t.url.clone())
                 .unwrap_or_else(|| START_PAGE_TOKEN.to_owned());
-            let engine_url =
-                engine_url_for(&url, total_blocked, is_private, &cfg);
+            let engine_url = engine_url_for(&url, total_blocked, is_private, &cfg);
             self.cef.ensure_tab(
                 self.window_id,
                 *tab_id,
@@ -565,7 +564,12 @@ impl Component for ChronosNaviApp {
         let initial_url = normalize_input_url(start_src, cfg.search_engine);
         let address_draft = display_url_for(&initial_url);
 
-        spawn_listener(context, Arc::clone(&events_rx), input.services.clone(), cfg.version);
+        spawn_listener(
+            context,
+            Arc::clone(&events_rx),
+            input.services.clone(),
+            cfg.version,
+        );
 
         Self {
             window_id,
@@ -614,9 +618,9 @@ impl Component for ChronosNaviApp {
             .map(crate::tabs::TabRecord::display_title)
             .unwrap_or("Start Page");
         let caption = if self.tabs.is_private_window() {
-            format!("{active_title} — Chronos Navi (Private)")
+            format!("{active_title} â€” Chronos Navi (Private)")
         } else {
-            format!("{active_title} — Chronos Navi")
+            format!("{active_title} â€” Chronos Navi")
         };
         context.window_title(caption);
 
@@ -656,47 +660,49 @@ impl Component for ChronosNaviApp {
         });
 
         let cfg = self.services.snapshot_config();
-        let active_url = active_tab.map(|t| t.url.as_str()).unwrap_or(START_PAGE_TOKEN);
+        let active_url = active_tab
+            .map(|t| t.url.as_str())
+            .unwrap_or(START_PAGE_TOKEN);
         let site_report = self.services.ledger.report_for_url(active_url);
         let split = self.tabs.split_view();
         let active_id = self.tabs.active_tab_id();
 
         let compact_tabs: Vec<ui::topbar::CompactTabEntry> =
             if cfg.tab_bar_mode == TabBarMode::Compact {
-            self.tabs
-                .tabs()
-                .iter()
-                .map(|tab| {
-                    let tid = tab.id;
-                    let group_rgb = tab
-                        .group_id
-                        .and_then(|gid| self.tabs.group_by_id(gid))
-                        .map(|g| g.color.rgb());
-                    let split_badge = split.and_then(|s| {
-                        if s.primary_tab_id == tid {
-                            Some("L")
-                        } else if s.secondary_tab_id == tid {
-                            Some("R")
-                        } else {
-                            None
+                self.tabs
+                    .tabs()
+                    .iter()
+                    .map(|tab| {
+                        let tid = tab.id;
+                        let group_rgb = tab
+                            .group_id
+                            .and_then(|gid| self.tabs.group_by_id(gid))
+                            .map(|g| g.color.rgb());
+                        let split_badge = split.and_then(|s| {
+                            if s.primary_tab_id == tid {
+                                Some("L")
+                            } else if s.secondary_tab_id == tid {
+                                Some("R")
+                            } else {
+                                None
+                            }
+                        });
+                        ui::topbar::CompactTabEntry {
+                            id: tid,
+                            title: tab.display_title().to_owned(),
+                            is_active: tid == active_id,
+                            is_loading: tab.is_loading,
+                            is_private: tab.is_private,
+                            split_badge,
+                            group_rgb,
+                            on_select: context.message(Message::SelectTab(tid)),
+                            on_close: context.message(Message::CloseTab(tid)),
                         }
-                    });
-                    ui::topbar::CompactTabEntry {
-                        id: tid,
-                        title: tab.display_title().to_owned(),
-                        is_active: tid == active_id,
-                        is_loading: tab.is_loading,
-                        is_private: tab.is_private,
-                        split_badge,
-                        group_rgb,
-                        on_select: context.message(Message::SelectTab(tid)),
-                        on_close: context.message(Message::CloseTab(tid)),
-                    }
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
         let top_bar_model = ui::topbar::TopBarModel {
             url: self.address_draft.clone(),
@@ -744,7 +750,12 @@ impl Component for ChronosNaviApp {
             .iter()
             .map(|g| {
                 let gid = g.id;
-                let count = self.tabs.tabs().iter().filter(|t| t.group_id == Some(gid)).count();
+                let count = self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .filter(|t| t.group_id == Some(gid))
+                    .count();
                 ui::tabstrip::TabGroupItem {
                     id: gid,
                     name: g.name.clone(),
@@ -1043,7 +1054,11 @@ impl Component for ChronosNaviApp {
             Message::Shortcut(action) => self.handle_shortcut(action, context),
             Message::WindowResized(size) => {
                 self.window_size = size;
-                let chrome_h = self.services.snapshot_config().tab_bar_mode.top_chrome_height();
+                let chrome_h = self
+                    .services
+                    .snapshot_config()
+                    .tab_bar_mode
+                    .top_chrome_height();
                 self.viewport_size_dips = Some((size.width, (size.height - chrome_h).max(0.0)));
                 self.sync_viewports(context);
             }
@@ -1066,7 +1081,12 @@ impl Component for ChronosNaviApp {
                     self.apply_engine_event(ev, context);
                 }
                 let ver = self.last_config_version;
-                spawn_listener(context, Arc::clone(&self.events_rx), self.services.clone(), ver);
+                spawn_listener(
+                    context,
+                    Arc::clone(&self.events_rx),
+                    self.services.clone(),
+                    ver,
+                );
             }
             Message::ExternalSync => {
                 let cfg = self.services.snapshot_config();
@@ -1086,7 +1106,12 @@ impl Component for ChronosNaviApp {
                     }
                 }
                 let ver = self.last_config_version;
-                spawn_listener(context, Arc::clone(&self.events_rx), self.services.clone(), ver);
+                spawn_listener(
+                    context,
+                    Arc::clone(&self.events_rx),
+                    self.services.clone(),
+                    ver,
+                );
             }
         }
     }
@@ -1239,7 +1264,10 @@ impl ChronosNaviApp {
                 })
             }
             PopoverKind::ActionsAndCustomize => {
-                let any_connected = self.tabs.active_tab().is_some_and(|t| t.cef_window.is_some());
+                let any_connected = self
+                    .tabs
+                    .active_tab()
+                    .is_some_and(|t| t.cef_window.is_some());
                 let c_toggle = context.sender();
                 ui::popovers::build_actions_customize(ui::popovers::ActionsPopoverModel {
                     engine_connected: any_connected,
@@ -1296,10 +1324,7 @@ fn spawn_listener(
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if services.snapshot_config().version != observed_version
-                        || services
-                            .pending_command
-                            .lock()
-                            .is_ok_and(|g| g.is_some())
+                        || services.pending_command.lock().is_ok_and(|g| g.is_some())
                     {
                         return Message::ExternalSync;
                     }
@@ -1386,7 +1411,7 @@ pub fn start_page_data_url(
     show_privacy: bool,
 ) -> String {
     let title = if is_private {
-        "Chronos Navi — Private Browsing"
+        "Chronos Navi â€” Private Browsing"
     } else {
         "Chronos Navi Start Page"
     };
@@ -1423,7 +1448,7 @@ pub fn start_page_data_url(
     let privacy_block = if show_privacy {
         format!(
             r#"<div class="privacy">
-      <span>🛡 Privacy Report</span>
+      <span>ðŸ›¡ Privacy Report</span>
       <strong>{blocked_total} trackers prevented from profiling you</strong>
     </div>"#
         )

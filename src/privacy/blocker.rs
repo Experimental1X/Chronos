@@ -351,7 +351,10 @@ pub fn extract_host(url: &str) -> Option<&str> {
         .map(|(_, h)| h)
         .unwrap_or(authority);
     if host_port.starts_with('[') {
-        return host_port.split(']').next().map(|h| h.trim_start_matches('['));
+        return host_port
+            .split(']')
+            .next()
+            .map(|h| h.trim_start_matches('['));
     }
     let host = match host_port.rfind(':') {
         Some(idx) => &host_port[..idx],
@@ -450,7 +453,8 @@ impl PrivacyLedger {
 
     /// Enables or disables EasyList / EasyPrivacy blocking.
     pub fn set_blocker_enabled(&self, enabled: bool) {
-        self.content_blocker_enabled.store(enabled, Ordering::Relaxed);
+        self.content_blocker_enabled
+            .store(enabled, Ordering::Relaxed);
     }
 
     /// Returns whether HTTPS-Only upgrades are active.
@@ -609,10 +613,7 @@ mod tests {
 
         // Exception overrides blocking rule.
         assert_eq!(
-            blocker.evaluate(
-                "https://safe.analytics.test/lib.js",
-                "https://example.com/"
-            ),
+            blocker.evaluate("https://safe.analytics.test/lib.js", "https://example.com/"),
             BlockDecision::Allow
         );
     }

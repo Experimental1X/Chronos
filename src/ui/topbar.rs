@@ -260,7 +260,7 @@ fn build_address_pill(
     };
 
     let placeholder = if model.is_private {
-        "Private Browsing — Search or enter website"
+        "Private Browsing â€” Search or enter website"
     } else {
         "Search or enter website name"
     };
@@ -362,7 +362,11 @@ fn build_compact_strip(
                 .into()
         } else {
             FontIcon::new()
-                .glyph(if tab.is_loading { "\u{E72C}" } else { "\u{E774}" })
+                .glyph(if tab.is_loading {
+                    "\u{E72C}"
+                } else {
+                    "\u{E774}"
+                })
                 .into()
         };
 
@@ -438,7 +442,9 @@ fn privacy_shield_button(blocked: u64, active: bool, on_click: Callback<()>) -> 
     };
 
     let width = if blocked > 0 { 48.0 } else { 32.0 };
-    let btn: View = compact_button(width, 30.0, true, on_click).content(inner).into();
+    let btn: View = compact_button(width, 30.0, true, on_click)
+        .content(inner)
+        .into();
     wrap_active_tint(btn, active)
 }
 
@@ -531,11 +537,11 @@ where
         node.set_attr("IsEnabled", bool_text(model.can_go_forward));
     }
     if let Some(node) = tree.find_mut(RELOAD_BUTTON_ID) {
-        let icon = if model.is_loading { "✕" } else { "↻" };
+        let icon = if model.is_loading { "âœ•" } else { "â†»" };
         node.set_attr("Content", icon);
     }
     if let Some(node) = tree.find_mut(VAULT_BUTTON_ID) {
-        let icon = if model.vault_unlocked { "🔓" } else { "🔒" };
+        let icon = if model.vault_unlocked { "ðŸ”“" } else { "ðŸ”’" };
         node.set_attr("Content", icon);
     }
 
