@@ -59,7 +59,12 @@ impl KdfParams {
     /// of their own vault.
     pub fn as_argon2(&self) -> Params {
         let output_len = Some(KEY_LEN);
-        let params = Params::new(self.memory_kib, self.time_cost, self.parallelism, output_len);
+        let params = Params::new(
+            self.memory_kib,
+            self.time_cost,
+            self.parallelism,
+            output_len,
+        );
         params.unwrap_or_default()
     }
 }
