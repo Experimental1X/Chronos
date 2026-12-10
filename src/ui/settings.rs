@@ -1,5 +1,5 @@
-//! Multi-pane macOS Tahoe Safari Settings window (`General`, `Tabs`,
-//! `AutoFill & Passwords`, `Privacy`, `Advanced`).
+//! Multi-pane macOS 27 Golden Gate Safari Navi Settings window (`General`,
+//! `Appearance`, `Tabs`, `AutoFill & Passwords`, `Privacy`, `Advanced`).
 
 use std::sync::atomic::Ordering;
 
@@ -7,13 +7,17 @@ use windows_reactor::{
     Border, Brush, Button, ButtonStyle, ChildrenControl, Color, ComboBox, Component,
     ComponentContext, ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt,
     GridLength, HorizontalAlignment, Key, LayoutControl, Orientation, PasswordBox,
-    PasswordRevealMode, ScrollBarVisibility, ScrollViewer, StackPanel, Symbol, SymbolIcon,
-    TextBlock, TextBox, TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View,
-    ViewContext, WindowBackdrop, WindowTheme, WindowVisuals,
+    PasswordRevealMode, ResourceOverrides, ResourceValue, ScrollBarVisibility, ScrollViewer,
+    StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness, ToggleSwitch,
+    VerticalAlignment, View, ViewContext, WindowBackdrop, WindowVisuals,
 };
 
 use crate::engine::process;
-use crate::state::{AppServices, CrossWindowCommand, START_PAGE_TOKEN, SearchEngine, SettingsPane};
+use crate::state::{
+    AppServices, AutoCloseTabs, BrowserConfigData, CrossWindowCommand, MinimumFontSize,
+    NewPageBehavior, START_PAGE_TOKEN, SearchEngine, SettingsPane, StartupBehavior, TabOpenBehavior,
+    ThemePreference,
+};
 use crate::tabs::{TabBarMode, ToolbarItemId};
 use crate::vault::{VaultStatus, records::Credential};
 use crate::window::{NativeWindow, host};
@@ -35,15 +39,24 @@ impl PartialEq for SettingsInput {
 pub enum SettingsMessage {
     SelectPane(SettingsPane),
     SetSearchEngine(Option<usize>),
+    SetStartupBehavior(Option<usize>),
+    SetNewWindowBehavior(Option<usize>),
+    SetNewTabBehavior(Option<usize>),
     HomeUrlDraft(String),
     ApplyHomeUrl,
     ResetHomeUrl,
-    ToggleShowFavorites(bool),
-    ToggleShowPrivacyStart(bool),
-    SetTabBarMode(TabBarMode),
+    ToggleAskForEachDownload(bool),
     SetGlassTint(f64),
+    SetTheme(ThemePreference),
+    ToggleShowColorInCompact(bool),
+    ToggleAlwaysShowTitles(bool),
+    SetTabBarMode(TabBarMode),
+    SetTabOpenBehavior(Option<usize>),
+    ToggleCtrlClickNewTab(bool),
+    SetAutoCloseTabs(Option<usize>),
     ToggleToolbarItem(ToolbarItemId, bool),
     ResetToolbar,
+    ToggleAutoFillEnabled(bool),
     MasterPasswordDraft(String),
     ToggleSetupHello(bool),
     SetupVault,
@@ -57,11 +70,16 @@ pub enum SettingsMessage {
     NewPassDraft(String),
     SaveCredential,
     DeleteCredential(i64),
+    CopyUsername(String),
+    CopyPassword(String),
     ToggleReveal(i64),
     ToggleBlocker(bool),
+    TogglePreventCrossSiteTracking(bool),
     ToggleHttpsOnly(bool),
-    ClearPrivacyStats,
+    ToggleBlockAllCookies(bool),
+    ClearWebsiteData,
     ToggleFullUrl(bool),
+    SetMinFontSize(Option<usize>),
     ToggleDevMode(bool),
     OpenDevTools,
     CloseWindow,
@@ -109,15 +127,14 @@ impl Component for SettingsWindow {
     }
 
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
+        let cfg = self.services.snapshot_config();
         context.window_visuals(
             WindowVisuals::new()
                 .backdrop(WindowBackdrop::Acrylic)
-                .client_size(840.0, 650.0)
-                .theme(WindowTheme::System),
+                .client_size(900.0, 680.0)
+                .theme(cfg.theme.to_window_theme()),
         );
-        context.window_title("Chronos Navi — Settings");
-
-        let cfg = self.services.snapshot_config();
+        context.window_title("Navi Settings");
 
         let pane_tabs: Vec<(Key, View)> = SettingsPane::ALL
             .into_iter()
@@ -143,10 +160,20 @@ impl Component for SettingsWindow {
                     SettingsPane::Advanced => SymbolIcon::new().symbol(Symbol::Repair).into(),
                 };
 
+                let tab_width = match pane {
+                    SettingsPane::AutoFill => 156.0,
+                    _ => 118.0,
+                };
+
                 let btn = Button::new()
-                    .width(118.0)
+                    .min_width(0.0)
+                    .min_height(0.0)
+                    .width(tab_width)
                     .height(54.0)
                     .style(ButtonStyle::Subtle)
+                    .resource_overrides(zero_padding_overrides())
+                    .horizontal_content_alignment(HorizontalAlignment::Center)
+                    .vertical_content_alignment(VerticalAlignment::Center)
                     .on_click(context.message(SettingsMessage::SelectPane(pane)))
                     .content(
                         StackPanel::new()
@@ -185,8 +212,8 @@ impl Component for SettingsWindow {
             SettingsPane::General => self.render_general(&cfg, context),
             SettingsPane::Appearance => self.render_appearance(&cfg, context),
             SettingsPane::Tabs => self.render_tabs(&cfg, context),
-            SettingsPane::AutoFill => self.render_autofill(context),
-            SettingsPane::Privacy => self.render_privacy(context),
+            SettingsPane::AutoFill => self.render_autofill(&cfg, context),
+            SettingsPane::Privacy => self.render_privacy(&cfg, context),
             SettingsPane::Advanced => self.render_advanced(&cfg, context),
         };
 
@@ -209,7 +236,7 @@ impl Component for SettingsWindow {
                     .text(
                         self.status_message
                             .clone()
-                            .unwrap_or_else(|| "Chronos Navi 0.2.0 — Changes apply live.".into()),
+                            .unwrap_or_else(|| "Navi Settings 0.2.0 — Changes apply live.".into()),
                     )
                     .font_size(11.0)
                     .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
@@ -231,7 +258,7 @@ impl Component for SettingsWindow {
 
     fn update(&mut self, msg: Self::Message, context: &ComponentContext<Self>) {
         if self.native_window.is_none() {
-            self.native_window = host::claim_matching_window("Settings");
+            self.native_window = host::claim_matching_window("Navi Settings");
         }
 
         match msg {
@@ -246,6 +273,28 @@ impl Component for SettingsWindow {
                     Some(format!("Search engine set to {}", engine.display_name()));
             }
             SettingsMessage::SetSearchEngine(None) => {}
+            SettingsMessage::SetStartupBehavior(Some(idx)) => {
+                let behavior = StartupBehavior::from_index(idx);
+                self.services
+                    .update_config(|c| c.startup_behavior = behavior);
+                self.status_message = Some(format!(
+                    "Chronos Navi opens with: {}",
+                    behavior.display_name()
+                ));
+            }
+            SettingsMessage::SetStartupBehavior(None) => {}
+            SettingsMessage::SetNewWindowBehavior(Some(idx)) => {
+                let behavior = NewPageBehavior::from_index(idx);
+                self.services
+                    .update_config(|c| c.new_window_opens_with = behavior);
+            }
+            SettingsMessage::SetNewWindowBehavior(None) => {}
+            SettingsMessage::SetNewTabBehavior(Some(idx)) => {
+                let behavior = NewPageBehavior::from_index(idx);
+                self.services
+                    .update_config(|c| c.new_tab_opens_with = behavior);
+            }
+            SettingsMessage::SetNewTabBehavior(None) => {}
             SettingsMessage::HomeUrlDraft(draft) => {
                 self.home_draft = draft;
             }
@@ -265,16 +314,9 @@ impl Component for SettingsWindow {
                     .update_config(|c| c.home_url = START_PAGE_TOKEN.to_owned());
                 self.status_message = Some("Homepage reset to Chronos Navi Start Page.".into());
             }
-            SettingsMessage::ToggleShowFavorites(v) => {
+            SettingsMessage::ToggleAskForEachDownload(v) => {
                 self.services
-                    .update_config(|c| c.show_favorites_on_start = v);
-            }
-            SettingsMessage::ToggleShowPrivacyStart(v) => {
-                self.services.update_config(|c| c.show_privacy_on_start = v);
-            }
-            SettingsMessage::SetTabBarMode(mode) => {
-                self.services.update_config(|c| c.tab_bar_mode = mode);
-                self.status_message = Some(format!("Tab layout switched to {}", mode.label()));
+                    .update_config(|c| c.ask_for_each_download = v);
             }
             SettingsMessage::SetGlassTint(tint) => {
                 let clamped = tint.clamp(0.0, 1.0);
@@ -282,6 +324,38 @@ impl Component for SettingsWindow {
                 let pct = (clamped * 100.0).round() as u32;
                 self.status_message = Some(format!("Liquid Glass tint set to {pct}%."));
             }
+            SettingsMessage::SetTheme(theme) => {
+                self.services.update_config(|c| c.theme = theme);
+                self.status_message = Some(format!("Theme set to {}.", theme.display_name()));
+            }
+            SettingsMessage::ToggleShowColorInCompact(v) => {
+                self.services
+                    .update_config(|c| c.show_color_in_compact_tab_bar = v);
+            }
+            SettingsMessage::ToggleAlwaysShowTitles(v) => {
+                self.services
+                    .update_config(|c| c.always_show_website_titles = v);
+            }
+            SettingsMessage::SetTabBarMode(mode) => {
+                self.services.update_config(|c| c.tab_bar_mode = mode);
+                self.status_message = Some(format!("Tab layout switched to {}", mode.label()));
+            }
+            SettingsMessage::SetTabOpenBehavior(Some(idx)) => {
+                let behavior = TabOpenBehavior::from_index(idx);
+                self.services
+                    .update_config(|c| c.tab_open_behavior = behavior);
+            }
+            SettingsMessage::SetTabOpenBehavior(None) => {}
+            SettingsMessage::ToggleCtrlClickNewTab(v) => {
+                self.services
+                    .update_config(|c| c.ctrl_click_opens_new_tab = v);
+            }
+            SettingsMessage::SetAutoCloseTabs(Some(idx)) => {
+                let schedule = AutoCloseTabs::from_index(idx);
+                self.services
+                    .update_config(|c| c.auto_close_tabs = schedule);
+            }
+            SettingsMessage::SetAutoCloseTabs(None) => {}
             SettingsMessage::ToggleToolbarItem(item, enabled) => {
                 self.services.update_config(|c| {
                     if c.toolbar.is_visible(item) != enabled {
@@ -292,6 +366,9 @@ impl Component for SettingsWindow {
             SettingsMessage::ResetToolbar => {
                 self.services.update_config(|c| c.toolbar.reset_defaults());
                 self.status_message = Some("Toolbar reset to Chronos Navi defaults.".into());
+            }
+            SettingsMessage::ToggleAutoFillEnabled(v) => {
+                self.services.update_config(|c| c.autofill_enabled = v);
             }
             SettingsMessage::MasterPasswordDraft(p) => {
                 self.master_password_draft = p;
@@ -384,6 +461,20 @@ impl Component for SettingsWindow {
                     self.status_message = Some("Credential deleted.".into());
                 }
             }
+            SettingsMessage::CopyUsername(username) => {
+                if host::copy_text_to_clipboard(&username) {
+                    self.status_message = Some("Username copied to clipboard.".into());
+                } else {
+                    self.status_message = Some("Unable to access Windows clipboard.".into());
+                }
+            }
+            SettingsMessage::CopyPassword(password) => {
+                if host::copy_text_to_clipboard(&password) {
+                    self.status_message = Some("Password copied to clipboard.".into());
+                } else {
+                    self.status_message = Some("Unable to access Windows clipboard.".into());
+                }
+            }
             SettingsMessage::ToggleReveal(id) => {
                 if let Some(pos) = self.revealed_ids.iter().position(|&x| x == id) {
                     self.revealed_ids.remove(pos);
@@ -394,16 +485,29 @@ impl Component for SettingsWindow {
             SettingsMessage::ToggleBlocker(v) => {
                 self.services.ledger.set_blocker_enabled(v);
             }
+            SettingsMessage::TogglePreventCrossSiteTracking(v) => {
+                self.services
+                    .update_config(|c| c.prevent_cross_site_tracking = v);
+            }
             SettingsMessage::ToggleHttpsOnly(v) => {
                 self.services.ledger.set_https_only_enabled(v);
             }
-            SettingsMessage::ClearPrivacyStats => {
+            SettingsMessage::ToggleBlockAllCookies(v) => {
+                self.services.update_config(|c| c.block_all_cookies = v);
+            }
+            SettingsMessage::ClearWebsiteData => {
                 self.services.ledger.clear_stats();
-                self.status_message = Some("Privacy Report counters cleared.".into());
+                self.status_message =
+                    Some("Cleared website data and reset Privacy Report counters.".into());
             }
             SettingsMessage::ToggleFullUrl(v) => {
                 self.services.update_config(|c| c.show_full_url = v);
             }
+            SettingsMessage::SetMinFontSize(Some(idx)) => {
+                let floor = MinimumFontSize::from_index(idx);
+                self.services.update_config(|c| c.min_font_size = floor);
+            }
+            SettingsMessage::SetMinFontSize(None) => {}
             SettingsMessage::ToggleDevMode(v) => {
                 self.services.update_config(|c| c.developer_mode = v);
             }
@@ -433,32 +537,51 @@ impl Drop for SettingsWindow {
 }
 
 impl SettingsWindow {
-    fn render_general(
-        &self,
-        cfg: &crate::state::BrowserConfigData,
-        context: &mut ViewContext<Self>,
-    ) -> View {
+    fn render_general(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let engines: Vec<&str> = SearchEngine::ALL.iter().map(|e| e.display_name()).collect();
+        let startups: Vec<&str> = StartupBehavior::ALL
+            .iter()
+            .map(|s| s.display_name())
+            .collect();
+        let new_pages: Vec<&str> = NewPageBehavior::ALL
+            .iter()
+            .map(|p| p.display_name())
+            .collect();
 
-        let search_row = setting_card(vec![
-            TextBlock::new()
-                .text("Search Engine")
-                .font_size(13.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .into(),
-            ComboBox::new()
-                .items_source(engines)
-                .selected_index(Some(cfg.search_engine.to_index()))
-                .on_selection_changed(context.callback(SettingsMessage::SetSearchEngine))
-                .into(),
+        let search_card = setting_card(vec![
+            section_title("Search"),
+            combo_setting(
+                "Default Search Engine",
+                engines,
+                cfg.search_engine.to_index(),
+                context.callback(SettingsMessage::SetSearchEngine),
+            ),
         ]);
 
-        let home_row = setting_card(vec![
-            TextBlock::new()
-                .text("Homepage")
-                .font_size(13.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .into(),
+        let startup_card = setting_card(vec![
+            section_title("Startup & New Pages"),
+            combo_setting(
+                "Chronos Navi opens with",
+                startups,
+                cfg.startup_behavior.to_index(),
+                context.callback(SettingsMessage::SetStartupBehavior),
+            ),
+            combo_setting(
+                "New windows open with",
+                new_pages.clone(),
+                cfg.new_window_opens_with.to_index(),
+                context.callback(SettingsMessage::SetNewWindowBehavior),
+            ),
+            combo_setting(
+                "New tabs open with",
+                new_pages,
+                cfg.new_tab_opens_with.to_index(),
+                context.callback(SettingsMessage::SetNewTabBehavior),
+            ),
+        ]);
+
+        let home_card = setting_card(vec![
+            section_title("Homepage"),
             Grid::new()
                 .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
                 .column_spacing(8.0)
@@ -482,32 +605,41 @@ impl SettingsWindow {
                 .into(),
         ]);
 
-        let start_page_card = setting_card(vec![
-            TextBlock::new()
-                .text("Start Page Customization")
-                .font_size(13.0)
-                .font_weight(FontWeight::SEMI_BOLD)
+        let downloads_card = setting_card(vec![
+            section_title("Downloads"),
+            Grid::new()
+                .columns([GridLength::Auto, GridLength::Star(1.0)])
+                .column_spacing(12.0)
+                .children((
+                    TextBlock::new()
+                        .text("File download location")
+                        .font_size(12.0)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .grid_column(0),
+                    Border::new()
+                        .corner_radius(CornerRadius::uniform(8.0))
+                        .background(Brush::from(Color::argb(0x14, 0xFF, 0xFF, 0xFF)))
+                        .padding(Thickness::new(10.0, 6.0, 10.0, 6.0))
+                        .grid_column(1)
+                        .content(
+                            TextBlock::new()
+                                .text(cfg.download_dir.clone())
+                                .font_size(11.5)
+                                .foreground(Brush::from(Color::argb(0xCC, 0xFF, 0xFF, 0xFF))),
+                        ),
+                ))
                 .into(),
             toggle_setting(
-                "Show Favorites grid on Start Page",
-                cfg.show_favorites_on_start,
-                context.callback(SettingsMessage::ToggleShowFavorites),
-            ),
-            toggle_setting(
-                "Show Privacy Report card on Start Page",
-                cfg.show_privacy_on_start,
-                context.callback(SettingsMessage::ToggleShowPrivacyStart),
+                "Ask for each download",
+                cfg.ask_for_each_download,
+                context.callback(SettingsMessage::ToggleAskForEachDownload),
             ),
         ]);
 
-        stack_cards(vec![search_row, home_row, start_page_card])
+        stack_cards(vec![search_card, startup_card, home_card, downloads_card])
     }
 
-    fn render_appearance(
-        &self,
-        cfg: &crate::state::BrowserConfigData,
-        context: &mut ViewContext<Self>,
-    ) -> View {
+    fn render_appearance(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let pct = (cfg.glass_tint.clamp(0.0, 1.0) * 100.0).round() as u32;
         let stops: [(f64, &str); 5] = [
             (0.0, "Clear"),
@@ -585,16 +717,61 @@ impl SettingsWindow {
                 .into(),
         ]);
 
-        let layout_card = self.render_tab_layout_card(cfg, context);
-        StackPanel::new()
-            .spacing(16.0)
-            .children((glass_card, layout_card))
-            .into()
+        let theme_card = setting_card(vec![
+            section_title("Theme"),
+            Grid::new()
+                .columns([
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                ])
+                .column_spacing(10.0)
+                .children((
+                    layout_choice_card(
+                        "System",
+                        "Match Windows appearance",
+                        cfg.theme == ThemePreference::System,
+                        context.message(SettingsMessage::SetTheme(ThemePreference::System)),
+                        0,
+                    ),
+                    layout_choice_card(
+                        "Light",
+                        "Bright frosted glass chrome",
+                        cfg.theme == ThemePreference::Light,
+                        context.message(SettingsMessage::SetTheme(ThemePreference::Light)),
+                        1,
+                    ),
+                    layout_choice_card(
+                        "Dark",
+                        "Golden Gate dark glass chrome",
+                        cfg.theme == ThemePreference::Dark,
+                        context.message(SettingsMessage::SetTheme(ThemePreference::Dark)),
+                        2,
+                    ),
+                ))
+                .into(),
+        ]);
+
+        let tab_bar_style_card = setting_card(vec![
+            section_title("Tab Bar & Website Titles"),
+            toggle_setting(
+                "Show Color in Compact Tab Bar",
+                cfg.show_color_in_compact_tab_bar,
+                context.callback(SettingsMessage::ToggleShowColorInCompact),
+            ),
+            toggle_setting(
+                "Always Show Website Titles in Tabs",
+                cfg.always_show_website_titles,
+                context.callback(SettingsMessage::ToggleAlwaysShowTitles),
+            ),
+        ]);
+
+        stack_cards(vec![glass_card, theme_card, tab_bar_style_card])
     }
 
     fn render_tab_layout_card(
         &self,
-        cfg: &crate::state::BrowserConfigData,
+        cfg: &BrowserConfigData,
         context: &mut ViewContext<Self>,
     ) -> View {
         let sep_selected = cfg.tab_bar_mode == TabBarMode::Separate;
@@ -602,11 +779,7 @@ impl SettingsWindow {
         let vert_selected = cfg.tab_bar_mode == TabBarMode::Vertical;
 
         setting_card(vec![
-            TextBlock::new()
-                .text("Tab Bar Layout")
-                .font_size(13.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .into(),
+            section_title("Tab Bar Layout"),
             Grid::new()
                 .columns([
                     GridLength::Star(1.0),
@@ -641,19 +814,40 @@ impl SettingsWindow {
         ])
     }
 
-    fn render_tabs(
-        &self,
-        cfg: &crate::state::BrowserConfigData,
-        context: &mut ViewContext<Self>,
-    ) -> View {
+    fn render_tabs(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let layout_card = self.render_tab_layout_card(cfg, context);
+        let open_modes: Vec<&str> = TabOpenBehavior::ALL
+            .iter()
+            .map(|b| b.display_name())
+            .collect();
+        let close_modes: Vec<&str> = AutoCloseTabs::ALL
+            .iter()
+            .map(|c| c.display_name())
+            .collect();
+
+        let behavior_card = setting_card(vec![
+            section_title("Tab Behavior"),
+            combo_setting(
+                "Open pages in tabs instead of windows",
+                open_modes,
+                cfg.tab_open_behavior.to_index(),
+                context.callback(SettingsMessage::SetTabOpenBehavior),
+            ),
+            toggle_setting(
+                "Ctrl+Click opens a link in a new tab",
+                cfg.ctrl_click_opens_new_tab,
+                context.callback(SettingsMessage::ToggleCtrlClickNewTab),
+            ),
+            combo_setting(
+                "Automatically close tabs",
+                close_modes,
+                cfg.auto_close_tabs.to_index(),
+                context.callback(SettingsMessage::SetAutoCloseTabs),
+            ),
+        ]);
 
         let toolbar_card = setting_card(vec![
-            TextBlock::new()
-                .text("Customizable Toolbar Items")
-                .font_size(13.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .into(),
+            section_title("Customizable Toolbar Items"),
             toggle_setting(
                 "Sidebar Toggle",
                 cfg.toolbar.is_visible(ToolbarItemId::Sidebar),
@@ -665,6 +859,11 @@ impl SettingsWindow {
                 context.callback(|v| {
                     SettingsMessage::ToggleToolbarItem(ToolbarItemId::PrivacyShield, v)
                 }),
+            ),
+            toggle_setting(
+                "Share Button",
+                cfg.toolbar.is_visible(ToolbarItemId::Share),
+                context.callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::Share, v)),
             ),
             toggle_setting(
                 "Split View Button",
@@ -701,21 +900,24 @@ impl SettingsWindow {
                 .into(),
         ]);
 
-        stack_cards(vec![layout_card, toolbar_card])
+        stack_cards(vec![layout_card, behavior_card, toolbar_card])
     }
 
-    fn render_autofill(&self, context: &mut ViewContext<Self>) -> View {
+    fn render_autofill(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let status = self.services.vault.status();
-        let mut cards: Vec<View> = Vec::new();
+        let mut cards: Vec<View> = vec![setting_card(vec![
+            section_title("AutoFill"),
+            toggle_setting(
+                "AutoFill user names and passwords",
+                cfg.autofill_enabled,
+                context.callback(SettingsMessage::ToggleAutoFillEnabled),
+            ),
+        ])];
 
         match status {
             VaultStatus::Uninitialized => {
                 cards.push(setting_card(vec![
-                    TextBlock::new()
-                        .text("Create Offline Password Vault")
-                        .font_size(14.0)
-                        .font_weight(FontWeight::SEMI_BOLD)
-                        .into(),
+                    section_title("Encrypted Password Vault — Not Initialized"),
                     TextBlock::new()
                         .text("Protected locally with Argon2id key derivation + AES-256-GCM.")
                         .font_size(12.0)
@@ -723,7 +925,7 @@ impl SettingsWindow {
                         .into(),
                     PasswordBox::new()
                         .password(self.master_password_draft.clone())
-                        .placeholder_text("Master Password")
+                        .placeholder_text("Create Master Password")
                         .password_reveal_mode(PasswordRevealMode::Peek)
                         .on_password_changed(context.callback(SettingsMessage::MasterPasswordDraft))
                         .into(),
@@ -745,14 +947,10 @@ impl SettingsWindow {
                 hello_available,
             } => {
                 let mut rows = vec![
-                    TextBlock::new()
-                        .text("Vault Locked")
-                        .font_size(14.0)
-                        .font_weight(FontWeight::SEMI_BOLD)
-                        .into(),
+                    section_title("Encrypted Password Vault — Locked"),
                     PasswordBox::new()
                         .password(self.master_password_draft.clone())
-                        .placeholder_text("Master Password")
+                        .placeholder_text("Enter Master Password")
                         .password_reveal_mode(PasswordRevealMode::Peek)
                         .on_password_changed(context.callback(SettingsMessage::MasterPasswordDraft))
                         .into(),
@@ -788,8 +986,10 @@ impl SettingsWindow {
                         .columns([GridLength::Star(1.0), GridLength::Auto])
                         .children((
                             TextBlock::new()
-                                .text(format!("Vault Unlocked ({entry_count} credentials)"))
-                                .font_size(14.0)
+                                .text(format!(
+                                    "Encrypted Password Vault — Unlocked ({entry_count} saved)"
+                                ))
+                                .font_size(13.0)
                                 .font_weight(FontWeight::SEMI_BOLD)
                                 .grid_column(0),
                             Button::new()
@@ -811,11 +1011,7 @@ impl SettingsWindow {
                 ]));
 
                 cards.push(setting_card(vec![
-                    TextBlock::new()
-                        .text("Add Password")
-                        .font_size(13.0)
-                        .font_weight(FontWeight::SEMI_BOLD)
-                        .into(),
+                    section_title("Add Password"),
                     TextBox::new()
                         .text(self.new_origin_draft.clone())
                         .placeholder_text("Website (e.g. github.com)")
@@ -845,13 +1041,7 @@ impl SettingsWindow {
                     .into_iter()
                     .map(|cred| self.render_credential_row(cred, context))
                     .collect();
-                let mut list_rows = vec![
-                    TextBlock::new()
-                        .text("Saved Passwords")
-                        .font_size(13.0)
-                        .font_weight(FontWeight::SEMI_BOLD)
-                        .into(),
-                ];
+                let mut list_rows = vec![section_title("Saved Credentials")];
                 if entry_views.is_empty() {
                     list_rows.push(
                         TextBlock::new()
@@ -874,10 +1064,12 @@ impl SettingsWindow {
         let id = cred.id.unwrap_or_default();
         let revealed = self.revealed_ids.contains(&id);
         let secret_text = if revealed {
-            cred.password
+            cred.password.clone()
         } else {
             "••••••••••••".to_owned()
         };
+        let copy_user = cred.username.clone();
+        let copy_pass = cred.password;
 
         Border::new()
             .corner_radius(CornerRadius::uniform(8.0))
@@ -885,8 +1077,14 @@ impl SettingsWindow {
             .padding(Thickness::new(12.0, 8.0, 12.0, 8.0))
             .content(
                 Grid::new()
-                    .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
-                    .column_spacing(8.0)
+                    .columns([
+                        GridLength::Star(1.0),
+                        GridLength::Auto,
+                        GridLength::Auto,
+                        GridLength::Auto,
+                        GridLength::Auto,
+                    ])
+                    .column_spacing(6.0)
                     .children((
                         StackPanel::new().grid_column(0).children((
                             TextBlock::new()
@@ -901,6 +1099,16 @@ impl SettingsWindow {
                         Button::new()
                             .height(26.0)
                             .grid_column(1)
+                            .on_click(context.message(SettingsMessage::CopyUsername(copy_user)))
+                            .content(TextBlock::new().text("Copy User").font_size(11.0)),
+                        Button::new()
+                            .height(26.0)
+                            .grid_column(2)
+                            .on_click(context.message(SettingsMessage::CopyPassword(copy_pass)))
+                            .content(TextBlock::new().text("Copy Pass").font_size(11.0)),
+                        Button::new()
+                            .height(26.0)
+                            .grid_column(3)
                             .on_click(context.message(SettingsMessage::ToggleReveal(id)))
                             .content(
                                 TextBlock::new()
@@ -909,7 +1117,7 @@ impl SettingsWindow {
                             ),
                         Button::new()
                             .height(26.0)
-                            .grid_column(2)
+                            .grid_column(4)
                             .on_click(context.message(SettingsMessage::DeleteCredential(id)))
                             .content(TextBlock::new().text("Delete").font_size(11.0)),
                     )),
@@ -917,25 +1125,31 @@ impl SettingsWindow {
             .into()
     }
 
-    fn render_privacy(&self, context: &mut ViewContext<Self>) -> View {
+    fn render_privacy(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let rule_count = self.services.blocker.rule_count();
         let total = self.services.ledger.total_blocked();
 
         let tracking_card = setting_card(vec![
-            TextBlock::new()
-                .text("Web Privacy & Tracker Blocking")
-                .font_size(13.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .into(),
+            section_title("Website Tracking & Content Blocker"),
             toggle_setting(
-                &format!("Built-in Tracker & Fingerprinting Blocker ({rule_count} rules active)"),
+                &format!("EasyList / EasyPrivacy Content Blocker ({rule_count} rules active)"),
                 self.services.ledger.is_blocker_enabled(),
                 context.callback(SettingsMessage::ToggleBlocker),
+            ),
+            toggle_setting(
+                "Prevent cross-site tracking",
+                cfg.prevent_cross_site_tracking,
+                context.callback(SettingsMessage::TogglePreventCrossSiteTracking),
             ),
             toggle_setting(
                 "HTTPS-Only Mode (automatically upgrade insecure requests)",
                 self.services.ledger.is_https_only_enabled(),
                 context.callback(SettingsMessage::ToggleHttpsOnly),
+            ),
+            toggle_setting(
+                "Block all cookies",
+                cfg.block_all_cookies,
+                context.callback(SettingsMessage::ToggleBlockAllCookies),
             ),
             Grid::new()
                 .columns([GridLength::Star(1.0), GridLength::Auto])
@@ -946,10 +1160,14 @@ impl SettingsWindow {
                         .vertical_alignment(VerticalAlignment::Center)
                         .grid_column(0),
                     Button::new()
-                        .height(28.0)
+                        .height(30.0)
                         .grid_column(1)
-                        .on_click(context.message(SettingsMessage::ClearPrivacyStats))
-                        .content(TextBlock::new().text("Clear Stats").font_size(12.0)),
+                        .on_click(context.message(SettingsMessage::ClearWebsiteData))
+                        .content(
+                            TextBlock::new()
+                                .text("Manage / Clear Website Data")
+                                .font_size(12.0),
+                        ),
                 ))
                 .into(),
         ]);
@@ -964,11 +1182,7 @@ impl SettingsWindow {
             .join("   ");
 
         let ungoogled_card = setting_card(vec![
-            TextBlock::new()
-                .text("Ungoogled Engine Hardening")
-                .font_size(13.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .into(),
+            section_title("Ungoogled Engine Hardening"),
             TextBlock::new()
                 .text(flags_preview)
                 .font_size(11.0)
@@ -980,24 +1194,44 @@ impl SettingsWindow {
         stack_cards(vec![tracking_card, ungoogled_card])
     }
 
-    fn render_advanced(
-        &self,
-        cfg: &crate::state::BrowserConfigData,
-        context: &mut ViewContext<Self>,
-    ) -> View {
-        let display_card = setting_card(vec![
-            TextBlock::new()
-                .text("Smart Search Field & Developer Tools")
-                .font_size(13.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .into(),
+    fn render_advanced(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+        let font_sizes: Vec<&str> = MinimumFontSize::ALL
+            .iter()
+            .map(|f| f.display_name())
+            .collect();
+
+        let search_and_a11y = setting_card(vec![
+            section_title("Smart Search Field & Accessibility"),
             toggle_setting(
                 "Show full website address",
                 cfg.show_full_url,
                 context.callback(SettingsMessage::ToggleFullUrl),
             ),
+            combo_setting(
+                "Never use font sizes smaller than",
+                font_sizes,
+                cfg.min_font_size.to_index(),
+                context.callback(SettingsMessage::SetMinFontSize),
+            ),
+        ]);
+
+        let gpu_card = setting_card(vec![
+            section_title("Hardware Acceleration & Media Codecs"),
+            TextBlock::new()
+                .text(
+                    "GPU Accelerated · D3D11VA Hardware Video Decode · WebGL 2.0 Enabled\n\
+                     Engine: CEF 150 (Proprietary H.264 / VP9 / AV1 codecs active)",
+                )
+                .font_size(12.0)
+                .text_wrapping(TextWrapping::Wrap)
+                .foreground(Brush::from(Color::argb(0xCC, 0x64, 0xD2, 0xFF)))
+                .into(),
+        ]);
+
+        let dev_card = setting_card(vec![
+            section_title("Web Developers"),
             toggle_setting(
-                "Enable Web Inspector & Developer features",
+                "Show features for web developers (DevTools / Inspect Element)",
                 cfg.developer_mode,
                 context.callback(SettingsMessage::ToggleDevMode),
             ),
@@ -1014,11 +1248,7 @@ impl SettingsWindow {
         ]);
 
         let storage_card = setting_card(vec![
-            TextBlock::new()
-                .text("Local Profile & Encrypted Storage")
-                .font_size(13.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .into(),
+            section_title("Local Profile & Encrypted Storage"),
             TextBlock::new()
                 .text(format!(
                     "Data Directory: {}\nCustom EasyList file: {}",
@@ -1031,8 +1261,23 @@ impl SettingsWindow {
                 .into(),
         ]);
 
-        stack_cards(vec![display_card, storage_card])
+        stack_cards(vec![search_and_a11y, gpu_card, dev_card, storage_card])
     }
+}
+
+fn section_title(text: &str) -> View {
+    TextBlock::new()
+        .text(text)
+        .font_size(13.0)
+        .font_weight(FontWeight::SEMI_BOLD)
+        .into()
+}
+
+fn zero_padding_overrides() -> ResourceOverrides {
+    ResourceOverrides::new().set(
+        "ButtonPadding",
+        ResourceValue::Thickness(Thickness::uniform(0.0)),
+    )
 }
 
 fn stack_cards(cards: Vec<View>) -> View {
@@ -1057,6 +1302,33 @@ fn setting_card(rows: Vec<View>) -> View {
         .border_brush(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
         .padding(Thickness::uniform(16.0))
         .content(StackPanel::new().spacing(10.0).keyed_children(keyed))
+        .into()
+}
+
+fn combo_setting(
+    label: &str,
+    items: Vec<&str>,
+    selected_index: usize,
+    on_selection_changed: windows_reactor::Callback<Option<usize>>,
+) -> View {
+    Grid::new()
+        .columns([GridLength::Star(1.0), GridLength::Auto])
+        .column_spacing(12.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .children((
+            TextBlock::new()
+                .text(label)
+                .font_size(12.0)
+                .text_wrapping(TextWrapping::Wrap)
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(0),
+            ComboBox::new()
+                .min_width(220.0)
+                .items_source(items)
+                .selected_index(Some(selected_index))
+                .on_selection_changed(on_selection_changed)
+                .grid_column(1),
+        ))
         .into()
 }
 

@@ -228,7 +228,7 @@ pub fn build(model: SidebarModel) -> View {
             .into(),
     );
     rows.push(sidebar_action_button(
-        "Settings... (Ctrl+,)",
+        "Navi Settings... (Ctrl+,)",
         model.on_open_settings,
     ));
 

@@ -14,6 +14,9 @@ use crate::privacy::SitePrivacyReport;
 use crate::tabs::{TabBarMode, ToolbarConfig, ToolbarItemId};
 use crate::vault::VaultStatus;
 
+/// Width reserved on the left/right of the CEF viewport when a toolbar popover is open.
+pub const POPOVER_DRAWER_WIDTH_DIPS: f64 = 380.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PopoverKind {
     #[default]
@@ -77,7 +80,6 @@ pub struct ActionsPopoverModel {
     pub on_open_settings: Callback<()>,
     pub on_open_devtools: Callback<()>,
     pub on_open_start_page: Callback<()>,
-    pub on_open_youtube: Callback<()>,
     pub toolbar_toggles: Vec<(ToolbarItemId, &'static str, Callback<bool>)>,
     pub on_reset_toolbar: Callback<()>,
     pub on_close: Callback<()>,
@@ -323,7 +325,7 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
     }
 
     rows.push(action_btn(
-        "Manage All Passwords in Settings...",
+        "Manage All Passwords in Navi Settings...",
         model.on_open_passwords_settings,
     ));
     wrap_popover_card(rows, HorizontalAlignment::Right)
@@ -337,7 +339,7 @@ pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
     };
 
     let mut rows: Vec<View> = vec![
-        popover_header("Chronos Navi", engine_text, model.on_close),
+        popover_header("Navi Settings", engine_text, model.on_close),
         action_btn("New Tab (Ctrl+T)", model.on_new_tab),
         action_btn("Duplicate Active Tab", model.on_duplicate_tab),
         action_btn(
@@ -356,9 +358,8 @@ pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
             model.on_toggle_split_view,
         ),
         action_btn("Open Start Page", model.on_open_start_page),
-        action_btn("Open YouTube (4K/8K Test)", model.on_open_youtube),
         action_btn("Inspect Element (DevTools)", model.on_open_devtools),
-        accent_action_btn("Settings... (Ctrl+,)", model.on_open_settings),
+        accent_action_btn("Navi Settings... (Ctrl+,)", model.on_open_settings),
     ];
 
     if let Some(notice) = model.policy_notice {
@@ -407,7 +408,7 @@ fn wrap_popover_card(rows: Vec<View>, align: HorizontalAlignment) -> View {
         .background(Brush::from(Color::argb(0xF0, 0x22, 0x22, 0x27)))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(Color::argb(0x36, 0xFF, 0xFF, 0xFF)))
-        .margin(Thickness::uniform(16.0))
+        .margin(Thickness::uniform(12.0))
         .padding(Thickness::uniform(16.0))
         .horizontal_alignment(align)
         .vertical_alignment(VerticalAlignment::Top)

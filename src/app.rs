@@ -12,8 +12,7 @@ use std::time::Duration;
 
 use windows_reactor::{
     App, ChildrenControl, Component, ComponentContext, CompositionHostEvent, ElementRef, Grid,
-    GridChildExt, GridLength, TextBox, View, ViewContext, WindowBackdrop, WindowSize, WindowTheme,
-    WindowVisuals,
+    GridChildExt, GridLength, TextBox, View, ViewContext, WindowBackdrop, WindowSize, WindowVisuals,
 };
 
 use crate::engine::{CefController, ChildBounds, EngineEvent, WindowId, viewport};
@@ -26,7 +25,7 @@ use crate::tabs::{
     CloseTabOutcome, GroupId, TabBarMode, TabGroupColor, TabId, TabManager, ToolbarItemId,
 };
 use crate::ui;
-use crate::ui::popovers::PopoverKind;
+use crate::ui::popovers::{POPOVER_DRAWER_WIDTH_DIPS, PopoverKind};
 use crate::vault;
 use crate::window::{self, NativeWindow, ShortcutAction};
 
@@ -177,6 +176,7 @@ pub struct ChronosNaviApp {
     cef: Arc<CefController>,
     services: AppServices,
     last_config_version: u64,
+    last_tab_bar_mode: TabBarMode,
     address_ref: ElementRef<TextBox>,
     viewport_ref: ElementRef<Grid>,
     native_window: Option<NativeWindow>,
@@ -216,11 +216,20 @@ impl ChronosNaviApp {
 
         let chrome_height_dips = cfg.tab_bar_mode.top_chrome_height();
         let y = (chrome_height_dips * scale).round() as i32;
-        let sidebar_open = self.sidebar_visible || cfg.tab_bar_mode == TabBarMode::Vertical;
-        let sidebar_px = if sidebar_open {
+        let sidebar_px = if self.sidebar_visible {
             (ui::sidebar::SIDEBAR_WIDTH_DIPS * scale).round() as i32
         } else {
             0
+        };
+        let popover_px = if self.active_popover != PopoverKind::None {
+            (POPOVER_DRAWER_WIDTH_DIPS * scale).round() as i32
+        } else {
+            0
+        };
+        let (left_inset_px, right_inset_px) = match self.active_popover {
+            PopoverKind::None => (sidebar_px, 0),
+            PopoverKind::PrivacyReport => (sidebar_px + popover_px, 0),
+            PopoverKind::VaultQuick | PopoverKind::ActionsAndCustomize => (sidebar_px, popover_px),
         };
 
         let (total_w, total_h) = if let Some((cw, ch)) = window::host::client_rect_pixels(parent)
@@ -239,7 +248,7 @@ impl ChronosNaviApp {
             ((wd * scale).round() as i32, (hd * scale).round() as i32)
         };
 
-        let avail_w = (total_w - sidebar_px).max(1);
+        let avail_w = (total_w - left_inset_px - right_inset_px).max(1);
         let avail_h = total_h.max(1);
         let visible = self.tabs.visible_tab_ids();
         if visible.len() == 2 {
@@ -250,7 +259,7 @@ impl ChronosNaviApp {
                 (
                     visible[0],
                     ChildBounds {
-                        x: sidebar_px,
+                        x: left_inset_px,
                         y,
                         width: left_w,
                         height: avail_h,
@@ -259,7 +268,7 @@ impl ChronosNaviApp {
                 (
                     visible[1],
                     ChildBounds {
-                        x: sidebar_px + left_w + gap,
+                        x: left_inset_px + left_w + gap,
                         y,
                         width: right_w,
                         height: avail_h,
@@ -270,7 +279,7 @@ impl ChronosNaviApp {
             vec![(
                 self.tabs.active_tab_id(),
                 ChildBounds {
-                    x: sidebar_px,
+                    x: left_inset_px,
                     y,
                     width: avail_w,
                     height: avail_h,
@@ -288,7 +297,7 @@ impl ChronosNaviApp {
             if let Some(old) = self.native_window.take() {
                 window::host::release_window(old);
             }
-            let claimed = window::host::claim_next_window(&["Settings"]);
+            let claimed = window::host::claim_next_window(&["Navi Settings"]);
             if let Some(win) = claimed {
                 let top_h = self
                     .services
@@ -312,7 +321,7 @@ impl ChronosNaviApp {
             return;
         };
         let cfg = self.services.snapshot_config();
-        let sidebar_open = self.sidebar_visible || cfg.tab_bar_mode == TabBarMode::Vertical;
+        let sidebar_open = self.sidebar_visible;
         let drag_layout = ui::topbar::compute_drag_layout(
             cfg.tab_bar_mode,
             &cfg.toolbar,
@@ -341,9 +350,8 @@ impl ChronosNaviApp {
             );
         }
 
-        let overlay_open = self.active_popover != PopoverKind::None;
         self.cef
-            .sync_window_viewports(self.window_id, parent, &specs, overlay_open);
+            .sync_window_viewports(self.window_id, parent, &specs, false);
     }
 
     fn navigate_tab(&mut self, tab_id: TabId, raw_target: &str, context: &ComponentContext<Self>) {
@@ -597,7 +605,7 @@ impl Component for ChronosNaviApp {
             options: input.options.clone(),
             tabs: TabManager::new(initial_tab_id, initial_url, input.is_private),
             address_draft,
-            sidebar_visible: false,
+            sidebar_visible: cfg.tab_bar_mode == TabBarMode::Vertical,
             active_popover: PopoverKind::None,
             policy_notice: None,
             vault_pw_draft: String::new(),
@@ -609,6 +617,7 @@ impl Component for ChronosNaviApp {
             cef: Arc::clone(&input.cef),
             services: input.services.clone(),
             last_config_version: cfg.version,
+            last_tab_bar_mode: cfg.tab_bar_mode,
             address_ref: ElementRef::new(),
             viewport_ref: ElementRef::new(),
             native_window: None,
@@ -627,11 +636,12 @@ impl Component for ChronosNaviApp {
     }
 
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
+        let cfg = self.services.snapshot_config();
         context.window_visuals(
             WindowVisuals::new()
                 .backdrop(WindowBackdrop::Acrylic)
                 .client_size(1440.0, 900.0)
-                .theme(WindowTheme::System),
+                .theme(cfg.theme.to_window_theme()),
         );
         context.on_window_size(context.callback(Message::WindowResized));
 
@@ -681,7 +691,6 @@ impl Component for ChronosNaviApp {
             Some(Box::new(move || drop(observation)))
         });
 
-        let cfg = self.services.snapshot_config();
         let active_url = active_tab
             .map(|t| t.url.as_str())
             .unwrap_or(START_PAGE_TOKEN);
@@ -732,10 +741,12 @@ impl Component for ChronosNaviApp {
             can_go_back: active_tab.is_some_and(|t| t.can_go_back),
             can_go_forward: active_tab.is_some_and(|t| t.can_go_forward),
             is_loading: active_tab.is_some_and(|t| t.is_loading),
-            sidebar_visible: self.sidebar_visible || cfg.tab_bar_mode == TabBarMode::Vertical,
+            sidebar_visible: self.sidebar_visible,
             is_private: self.tabs.is_private_window(),
             tab_bar_mode: cfg.tab_bar_mode,
             glass_tint: cfg.glass_tint,
+            show_color_in_compact_tab_bar: cfg.show_color_in_compact_tab_bar,
+            always_show_website_titles: cfg.always_show_website_titles,
             toolbar: cfg.toolbar,
             blocked_site_count: site_report.site_blocked,
             split_active: split.is_some(),
@@ -763,7 +774,6 @@ impl Component for ChronosNaviApp {
                 on_reader_mode: context.message(Message::ToggleReaderMode),
                 on_pip: context.message(Message::TogglePip),
                 on_vault: context.message(Message::TogglePopover(PopoverKind::VaultQuick)),
-                on_toggle_tab_mode: context.message(Message::ToggleCompactMode),
                 on_new_tab: context.message(Message::NewTab(None)),
                 on_menu: context.message(Message::TogglePopover(PopoverKind::ActionsAndCustomize)),
                 on_minimize: context.message(Message::WindowMinimize),
@@ -985,9 +995,13 @@ impl Component for ChronosNaviApp {
                 self.cef.show_dev_tools(self.tabs.active_tab_id());
             }
             Message::ToggleCompactMode => {
-                self.services.update_config(|c| {
+                let updated = self.services.update_config(|c| {
                     c.tab_bar_mode = c.tab_bar_mode.next();
                 });
+                self.last_tab_bar_mode = updated.tab_bar_mode;
+                if updated.tab_bar_mode == TabBarMode::Vertical {
+                    self.sidebar_visible = true;
+                }
                 self.sync_viewports(context);
             }
             Message::ToggleToolbarItem(item, enabled) => {
@@ -1130,6 +1144,12 @@ impl Component for ChronosNaviApp {
                 let cfg = self.services.snapshot_config();
                 if cfg.version != self.last_config_version {
                     self.last_config_version = cfg.version;
+                    if cfg.tab_bar_mode != self.last_tab_bar_mode {
+                        self.last_tab_bar_mode = cfg.tab_bar_mode;
+                        if cfg.tab_bar_mode == TabBarMode::Vertical {
+                            self.sidebar_visible = true;
+                        }
+                    }
                     self.sync_viewports(context);
                 }
                 if let Some(cmd) = self.services.take_command() {
@@ -1163,7 +1183,7 @@ impl ChronosNaviApp {
         context: &mut ViewContext<Self>,
     ) -> View {
         let vertical_tabs_mode = cfg.tab_bar_mode == TabBarMode::Vertical;
-        if !self.sidebar_visible && !vertical_tabs_mode {
+        if !self.sidebar_visible {
             return View::empty();
         }
         let active_id = self.tabs.active_tab_id();
@@ -1348,8 +1368,6 @@ impl ChronosNaviApp {
                     on_open_devtools: context.message(Message::OpenDevTools),
                     on_open_start_page: context
                         .message(Message::NavigateActive(START_PAGE_TOKEN.into())),
-                    on_open_youtube: context
-                        .message(Message::NavigateActive("https://www.youtube.com".into())),
                     toolbar_toggles,
                     on_reset_toolbar: context.message(Message::ResetToolbar),
                     on_close: context.message(Message::DismissOverlay),
@@ -1670,8 +1688,8 @@ mod tests {
             "http://localhost:3000"
         );
         assert_eq!(
-            normalize_input_url("4k hdr video test", SearchEngine::Kagi),
-            "https://kagi.com/search?q=4k+hdr+video+test"
+            normalize_input_url("4k hdr video test", SearchEngine::BraveSearch),
+            "https://search.brave.com/search?q=4k+hdr+video+test"
         );
     }
 

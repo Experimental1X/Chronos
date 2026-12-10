@@ -259,9 +259,24 @@ unsafe extern "system" {
     fn GetActiveWindow() -> *mut core::ffi::c_void;
 }
 
+const CF_UNICODETEXT: u32 = 13;
+const GMEM_MOVEABLE: u32 = 0x0002;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn OpenClipboard(hwnd_new_owner: *mut core::ffi::c_void) -> i32;
+    fn EmptyClipboard() -> i32;
+    fn SetClipboardData(format: u32, mem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    fn CloseClipboard() -> i32;
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentThreadId() -> u32;
+    fn GlobalAlloc(flags: u32, bytes: usize) -> *mut core::ffi::c_void;
+    fn GlobalLock(mem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    fn GlobalUnlock(mem: *mut core::ffi::c_void) -> i32;
+    fn GlobalFree(mem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
 }
 
 /// Reads the Win32 class name of `window` into a UTF-8 `String`.
@@ -499,6 +514,38 @@ fn find_matching_window(
     } else {
         // SAFETY: `chosen` is a live visible top-level HWND for this process.
         Some(unsafe { NativeWindow::from_raw(chosen) })
+    }
+}
+
+/// Copies UTF-8 text to the Windows clipboard as `CF_UNICODETEXT`.
+pub fn copy_text_to_clipboard(text: &str) -> bool {
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let byte_len = wide.len().saturating_mul(std::mem::size_of::<u16>());
+    // SAFETY: standard Win32 clipboard ownership sequence with null checks.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let mem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+        if mem.is_null() {
+            let _ = CloseClipboard();
+            return false;
+        }
+        let dst = GlobalLock(mem) as *mut u16;
+        if dst.is_null() {
+            let _ = GlobalFree(mem);
+            let _ = CloseClipboard();
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
+        let _ = GlobalUnlock(mem);
+        let ok = !SetClipboardData(CF_UNICODETEXT, mem).is_null();
+        if !ok {
+            let _ = GlobalFree(mem);
+        }
+        let _ = CloseClipboard();
+        ok
     }
 }
 

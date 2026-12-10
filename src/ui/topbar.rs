@@ -32,8 +32,8 @@ const TEMPLATE: &str = include_str!("xaml/TopBar.xaml");
 const TOOLBAR_BTN_W: f64 = 40.0;
 const TOOLBAR_BTN_H: f64 = 30.0;
 const BRAND_BADGE_W: f64 = 96.0;
-const COMPACT_ACTIVE_PILL_W: f64 = 340.0;
-const COMPACT_TAB_PILL_W: f64 = 152.0;
+const COMPACT_ADDRESS_PILL_W: f64 = 320.0;
+const COMPACT_TAB_PILL_W: f64 = 148.0;
 const COMPACT_ADD_BTN_W: f64 = 38.0;
 const SEPARATE_ADDRESS_PILL_W: f64 = 520.0;
 
@@ -56,8 +56,6 @@ const ICON_PLUS: &str =
 const ICON_SHARE: &str = "M 8,1.8 L 10.9,4.7 L 9.9,5.7 L 8.7,4.5 V 10.2 H 7.3 V 4.5 L 6.1,5.7 L 5.1,4.7 Z M 4.2,6.2 H 5.8 V 7.5 H 4.2 A 0.4,0.4 0 0 0 3.8,7.9 V 12.6 A 0.4,0.4 0 0 0 4.2,13.0 H 11.8 A 0.4,0.4 0 0 0 12.2,12.6 V 7.9 A 0.4,0.4 0 0 0 11.8,7.5 H 10.2 V 6.2 H 11.8 A 1.7,1.7 0 0 1 13.5,7.9 V 12.6 A 1.7,1.7 0 0 1 11.8,14.3 H 4.2 A 1.7,1.7 0 0 1 2.5,12.6 V 7.9 A 1.7,1.7 0 0 1 4.2,6.2 Z";
 // `square.on.square`: two overlapping rounded squares for Tab Overview / Split.
 const ICON_TAB_OVERVIEW: &str = "M 3.6,2.0 H 9.4 A 1.6,1.6 0 0 1 11.0,3.6 V 4.8 H 9.7 V 3.6 A 0.3,0.3 0 0 0 9.4,3.3 H 3.6 A 0.3,0.3 0 0 0 3.3,3.6 V 9.4 A 0.3,0.3 0 0 0 3.6,9.7 H 4.8 V 11.0 H 3.6 A 1.6,1.6 0 0 1 2.0,9.4 V 3.6 A 1.6,1.6 0 0 1 3.6,2.0 Z M 6.6,5.0 H 12.4 A 1.6,1.6 0 0 1 14.0,6.6 V 12.4 A 1.6,1.6 0 0 1 12.4,14.0 H 6.6 A 1.6,1.6 0 0 1 5.0,12.4 V 6.6 A 1.6,1.6 0 0 1 6.6,5.0 Z M 6.6,6.3 A 0.3,0.3 0 0 0 6.3,6.6 V 12.4 A 0.3,0.3 0 0 0 6.6,12.7 H 12.4 A 0.3,0.3 0 0 0 12.7,12.4 V 6.6 A 0.3,0.3 0 0 0 12.4,6.3 Z";
-// `rectangle.split.2x1`: horizontal split pill for Compact / Separate / Vertical toggle.
-const ICON_TAB_MODE: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.7 A 0.5,0.5 0 0 0 2.7,4.2 V 6.2 H 13.3 V 4.2 A 0.5,0.5 0 0 0 12.8,3.7 Z M 2.7,7.5 V 11.8 A 0.5,0.5 0 0 0 3.2,12.3 H 12.8 A 0.5,0.5 0 0 0 13.3,11.8 V 7.5 Z";
 // `key`: thin-stroke key icon for Password Vault (distinct from address bar padlock).
 const ICON_KEY: &str = "M 5.2,4.8 A 3.2,3.2 0 1 0 8.2,8.7 H 11.0 V 10.5 H 12.3 V 8.7 H 13.3 V 10.5 H 14.6 V 7.3 H 8.2 A 3.2,3.2 0 0 0 5.2,4.8 Z M 5.2,6.2 A 1.8,1.8 0 1 1 5.2,9.8 A 1.8,1.8 0 1 1 5.2,6.2 Z";
 // `ellipsis.circle`: thin circle with 3 centered dots for Settings / More.
@@ -98,6 +96,8 @@ pub struct TopBarModel {
     pub is_private: bool,
     pub tab_bar_mode: TabBarMode,
     pub glass_tint: f64,
+    pub show_color_in_compact_tab_bar: bool,
+    pub always_show_website_titles: bool,
     pub toolbar: ToolbarConfig,
     pub blocked_site_count: u64,
     pub split_active: bool,
@@ -123,7 +123,6 @@ pub struct TopBarCallbacks {
     pub on_reader_mode: Callback<()>,
     pub on_pip: Callback<()>,
     pub on_vault: Callback<()>,
-    pub on_toggle_tab_mode: Callback<()>,
     pub on_new_tab: Callback<()>,
     pub on_menu: Callback<()>,
     pub on_minimize: Callback<()>,
@@ -151,7 +150,7 @@ pub fn compute_drag_layout(
     let left_controls_width =
         brand_width + 2.0 + (left_btn_count as f64) * (TOOLBAR_BTN_W + 2.0) + 4.0;
 
-    let mut right_btn_count = 2usize; // Tab Mode toggle + More/Settings
+    let mut right_btn_count = 1usize; // More / Navi Settings
     if toolbar.is_visible(ToolbarItemId::Share) {
         right_btn_count += 1;
     }
@@ -173,11 +172,10 @@ pub fn compute_drag_layout(
         + 11.0
         + 3.0 * (TOOLBAR_BTN_W + 2.0);
 
-    let inactive_tabs = total_tabs.saturating_sub(1);
     let compact_content_width = 6.0
-        + (COMPACT_ACTIVE_PILL_W + 4.0)
+        + (COMPACT_ADDRESS_PILL_W + 4.0)
         + 4.0
-        + (inactive_tabs as f64) * (COMPACT_TAB_PILL_W + 8.0)
+        + (total_tabs as f64) * (COMPACT_TAB_PILL_W + 8.0)
         + COMPACT_ADD_BTN_W
         + 6.0;
 
@@ -245,7 +243,13 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     );
 
     let center_region: View = if model.tab_bar_mode == TabBarMode::Compact {
-        let strip = build_compact_strip(address_pill, callbacks.compact_tabs, callbacks.on_new_tab);
+        let strip = build_compact_strip(
+            address_pill,
+            callbacks.compact_tabs,
+            callbacks.on_new_tab,
+            model.show_color_in_compact_tab_bar,
+            model.always_show_website_titles,
+        );
         Grid::new()
             .columns([GridLength::Auto, GridLength::Star(1.0)])
             .grid_column(1)
@@ -320,14 +324,6 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             callbacks.on_vault,
         ));
     }
-    right_items.push(accent_path_button(
-        ICON_TAB_MODE,
-        TOOLBAR_BTN_W,
-        TOOLBAR_BTN_H,
-        true,
-        model.tab_bar_mode != TabBarMode::Compact,
-        callbacks.on_toggle_tab_mode,
-    ));
     right_items.push(accent_path_button(
         if model.active_popover == PopoverKind::ActionsAndCustomize {
             ICON_CLOSE
@@ -508,22 +504,22 @@ fn build_address_pill(
 }
 
 fn build_compact_strip(
-    active_pill: View,
+    address_pill: View,
     tabs: Vec<CompactTabEntry>,
     on_new_tab: Callback<()>,
+    show_color: bool,
+    always_show_titles: bool,
 ) -> View {
     let mut children: Vec<(Key, View)> = Vec::new();
+    let address_wrap: View = Border::new()
+        .width(COMPACT_ADDRESS_PILL_W)
+        .margin(Thickness::new(2.0, 4.0, 2.0, 4.0))
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(address_pill)
+        .into();
+    children.push((Key::from("compact-address-capsule"), address_wrap));
+
     for tab in tabs {
-        if tab.is_active {
-            let active_wrap: View = Border::new()
-                .width(COMPACT_ACTIVE_PILL_W)
-                .margin(Thickness::new(2.0, 4.0, 2.0, 4.0))
-                .vertical_alignment(VerticalAlignment::Center)
-                .content(active_pill.clone())
-                .into();
-            children.push((Key::from(format!("active-{}", tab.id)), active_wrap));
-            continue;
-        }
         let dot_view: View = if let Some((r, g, b)) = tab.group_rgb {
             Border::new()
                 .width(7.0)
@@ -541,14 +537,19 @@ fn build_compact_strip(
             .into()
         };
 
+        let title_text = if always_show_titles || tab.is_active {
+            tab.title
+        } else {
+            String::new()
+        };
         let label = TextBlock::new()
-            .text(tab.title)
+            .text(title_text)
             .font_size(11.5)
             .max_lines(1)
             .text_trimming(TextTrimming::CharacterEllipsis)
             .vertical_alignment(VerticalAlignment::Center);
 
-        let select_btn = compact_button(108.0, 28.0, true, tab.on_select)
+        let select_btn = compact_button(104.0, 28.0, true, tab.on_select)
             .horizontal_content_alignment(HorizontalAlignment::Left)
             .content(
                 StackPanel::new()
@@ -561,13 +562,32 @@ fn build_compact_strip(
         let close_btn =
             compact_button(36.0, 26.0, true, tab.on_close).content(vector_icon(ICON_SMALL_CLOSE));
 
+        let (pill_bg, pill_border) = if tab.is_active {
+            if show_color {
+                (
+                    Color::argb(0x36, 0x0A, 0x84, 0xFF),
+                    Color::argb(0x70, 0x5A, 0xAD, 0xFF),
+                )
+            } else {
+                (
+                    Color::argb(0x32, 0xFF, 0xFF, 0xFF),
+                    Color::argb(0x52, 0xFF, 0xFF, 0xFF),
+                )
+            }
+        } else {
+            (
+                Color::argb(0x18, 0xFF, 0xFF, 0xFF),
+                Color::argb(0x2A, 0xFF, 0xFF, 0xFF),
+            )
+        };
+
         let pill = Border::new()
             .width(COMPACT_TAB_PILL_W)
             .height(32.0)
             .corner_radius(CornerRadius::uniform(8.0))
-            .background(Brush::from(Color::argb(0x1C, 0xFF, 0xFF, 0xFF)))
+            .background(Brush::from(pill_bg))
             .border_thickness(Thickness::uniform(1.0))
-            .border_brush(Brush::from(Color::argb(0x2C, 0xFF, 0xFF, 0xFF)))
+            .border_brush(Brush::from(pill_border))
             .margin(Thickness::new(2.0, 4.0, 2.0, 4.0))
             .padding(Thickness::new(2.0, 0.0, 2.0, 0.0))
             .vertical_alignment(VerticalAlignment::Center)
