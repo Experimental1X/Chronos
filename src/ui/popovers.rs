@@ -632,7 +632,11 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         ));
 
     let top_bar: View = Grid::new()
-        .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Star(1.0)])
+        .columns([
+            GridLength::Star(1.0),
+            GridLength::Auto,
+            GridLength::Star(1.0),
+        ])
         .column_spacing(16.0)
         .children((title_block, search_box, right_actions))
         .into();
