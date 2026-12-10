@@ -92,7 +92,7 @@ pub fn build(model: SidebarModel) -> View {
                 .vertical_alignment(VerticalAlignment::Center)
                 .into()
         } else {
-            TextBlock::new().text("â€¢").font_size(12.0).into()
+            TextBlock::new().text("•").font_size(12.0).into()
         };
 
         let btn = Button::new()
@@ -131,7 +131,7 @@ pub fn build(model: SidebarModel) -> View {
         rows.push(section_header("Tab Groups"));
         for group in model.groups {
             let (r, g, b) = group.rgb;
-            let arrow = if group.collapsed { "â–¸" } else { "â–¾" };
+            let arrow = if group.collapsed { "▸" } else { "▾" };
             rows.push(sidebar_item_with_dot(
                 &format!("{arrow} {}", group.name),
                 Color::rgb(r, g, b),

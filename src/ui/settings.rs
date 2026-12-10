@@ -114,7 +114,7 @@ impl Component for SettingsWindow {
                 .client_size(840.0, 650.0)
                 .theme(WindowTheme::System),
         );
-        context.window_title("Chronos Navi â€” Settings");
+        context.window_title("Chronos Navi — Settings");
 
         let cfg = self.services.snapshot_config();
 
@@ -206,7 +206,7 @@ impl Component for SettingsWindow {
                     .text(
                         self.status_message
                             .clone()
-                            .unwrap_or_else(|| "Chronos Navi 0.2.0 â€” Changes apply live.".into()),
+                            .unwrap_or_else(|| "Chronos Navi 0.2.0 — Changes apply live.".into()),
                     )
                     .font_size(11.0)
                     .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
@@ -758,7 +758,7 @@ impl SettingsWindow {
         let secret_text = if revealed {
             cred.password
         } else {
-            "â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢".to_owned()
+            "••••••••••••".to_owned()
         };
 
         Border::new()
@@ -776,7 +776,7 @@ impl SettingsWindow {
                                 .font_size(12.0)
                                 .font_weight(FontWeight::SEMI_BOLD),
                             TextBlock::new()
-                                .text(format!("{}   Â·   {secret_text}", cred.username))
+                                .text(format!("{}   ·   {secret_text}", cred.username))
                                 .font_size(11.0)
                                 .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF))),
                         )),

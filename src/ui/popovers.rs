@@ -150,11 +150,11 @@ pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
                             .columns([GridLength::Star(1.0), GridLength::Auto])
                             .children((
                                 TextBlock::new()
-                                    .text(format!("{domain}  Â·  {}", category.label()))
+                                    .text(format!("{domain}  ·  {}", category.label()))
                                     .font_size(11.0)
                                     .grid_column(0),
                                 TextBlock::new()
-                                    .text(format!("{count}Ã—"))
+                                    .text(format!("{count}×"))
                                     .font_size(11.0)
                                     .font_weight(FontWeight::SEMI_BOLD)
                                     .grid_column(1),
@@ -241,7 +241,7 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
             rows.push(
                 TextBlock::new()
                     .text(format!(
-                        "Unlocked ({entry_count} stored) Â· Site: {}",
+                        "Unlocked ({entry_count} stored) · Site: {}",
                         if model.current_origin.is_empty() {
                             "Start Page"
                         } else {
@@ -331,9 +331,9 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
 
 pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
     let engine_text = if model.engine_connected {
-        "CEF 150 Â· Proprietary H.264/VP9/AV1 Â· Ungoogled Privacy"
+        "CEF 150 · Proprietary H.264/VP9/AV1 · Ungoogled Privacy"
     } else {
-        "CEF 150 Â· Initializing Chromium surface..."
+        "CEF 150 · Initializing Chromium surface..."
     };
 
     let mut rows: Vec<View> = vec![
@@ -448,7 +448,7 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
                 .style(ButtonStyle::Subtle)
                 .grid_column(1)
                 .on_click(on_close)
-                .content(TextBlock::new().text("âœ•").font_size(12.0)),
+                .content(TextBlock::new().text("✕").font_size(12.0)),
         ))
         .into()
 }

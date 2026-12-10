@@ -260,7 +260,7 @@ fn build_address_pill(
     };
 
     let placeholder = if model.is_private {
-        "Private Browsing â€” Search or enter website"
+        "Private Browsing — Search or enter website"
     } else {
         "Search or enter website name"
     };
@@ -537,11 +537,11 @@ where
         node.set_attr("IsEnabled", bool_text(model.can_go_forward));
     }
     if let Some(node) = tree.find_mut(RELOAD_BUTTON_ID) {
-        let icon = if model.is_loading { "âœ•" } else { "â†»" };
+        let icon = if model.is_loading { "✕" } else { "↻" };
         node.set_attr("Content", icon);
     }
     if let Some(node) = tree.find_mut(VAULT_BUTTON_ID) {
-        let icon = if model.vault_unlocked { "ðŸ”“" } else { "ðŸ”’" };
+        let icon = if model.vault_unlocked { "🔓" } else { "🔒" };
         node.set_attr("Content", icon);
     }
 

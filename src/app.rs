@@ -618,9 +618,9 @@ impl Component for ChronosNaviApp {
             .map(crate::tabs::TabRecord::display_title)
             .unwrap_or("Start Page");
         let caption = if self.tabs.is_private_window() {
-            format!("{active_title} â€” Chronos Navi (Private)")
+            format!("{active_title} — Chronos Navi (Private)")
         } else {
-            format!("{active_title} â€” Chronos Navi")
+            format!("{active_title} — Chronos Navi")
         };
         context.window_title(caption);
 
@@ -1411,7 +1411,7 @@ pub fn start_page_data_url(
     show_privacy: bool,
 ) -> String {
     let title = if is_private {
-        "Chronos Navi â€” Private Browsing"
+        "Chronos Navi — Private Browsing"
     } else {
         "Chronos Navi Start Page"
     };
@@ -1448,7 +1448,7 @@ pub fn start_page_data_url(
     let privacy_block = if show_privacy {
         format!(
             r#"<div class="privacy">
-      <span>ðŸ›¡ Privacy Report</span>
+      <span>🛡 Privacy Report</span>
       <strong>{blocked_total} trackers prevented from profiling you</strong>
     </div>"#
         )
