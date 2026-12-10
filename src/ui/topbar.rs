@@ -36,36 +36,26 @@ const ICON_SIDEBAR: &str =
     "M 2,3 H 14 V 13 H 2 Z M 3.4,4.4 V 11.6 H 6.2 V 4.4 Z M 7.6,4.4 V 11.6 H 12.6 V 4.4 Z";
 const ICON_BACK: &str = "M 10.2,3.2 L 5.4,8 L 10.2,12.8 L 9.1,13.9 L 3.2,8 L 9.1,2.1 Z";
 const ICON_FORWARD: &str = "M 5.8,3.2 L 10.6,8 L 5.8,12.8 L 6.9,13.9 L 12.8,8 L 6.9,2.1 Z";
-const ICON_RELOAD: &str =
-    "M 12.8,8 A 4.8,4.8 0 1 1 11.2,4.4 L 9.5,4.4 V 5.8 H 13.6 V 1.7 H 12.2 V 3.3 A 6.2,6.2 0 1 0 14.2,8 Z";
-const ICON_CLOSE: &str =
-    "M 3.9,2.8 L 8,6.9 L 12.1,2.8 L 13.2,3.9 L 9.1,8 L 13.2,12.1 L 12.1,13.2 L 8,9.1 L 3.9,13.2 L 2.8,12.1 L 6.9,8 L 2.8,3.9 Z";
-const ICON_SMALL_CLOSE: &str =
-    "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z";
+const ICON_RELOAD: &str = "M 12.8,8 A 4.8,4.8 0 1 1 11.2,4.4 L 9.5,4.4 V 5.8 H 13.6 V 1.7 H 12.2 V 3.3 A 6.2,6.2 0 1 0 14.2,8 Z";
+const ICON_CLOSE: &str = "M 3.9,2.8 L 8,6.9 L 12.1,2.8 L 13.2,3.9 L 9.1,8 L 13.2,12.1 L 12.1,13.2 L 8,9.1 L 3.9,13.2 L 2.8,12.1 L 6.9,8 L 2.8,3.9 Z";
+const ICON_SMALL_CLOSE: &str = "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z";
 const ICON_PLUS: &str =
     "M 7.3,2.5 H 8.7 V 7.3 H 13.5 V 8.7 H 8.7 V 13.5 H 7.3 V 8.7 H 2.5 V 7.3 H 7.3 Z";
-const ICON_SHIELD: &str =
-    "M 8,1.6 L 13.4,3.8 V 7.8 C 13.4,11.2 11.1,13.7 8,14.6 C 4.9,13.7 2.6,11.2 2.6,7.8 V 3.8 Z M 8,3.1 L 4,4.7 V 7.8 C 4,10.4 5.7,12.4 8,13.2 C 10.3,12.4 12,10.4 12,7.8 V 4.7 Z";
-const ICON_LOCK: &str =
-    "M 5,6.8 V 5.2 A 3,3 0 0 1 11,5.2 V 6.8 H 12.2 A 1.2,1.2 0 0 1 13.4,8 V 12.8 A 1.2,1.2 0 0 1 12.2,14 H 3.8 A 1.2,1.2 0 0 1 2.6,12.8 V 8 A 1.2,1.2 0 0 1 3.8,6.8 Z M 6.4,5.2 V 6.8 H 9.6 V 5.2 A 1.6,1.6 0 0 0 6.4,5.2 Z M 4,8.2 V 12.6 H 12 V 8.2 Z";
-const ICON_UNLOCK: &str =
-    "M 5,6.8 V 5.2 A 3,3 0 0 1 10.8,4.1 L 9.5,4.6 A 1.6,1.6 0 0 0 6.4,5.2 V 6.8 H 12.2 A 1.2,1.2 0 0 1 13.4,8 V 12.8 A 1.2,1.2 0 0 1 12.2,14 H 3.8 A 1.2,1.2 0 0 1 2.6,12.8 V 8 A 1.2,1.2 0 0 1 3.8,6.8 Z M 4,8.2 V 12.6 H 12 V 8.2 Z";
+const ICON_SHIELD: &str = "M 8,1.6 L 13.4,3.8 V 7.8 C 13.4,11.2 11.1,13.7 8,14.6 C 4.9,13.7 2.6,11.2 2.6,7.8 V 3.8 Z M 8,3.1 L 4,4.7 V 7.8 C 4,10.4 5.7,12.4 8,13.2 C 10.3,12.4 12,10.4 12,7.8 V 4.7 Z";
+const ICON_LOCK: &str = "M 5,6.8 V 5.2 A 3,3 0 0 1 11,5.2 V 6.8 H 12.2 A 1.2,1.2 0 0 1 13.4,8 V 12.8 A 1.2,1.2 0 0 1 12.2,14 H 3.8 A 1.2,1.2 0 0 1 2.6,12.8 V 8 A 1.2,1.2 0 0 1 3.8,6.8 Z M 6.4,5.2 V 6.8 H 9.6 V 5.2 A 1.6,1.6 0 0 0 6.4,5.2 Z M 4,8.2 V 12.6 H 12 V 8.2 Z";
+const ICON_UNLOCK: &str = "M 5,6.8 V 5.2 A 3,3 0 0 1 10.8,4.1 L 9.5,4.6 A 1.6,1.6 0 0 0 6.4,5.2 V 6.8 H 12.2 A 1.2,1.2 0 0 1 13.4,8 V 12.8 A 1.2,1.2 0 0 1 12.2,14 H 3.8 A 1.2,1.2 0 0 1 2.6,12.8 V 8 A 1.2,1.2 0 0 1 3.8,6.8 Z M 4,8.2 V 12.6 H 12 V 8.2 Z";
 const ICON_SPLIT: &str =
     "M 2,3 H 14 V 13 H 2 Z M 3.4,4.4 V 11.6 H 7.3 V 4.4 Z M 8.7,4.4 V 11.6 H 12.6 V 4.4 Z";
-const ICON_READER: &str =
-    "M 2.5,3.5 H 13.5 V 4.9 H 2.5 Z M 2.5,6.5 H 13.5 V 7.9 H 2.5 Z M 2.5,9.5 H 10.5 V 10.9 H 2.5 Z M 2.5,12.2 H 8.5 V 13.6 H 2.5 Z";
+const ICON_READER: &str = "M 2.5,3.5 H 13.5 V 4.9 H 2.5 Z M 2.5,6.5 H 13.5 V 7.9 H 2.5 Z M 2.5,9.5 H 10.5 V 10.9 H 2.5 Z M 2.5,12.2 H 8.5 V 13.6 H 2.5 Z";
 const ICON_PIP: &str =
     "M 2,3 H 14 V 13 H 2 Z M 3.4,4.4 V 11.6 H 12.6 V 4.4 Z M 7.6,7.6 H 11.6 V 10.6 H 7.6 Z";
 const ICON_TAB_MODE: &str =
     "M 2,3 H 14 V 6.2 H 2 Z M 2,7.8 H 14 V 13 H 2 Z M 3.4,9.2 V 11.6 H 12.6 V 9.2 Z";
-const ICON_MORE: &str =
-    "M 3.5,8 A 1.3,1.3 0 1 1 6.1,8 A 1.3,1.3 0 1 1 3.5,8 Z M 6.7,8 A 1.3,1.3 0 1 1 9.3,8 A 1.3,1.3 0 1 1 6.7,8 Z M 9.9,8 A 1.3,1.3 0 1 1 12.5,8 A 1.3,1.3 0 1 1 9.9,8 Z";
-const ICON_GLOBE: &str =
-    "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
+const ICON_MORE: &str = "M 3.5,8 A 1.3,1.3 0 1 1 6.1,8 A 1.3,1.3 0 1 1 3.5,8 Z M 6.7,8 A 1.3,1.3 0 1 1 9.3,8 A 1.3,1.3 0 1 1 6.7,8 Z M 9.9,8 A 1.3,1.3 0 1 1 12.5,8 A 1.3,1.3 0 1 1 9.9,8 Z";
+const ICON_GLOBE: &str = "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
 const ICON_MINIMIZE: &str = "M 3,7.4 H 13 V 8.6 H 3 Z";
 const ICON_MAXIMIZE: &str = "M 3,3 H 13 V 13 H 3 Z M 4.3,4.3 V 11.7 H 11.7 V 4.3 Z";
-const ICON_RESTORE: &str =
-    "M 5,2.5 H 13.5 V 11 H 12.2 V 3.8 H 5 Z M 2.5,5 H 11 V 13.5 H 2.5 Z M 3.8,6.3 V 12.2 H 9.7 V 6.3 Z";
+const ICON_RESTORE: &str = "M 5,2.5 H 13.5 V 11 H 12.2 V 3.8 H 5 Z M 2.5,5 H 11 V 13.5 H 2.5 Z M 3.8,6.3 V 12.2 H 9.7 V 6.3 Z";
 
 /// Tab representation displayed inline when [`TabBarMode::Compact`] is active.
 #[derive(Debug, Clone)]
@@ -589,13 +579,7 @@ fn compact_button(width: f64, height: f64, enabled: bool, on_click: Callback<()>
         .on_click(on_click)
 }
 
-fn path_button(
-    data: &str,
-    width: f64,
-    height: f64,
-    enabled: bool,
-    on_click: Callback<()>,
-) -> View {
+fn path_button(data: &str, width: f64, height: f64, enabled: bool, on_click: Callback<()>) -> View {
     compact_button(width, height, enabled, on_click)
         .content(vector_icon(data))
         .into()

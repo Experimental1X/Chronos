@@ -7,8 +7,7 @@ use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ContentControl,
     CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Key,
     LayoutControl, PasswordBox, PasswordRevealMode, PathIcon, ScrollBarVisibility, ScrollViewer,
-    StackPanel,
-    TextBlock, TextBox, TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View,
+    StackPanel, TextBlock, TextBox, TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View,
 };
 
 use crate::privacy::SitePrivacyReport;
