@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::window::backdrop::{BackdropKind, apply_liquid_glass_frame};
-use crate::window::chrome::{CHRONOS_METRICS, HitTestInput, hit_test_window};
+use crate::window::chrome::{
+    CHRONOS_METRICS, HitTestInput, TopBarDragLayout, hit_test_window_with_layout,
+};
 
 /// `GW_OWNER`.
 const GW_OWNER: u32 = 4;
@@ -730,8 +732,8 @@ pub fn set_child_visible(window: NativeWindow, visible: bool) {
 
 struct BorderlessSubclass {
     prev_proc: isize,
-    top_bar_height_dips: f64,
-    bridge_hwnd: isize,
+    layout: TopBarDragLayout,
+    bridge_hwnds: Vec<isize>,
 }
 
 struct BridgeSubclass {
@@ -746,26 +748,66 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
-struct BridgeSearch {
-    parent: *mut core::ffi::c_void,
-    found: *mut core::ffi::c_void,
+struct BridgeCollect {
+    found: Vec<*mut core::ffi::c_void>,
 }
 
-unsafe extern "system" fn find_bridge_callback(
+unsafe extern "system" fn collect_winui_descendants_callback(
     window: *mut core::ffi::c_void,
     parameter: isize,
 ) -> i32 {
-    // SAFETY: `parameter` points to a live `BridgeSearch` on the caller's stack.
-    let state = unsafe { &mut *(parameter as *mut BridgeSearch) };
-    if unsafe { GetParent(window) } != state.parent {
+    // SAFETY: `parameter` points to a live `BridgeCollect` on the caller's stack.
+    let state = unsafe { &mut *(parameter as *mut BridgeCollect) };
+    let class_name = window_class_name(window);
+    if class_name.starts_with("Chrome_") || class_name.starts_with("Intermediate D3D") {
         return 1;
     }
-    let class_name = window_class_name(window);
-    if class_name.contains("DesktopChildSiteBridge") {
-        state.found = window;
-        return 0;
+    if class_name.contains("DesktopChildSiteBridge")
+        || class_name.contains("InputSite")
+        || class_name.contains("ContentWindowSiteBridge")
+        || class_name.contains("DesktopWindowContentBridge")
+    {
+        state.found.push(window);
     }
     1
+}
+
+fn subclass_winui_descendants(parent: NativeWindow) -> Vec<isize> {
+    let mut collect = BridgeCollect { found: Vec::new() };
+    // SAFETY: synchronous descendant enumeration with `collect` live on stack.
+    unsafe {
+        EnumChildWindows(
+            parent.as_raw(),
+            Some(collect_winui_descendants_callback),
+            (&raw mut collect) as isize,
+        );
+    }
+
+    let parent_key = parent.as_isize();
+    let bridge_proc = bridge_nchittest_wndproc as *const () as usize as isize;
+    let mut attached = Vec::new();
+    for child in collect.found {
+        let bk = child as isize;
+        let already = BRIDGE_SUBCLASSES.with(|cell| cell.borrow().contains_key(&bk));
+        if already {
+            continue;
+        }
+        // SAFETY: subclassing WinUI's bridge/InputSite descendant HWND on UI thread.
+        let prev = unsafe { SetWindowLongPtrW(child, GWLP_WNDPROC, bridge_proc) };
+        if prev != 0 {
+            BRIDGE_SUBCLASSES.with(|cell| {
+                cell.borrow_mut().insert(
+                    bk,
+                    BridgeSubclass {
+                        prev_proc: prev,
+                        parent_hwnd: parent_key,
+                    },
+                );
+            });
+            attached.push(bk);
+        }
+    }
+    attached
 }
 
 /// Installs borderless custom title bar framing (`WM_NCCALCSIZE`, `WM_NCHITTEST`,
@@ -783,40 +825,10 @@ pub fn install_borderless_chrome(window: NativeWindow, top_bar_height_dips: f64)
         return;
     }
 
-    let mut search = BridgeSearch {
-        parent: window.as_raw(),
-        found: std::ptr::null_mut(),
-    };
-    // SAFETY: synchronous child enumeration with `search` live on stack.
-    unsafe {
-        EnumChildWindows(
-            window.as_raw(),
-            Some(find_bridge_callback),
-            (&raw mut search) as isize,
-        );
-    }
-
-    let bridge_key = if !search.found.is_null() {
-        let bk = search.found as isize;
-        let bridge_proc = bridge_nchittest_wndproc as *const () as usize as isize;
-        // SAFETY: subclassing WinUI's direct bridge child HWND on the UI thread.
-        let prev = unsafe { SetWindowLongPtrW(search.found, GWLP_WNDPROC, bridge_proc) };
-        if prev != 0 {
-            BRIDGE_SUBCLASSES.with(|cell| {
-                cell.borrow_mut().insert(
-                    bk,
-                    BridgeSubclass {
-                        prev_proc: prev,
-                        parent_hwnd: key,
-                    },
-                );
-            });
-            bk
-        } else {
-            0
-        }
-    } else {
-        0
+    let bridge_hwnds = subclass_winui_descendants(window);
+    let layout = TopBarDragLayout {
+        top_bar_height: top_bar_height_dips,
+        ..TopBarDragLayout::default()
     };
 
     let main_proc = borderless_wndproc as *const () as usize as isize;
@@ -828,8 +840,8 @@ pub fn install_borderless_chrome(window: NativeWindow, top_bar_height_dips: f64)
                 key,
                 BorderlessSubclass {
                     prev_proc,
-                    top_bar_height_dips,
-                    bridge_hwnd: bridge_key,
+                    layout,
+                    bridge_hwnds,
                 },
             );
         });
@@ -852,15 +864,32 @@ pub fn install_borderless_chrome(window: NativeWindow, top_bar_height_dips: f64)
     }
 }
 
-/// Updates the top bar DIP height used by the borderless `WM_NCHITTEST` subclass
-/// (e.g. when toggling between Separate 52 DIP and Compact 58 DIP modes).
+/// Updates the live top-bar drag layout used by `WM_NCHITTEST` and subclasses
+/// any newly created WinUI `InputSite` / bridge descendant HWNDs.
+pub fn update_borderless_chrome_layout(window: NativeWindow, layout: TopBarDragLayout) {
+    if !window.is_valid() {
+        return;
+    }
+    let newly_attached = subclass_winui_descendants(window);
+    BORDERLESS_SUBCLASSES.with(|cell| {
+        if let Some(entry) = cell.borrow_mut().get_mut(&window.as_isize()) {
+            entry.layout = layout;
+            entry.bridge_hwnds.extend(newly_attached);
+        }
+    });
+}
+
+/// Updates the top bar DIP height used by the borderless `WM_NCHITTEST` subclass.
+#[allow(dead_code)]
 pub fn update_borderless_chrome_height(window: NativeWindow, top_bar_height_dips: f64) {
     if !window.is_valid() {
         return;
     }
+    let newly_attached = subclass_winui_descendants(window);
     BORDERLESS_SUBCLASSES.with(|cell| {
         if let Some(entry) = cell.borrow_mut().get_mut(&window.as_isize()) {
-            entry.top_bar_height_dips = top_bar_height_dips;
+            entry.layout.top_bar_height = top_bar_height_dips;
+            entry.bridge_hwnds.extend(newly_attached);
         }
     });
 }
@@ -873,15 +902,17 @@ pub fn uninstall_borderless_chrome(window: NativeWindow) {
     let key = window.as_isize();
     let removed = BORDERLESS_SUBCLASSES.with(|cell| cell.borrow_mut().remove(&key));
     if let Some(entry) = removed {
-        if entry.bridge_hwnd != 0 {
-            let bridge_removed =
-                BRIDGE_SUBCLASSES.with(|cell| cell.borrow_mut().remove(&entry.bridge_hwnd));
-            if let Some(b) = bridge_removed {
-                let b_raw = entry.bridge_hwnd as *mut core::ffi::c_void;
-                // SAFETY: restoring previous WNDPROC while HWND is still valid.
-                if unsafe { IsWindow(b_raw) } != 0 {
-                    unsafe {
-                        SetWindowLongPtrW(b_raw, GWLP_WNDPROC, b.prev_proc);
+        for bridge_hwnd in entry.bridge_hwnds {
+            if bridge_hwnd != 0 {
+                let bridge_removed =
+                    BRIDGE_SUBCLASSES.with(|cell| cell.borrow_mut().remove(&bridge_hwnd));
+                if let Some(b) = bridge_removed {
+                    let b_raw = bridge_hwnd as *mut core::ffi::c_void;
+                    // SAFETY: restoring previous WNDPROC while HWND is still valid.
+                    if unsafe { IsWindow(b_raw) } != 0 {
+                        unsafe {
+                            SetWindowLongPtrW(b_raw, GWLP_WNDPROC, b.prev_proc);
+                        }
                     }
                 }
             }
@@ -898,7 +929,7 @@ pub fn uninstall_borderless_chrome(window: NativeWindow) {
 fn evaluate_nchittest_for_parent(
     parent_hwnd: *mut core::ffi::c_void,
     l_param: isize,
-    top_bar_height_dips: f64,
+    layout: &TopBarDragLayout,
 ) -> crate::window::chrome::HitTestRegion {
     let screen_x = (l_param as i32) as i16 as i32;
     let screen_y = ((l_param >> 16) as i32) as i16 as i32;
@@ -931,10 +962,10 @@ fn evaluate_nchittest_for_parent(
         y: f64::from(pt.y) / scale,
         client_width: f64::from(rect.right - rect.left) / scale,
         client_height: f64::from(rect.bottom - rect.top) / scale,
-        top_bar_height: top_bar_height_dips,
+        top_bar_height: layout.top_bar_height,
         is_maximized: is_max,
     };
-    hit_test_window(input, &CHRONOS_METRICS)
+    hit_test_window_with_layout(input, &CHRONOS_METRICS, layout)
 }
 
 unsafe extern "system" fn borderless_wndproc(
@@ -944,12 +975,9 @@ unsafe extern "system" fn borderless_wndproc(
     l_param: isize,
 ) -> isize {
     let key = hwnd as isize;
-    let entry = BORDERLESS_SUBCLASSES.with(|cell| {
-        cell.borrow()
-            .get(&key)
-            .map(|e| (e.prev_proc, e.top_bar_height_dips))
-    });
-    let Some((prev_proc, top_bar_h)) = entry else {
+    let entry =
+        BORDERLESS_SUBCLASSES.with(|cell| cell.borrow().get(&key).map(|e| (e.prev_proc, e.layout)));
+    let Some((prev_proc, layout)) = entry else {
         return 0;
     };
 
@@ -969,7 +997,7 @@ unsafe extern "system" fn borderless_wndproc(
             return 0;
         }
         WM_NCHITTEST => {
-            let region = evaluate_nchittest_for_parent(hwnd, l_param, top_bar_h);
+            let region = evaluate_nchittest_for_parent(hwnd, l_param, &layout);
             if region.is_non_client_passthrough() {
                 return region.to_win32_ht();
             }
@@ -1015,14 +1043,14 @@ unsafe extern "system" fn bridge_nchittest_wndproc(
     };
 
     if msg == WM_NCHITTEST {
-        let top_bar_h = BORDERLESS_SUBCLASSES.with(|cell| {
+        let layout = BORDERLESS_SUBCLASSES.with(|cell| {
             cell.borrow()
                 .get(&parent_key)
-                .map(|e| e.top_bar_height_dips)
-                .unwrap_or(CHRONOS_METRICS.top_bar_height)
+                .map(|e| e.layout)
+                .unwrap_or_default()
         });
         let parent_raw = parent_key as *mut core::ffi::c_void;
-        let region = evaluate_nchittest_for_parent(parent_raw, l_param, top_bar_h);
+        let region = evaluate_nchittest_for_parent(parent_raw, l_param, &layout);
         if region.is_non_client_passthrough() {
             return HTTRANSPARENT;
         }

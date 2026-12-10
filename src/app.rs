@@ -312,7 +312,14 @@ impl ChronosNaviApp {
             return;
         };
         let cfg = self.services.snapshot_config();
-        window::host::update_borderless_chrome_height(parent, cfg.tab_bar_mode.top_bar_height());
+        let sidebar_open = self.sidebar_visible || cfg.tab_bar_mode == TabBarMode::Vertical;
+        let drag_layout = ui::topbar::compute_drag_layout(
+            cfg.tab_bar_mode,
+            &cfg.toolbar,
+            sidebar_open,
+            self.tabs.tabs().len(),
+        );
+        window::host::update_borderless_chrome_layout(parent, drag_layout);
         let specs = self.compute_pane_bounds(parent);
         let is_private = self.tabs.is_private_window();
         let total_blocked = self.services.ledger.total_blocked();
@@ -751,6 +758,7 @@ impl Component for ChronosNaviApp {
                     .message(Message::TogglePopover(PopoverKind::PrivacyReport)),
                 on_address_changed: context.callback(Message::AddressDraftChanged),
                 on_submit: context.message(Message::SubmitAddress),
+                on_share: context.message(Message::TogglePopover(PopoverKind::ActionsAndCustomize)),
                 on_split_view: context.message(Message::ToggleSplitView),
                 on_reader_mode: context.message(Message::ToggleReaderMode),
                 on_pip: context.message(Message::TogglePip),
@@ -1311,7 +1319,8 @@ impl ChronosNaviApp {
                 let toolbar_toggles = [
                     (ToolbarItemId::Sidebar, "Show Sidebar Button"),
                     (ToolbarItemId::PrivacyShield, "Show Privacy Shield"),
-                    (ToolbarItemId::SplitView, "Show Split View Button"),
+                    (ToolbarItemId::Share, "Show Share Button"),
+                    (ToolbarItemId::SplitView, "Show Tab Overview / Split Button"),
                     (ToolbarItemId::ReaderMode, "Show Reader Mode Button"),
                     (ToolbarItemId::Pip, "Show Picture-in-Picture Button"),
                     (ToolbarItemId::PasswordVault, "Show Passwords Vault Button"),
@@ -1499,7 +1508,7 @@ pub fn start_page_data_url(
     let privacy_block = if show_privacy {
         format!(
             r#"<div class="privacy">
-      <span class="privacy-label"><svg class="shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5L20 5.8V11.8C20 16.8 16.6 20.6 12 22C7.4 20.6 4 16.8 4 11.8V5.8L12 2.5Z"/></svg>Privacy Report</span>
+      <span class="privacy-label"><svg class="shield" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5L13.5 3.7V7.9C13.5 11.3 11.1 13.7 8 14.7C4.9 13.7 2.5 11.3 2.5 7.9V3.7L8 1.5ZM8 3.0V13.2C10.4 12.3 12.1 10.4 12.1 7.9V4.6L8 3.0Z"/></svg>Privacy Report</span>
       <strong>{blocked_total} trackers prevented from profiling you</strong>
     </div>"#
         )

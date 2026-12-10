@@ -1,8 +1,8 @@
-//! Unified and Compact macOS Tahoe "Liquid Glass" top bar.
+//! Unified and Compact macOS 27 Golden Gate Safari "Refined Liquid Glass" top bar.
 //!
 //! Renders either the 48 DIP Compact single-row Liquid Glass bar (default,
 //! merging the floating capsule address bar and floating tab pills on one row)
-//! or the 48 DIP Separate top bar above the 38 DIP floating TabStrip.
+//! or the 48 DIP Separate / Vertical top bar with a centered floating capsule.
 
 use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
@@ -15,6 +15,7 @@ use windows_reactor::{
 use crate::tabs::{TabBarMode, TabId, ToolbarConfig, ToolbarItemId};
 use crate::ui::popovers::PopoverKind;
 use crate::ui::{Actions, render, xaml_loader};
+use crate::window::chrome::TopBarDragLayout;
 
 pub const SIDEBAR_BUTTON_ID: &str = "TopBarSidebarButton";
 pub const BACK_BUTTON_ID: &str = "TopBarBackButton";
@@ -30,28 +31,42 @@ const TEMPLATE: &str = include_str!("xaml/TopBar.xaml");
 /// clipping under WinUI 3's default `ButtonPadding` (11, 5, 11, 6).
 const TOOLBAR_BTN_W: f64 = 40.0;
 const TOOLBAR_BTN_H: f64 = 30.0;
+const BRAND_BADGE_W: f64 = 96.0;
+const COMPACT_ACTIVE_PILL_W: f64 = 340.0;
+const COMPACT_TAB_PILL_W: f64 = 152.0;
+const COMPACT_ADD_BTN_W: f64 = 38.0;
+const SEPARATE_ADDRESS_PILL_W: f64 = 520.0;
 
-// Crisp 16x16 vector icon paths (authored inside 0..16 x 0..16).
-const ICON_SIDEBAR: &str =
-    "M 2,3 H 14 V 13 H 2 Z M 3.4,4.4 V 11.6 H 6.2 V 4.4 Z M 7.6,4.4 V 11.6 H 12.6 V 4.4 Z";
-const ICON_BACK: &str = "M 10.2,3.2 L 5.4,8 L 10.2,12.8 L 9.1,13.9 L 3.2,8 L 9.1,2.1 Z";
-const ICON_FORWARD: &str = "M 5.8,3.2 L 10.6,8 L 5.8,12.8 L 6.9,13.9 L 12.8,8 L 6.9,2.1 Z";
-const ICON_RELOAD: &str = "M 12.8,8 A 4.8,4.8 0 1 1 11.2,4.4 L 9.5,4.4 V 5.8 H 13.6 V 1.7 H 12.2 V 3.3 A 6.2,6.2 0 1 0 14.2,8 Z";
-const ICON_CLOSE: &str = "M 3.9,2.8 L 8,6.9 L 12.1,2.8 L 13.2,3.9 L 9.1,8 L 13.2,12.1 L 12.1,13.2 L 8,9.1 L 3.9,13.2 L 2.8,12.1 L 6.9,8 L 2.8,3.9 Z";
-const ICON_SMALL_CLOSE: &str = "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z";
+// Authentic macOS 27 Golden Gate Safari SF-Symbol 16x16 thin-stroke vector paths.
+// `sidebar.left`: rounded rect, divider at x=5.4, 2 horizontal bars in left pane.
+const ICON_SIDEBAR: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.7 A 0.5,0.5 0 0 0 2.7,4.2 V 11.8 A 0.5,0.5 0 0 0 3.2,12.3 H 5.2 V 3.7 Z M 6.5,3.7 V 12.3 H 12.8 A 0.5,0.5 0 0 0 13.3,11.8 V 4.2 A 0.5,0.5 0 0 0 12.8,3.7 Z M 3.3,5.4 H 4.6 V 6.4 H 3.3 Z M 3.3,7.6 H 4.6 V 8.6 H 3.3 Z";
+// `chevron.left` & `chevron.right`: crisp 1.4px thin chevrons.
+const ICON_BACK: &str = "M 10.3,2.9 L 5.2,8 L 10.3,13.1 L 9.3,14.1 L 3.2,8 L 9.3,1.9 Z";
+const ICON_FORWARD: &str = "M 5.7,2.9 L 10.8,8 L 5.7,13.1 L 6.7,14.1 L 12.8,8 L 6.7,1.9 Z";
+// `shield.lefthalf.filled`: pointed heraldic shield with left half filled.
+const ICON_SHIELD: &str = "M 8,1.5 L 13.5,3.7 V 7.9 C 13.5,11.3 11.1,13.7 8,14.7 C 4.9,13.7 2.5,11.3 2.5,7.9 V 3.7 Z M 8,3.0 V 13.2 C 10.4,12.3 12.1,10.4 12.1,7.9 V 4.6 Z";
+// `lock`: thin-stroke rounded padlock for HTTPS status.
+const ICON_LOCK: &str = "M 5.2,6.8 V 5.2 A 2.8,2.8 0 0 1 10.8,5.2 V 6.8 H 12 A 1.3,1.3 0 0 1 13.3,8.1 V 12.7 A 1.3,1.3 0 0 1 12,14 H 4 A 1.3,1.3 0 0 1 2.7,12.7 V 8.1 A 1.3,1.3 0 0 1 4,6.8 Z M 6.5,5.2 V 6.8 H 9.5 V 5.2 A 1.5,1.5 0 0 0 6.5,5.2 Z M 4,8.1 V 12.7 H 12 V 8.1 Z";
+// `arrow.clockwise`: clean thin circular arrow.
+const ICON_RELOAD: &str = "M 12.7,8 A 4.7,4.7 0 1 1 11.1,4.4 L 9.4,4.4 V 5.7 H 13.5 V 1.6 H 12.2 V 3.2 A 6.0,6.0 0 1 0 14.0,8 Z";
+// `plus`: thin-stroke plus.
 const ICON_PLUS: &str =
     "M 7.3,2.5 H 8.7 V 7.3 H 13.5 V 8.7 H 8.7 V 13.5 H 7.3 V 8.7 H 2.5 V 7.3 H 7.3 Z";
-const ICON_SHIELD: &str = "M 8,1.6 L 13.4,3.8 V 7.8 C 13.4,11.2 11.1,13.7 8,14.6 C 4.9,13.7 2.6,11.2 2.6,7.8 V 3.8 Z M 8,3.1 L 4,4.7 V 7.8 C 4,10.4 5.7,12.4 8,13.2 C 10.3,12.4 12,10.4 12,7.8 V 4.7 Z";
-const ICON_LOCK: &str = "M 5,6.8 V 5.2 A 3,3 0 0 1 11,5.2 V 6.8 H 12.2 A 1.2,1.2 0 0 1 13.4,8 V 12.8 A 1.2,1.2 0 0 1 12.2,14 H 3.8 A 1.2,1.2 0 0 1 2.6,12.8 V 8 A 1.2,1.2 0 0 1 3.8,6.8 Z M 6.4,5.2 V 6.8 H 9.6 V 5.2 A 1.6,1.6 0 0 0 6.4,5.2 Z M 4,8.2 V 12.6 H 12 V 8.2 Z";
-const ICON_UNLOCK: &str = "M 5,6.8 V 5.2 A 3,3 0 0 1 10.8,4.1 L 9.5,4.6 A 1.6,1.6 0 0 0 6.4,5.2 V 6.8 H 12.2 A 1.2,1.2 0 0 1 13.4,8 V 12.8 A 1.2,1.2 0 0 1 12.2,14 H 3.8 A 1.2,1.2 0 0 1 2.6,12.8 V 8 A 1.2,1.2 0 0 1 3.8,6.8 Z M 4,8.2 V 12.6 H 12 V 8.2 Z";
-const ICON_SPLIT: &str =
-    "M 2,3 H 14 V 13 H 2 Z M 3.4,4.4 V 11.6 H 7.3 V 4.4 Z M 8.7,4.4 V 11.6 H 12.6 V 4.4 Z";
-const ICON_READER: &str = "M 2.5,3.5 H 13.5 V 4.9 H 2.5 Z M 2.5,6.5 H 13.5 V 7.9 H 2.5 Z M 2.5,9.5 H 10.5 V 10.9 H 2.5 Z M 2.5,12.2 H 8.5 V 13.6 H 2.5 Z";
-const ICON_PIP: &str =
-    "M 2,3 H 14 V 13 H 2 Z M 3.4,4.4 V 11.6 H 12.6 V 4.4 Z M 7.6,7.6 H 11.6 V 10.6 H 7.6 Z";
-const ICON_TAB_MODE: &str =
-    "M 2,3 H 14 V 6.2 H 2 Z M 2,7.8 H 14 V 13 H 2 Z M 3.4,9.2 V 11.6 H 12.6 V 9.2 Z";
-const ICON_MORE: &str = "M 3.5,8 A 1.3,1.3 0 1 1 6.1,8 A 1.3,1.3 0 1 1 3.5,8 Z M 6.7,8 A 1.3,1.3 0 1 1 9.3,8 A 1.3,1.3 0 1 1 6.7,8 Z M 9.9,8 A 1.3,1.3 0 1 1 12.5,8 A 1.3,1.3 0 1 1 9.9,8 Z";
+// `square.and.arrow.up`: rounded square open at top with upward arrow.
+const ICON_SHARE: &str = "M 8,1.8 L 10.9,4.7 L 9.9,5.7 L 8.7,4.5 V 10.2 H 7.3 V 4.5 L 6.1,5.7 L 5.1,4.7 Z M 4.2,6.2 H 5.8 V 7.5 H 4.2 A 0.4,0.4 0 0 0 3.8,7.9 V 12.6 A 0.4,0.4 0 0 0 4.2,13.0 H 11.8 A 0.4,0.4 0 0 0 12.2,12.6 V 7.9 A 0.4,0.4 0 0 0 11.8,7.5 H 10.2 V 6.2 H 11.8 A 1.7,1.7 0 0 1 13.5,7.9 V 12.6 A 1.7,1.7 0 0 1 11.8,14.3 H 4.2 A 1.7,1.7 0 0 1 2.5,12.6 V 7.9 A 1.7,1.7 0 0 1 4.2,6.2 Z";
+// `square.on.square`: two overlapping rounded squares for Tab Overview / Split.
+const ICON_TAB_OVERVIEW: &str = "M 3.6,2.0 H 9.4 A 1.6,1.6 0 0 1 11.0,3.6 V 4.8 H 9.7 V 3.6 A 0.3,0.3 0 0 0 9.4,3.3 H 3.6 A 0.3,0.3 0 0 0 3.3,3.6 V 9.4 A 0.3,0.3 0 0 0 3.6,9.7 H 4.8 V 11.0 H 3.6 A 1.6,1.6 0 0 1 2.0,9.4 V 3.6 A 1.6,1.6 0 0 1 3.6,2.0 Z M 6.6,5.0 H 12.4 A 1.6,1.6 0 0 1 14.0,6.6 V 12.4 A 1.6,1.6 0 0 1 12.4,14.0 H 6.6 A 1.6,1.6 0 0 1 5.0,12.4 V 6.6 A 1.6,1.6 0 0 1 6.6,5.0 Z M 6.6,6.3 A 0.3,0.3 0 0 0 6.3,6.6 V 12.4 A 0.3,0.3 0 0 0 6.6,12.7 H 12.4 A 0.3,0.3 0 0 0 12.7,12.4 V 6.6 A 0.3,0.3 0 0 0 12.4,6.3 Z";
+// `rectangle.split.2x1`: horizontal split pill for Compact / Separate / Vertical toggle.
+const ICON_TAB_MODE: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.7 A 0.5,0.5 0 0 0 2.7,4.2 V 6.2 H 13.3 V 4.2 A 0.5,0.5 0 0 0 12.8,3.7 Z M 2.7,7.5 V 11.8 A 0.5,0.5 0 0 0 3.2,12.3 H 12.8 A 0.5,0.5 0 0 0 13.3,11.8 V 7.5 Z";
+// `key`: thin-stroke key icon for Password Vault (distinct from address bar padlock).
+const ICON_KEY: &str = "M 5.2,4.8 A 3.2,3.2 0 1 0 8.2,8.7 H 11.0 V 10.5 H 12.3 V 8.7 H 13.3 V 10.5 H 14.6 V 7.3 H 8.2 A 3.2,3.2 0 0 0 5.2,4.8 Z M 5.2,6.2 A 1.8,1.8 0 1 1 5.2,9.8 A 1.8,1.8 0 1 1 5.2,6.2 Z";
+// `ellipsis.circle`: thin circle with 3 centered dots for Settings / More.
+const ICON_MORE: &str = "M 8,1.8 A 6.2,6.2 0 1 0 8,14.2 A 6.2,6.2 0 1 0 8,1.8 Z M 8,3.1 A 4.9,4.9 0 1 1 8,12.9 A 4.9,4.9 0 1 1 8,3.1 Z M 4.4,8 A 0.9,0.9 0 1 1 6.2,8 A 0.9,0.9 0 1 1 4.4,8 Z M 7.1,8 A 0.9,0.9 0 1 1 8.9,8 A 0.9,0.9 0 1 1 7.1,8 Z M 9.8,8 A 0.9,0.9 0 1 1 11.6,8 A 0.9,0.9 0 1 1 9.8,8 Z";
+// Optional Reader Mode (`doc.plaintext`) & PiP (`pip`) icons when enabled in Customize.
+const ICON_READER: &str = "M 3.6,2.0 H 12.4 A 1.4,1.4 0 0 1 13.8,3.4 V 12.6 A 1.4,1.4 0 0 1 12.4,14.0 H 3.6 A 1.4,1.4 0 0 1 2.2,12.6 V 3.4 A 1.4,1.4 0 0 1 3.6,2.0 Z M 3.6,3.3 V 12.7 H 12.4 V 3.3 Z M 4.8,5.2 H 11.2 V 6.4 H 4.8 Z M 4.8,7.6 H 11.2 V 8.8 H 4.8 Z M 4.8,10.0 H 8.8 V 11.2 H 4.8 Z";
+const ICON_PIP: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.7 A 0.5,0.5 0 0 0 2.7,4.2 V 11.8 A 0.5,0.5 0 0 0 3.2,12.3 H 12.8 A 0.5,0.5 0 0 0 13.3,11.8 V 4.2 A 0.5,0.5 0 0 0 12.8,3.7 Z M 7.6,7.6 H 12.0 V 11.0 H 7.6 Z";
+const ICON_CLOSE: &str = "M 3.9,2.8 L 8,6.9 L 12.1,2.8 L 13.2,3.9 L 9.1,8 L 13.2,12.1 L 12.1,13.2 L 8,9.1 L 3.9,13.2 L 2.8,12.1 L 6.9,8 L 2.8,3.9 Z";
+const ICON_SMALL_CLOSE: &str = "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z";
 const ICON_GLOBE: &str = "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
 const ICON_MINIMIZE: &str = "M 3,7.4 H 13 V 8.6 H 3 Z";
 const ICON_MAXIMIZE: &str = "M 3,3 H 13 V 13 H 3 Z M 4.3,4.3 V 11.7 H 11.7 V 4.3 Z";
@@ -103,6 +118,7 @@ pub struct TopBarCallbacks {
     pub on_privacy_shield: Callback<()>,
     pub on_address_changed: Callback<String>,
     pub on_submit: Callback<()>,
+    pub on_share: Callback<()>,
     pub on_split_view: Callback<()>,
     pub on_reader_mode: Callback<()>,
     pub on_pip: Callback<()>,
@@ -114,6 +130,67 @@ pub struct TopBarCallbacks {
     pub on_maximize_restore: Callback<()>,
     pub on_close: Callback<()>,
     pub compact_tabs: Vec<CompactTabEntry>,
+}
+
+/// Computes the exact DIP horizontal layout of the top bar so `WM_NCHITTEST`
+/// drag rectangles cover every empty glass area while keeping every button and
+/// the address `TextBox` interactive.
+pub fn compute_drag_layout(
+    tab_bar_mode: TabBarMode,
+    toolbar: &ToolbarConfig,
+    sidebar_open: bool,
+    total_tabs: usize,
+) -> TopBarDragLayout {
+    let sidebar_width = if sidebar_open {
+        crate::ui::sidebar::SIDEBAR_WIDTH_DIPS
+    } else {
+        0.0
+    };
+    let brand_width = 10.0 + BRAND_BADGE_W + 4.0;
+    let left_btn_count = 2 + usize::from(toolbar.is_visible(ToolbarItemId::Sidebar));
+    let left_controls_width =
+        brand_width + 2.0 + (left_btn_count as f64) * (TOOLBAR_BTN_W + 2.0) + 4.0;
+
+    let mut right_btn_count = 2usize; // Tab Mode toggle + More/Settings
+    if toolbar.is_visible(ToolbarItemId::Share) {
+        right_btn_count += 1;
+    }
+    if toolbar.is_visible(ToolbarItemId::SplitView) {
+        right_btn_count += 1;
+    }
+    if toolbar.is_visible(ToolbarItemId::ReaderMode) {
+        right_btn_count += 1;
+    }
+    if toolbar.is_visible(ToolbarItemId::Pip) {
+        right_btn_count += 1;
+    }
+    if toolbar.is_visible(ToolbarItemId::PasswordVault) {
+        right_btn_count += 1;
+    }
+    // Right cluster: margin(4,6) + action buttons + divider(9) + 3 caption buttons(40) + spacing(2).
+    let right_controls_width = 10.0
+        + (right_btn_count as f64) * (TOOLBAR_BTN_W + 2.0)
+        + 11.0
+        + 3.0 * (TOOLBAR_BTN_W + 2.0);
+
+    let inactive_tabs = total_tabs.saturating_sub(1);
+    let compact_content_width = 6.0
+        + (COMPACT_ACTIVE_PILL_W + 4.0)
+        + 4.0
+        + (inactive_tabs as f64) * (COMPACT_TAB_PILL_W + 8.0)
+        + COMPACT_ADD_BTN_W
+        + 6.0;
+
+    TopBarDragLayout {
+        top_bar_height: tab_bar_mode.top_bar_height(),
+        sidebar_width,
+        brand_width,
+        left_controls_width,
+        right_controls_width,
+        compact_mode: tab_bar_mode == TabBarMode::Compact,
+        compact_content_width,
+        separate_pill_width: SEPARATE_ADDRESS_PILL_W,
+    }
 }
 
 /// Builds the live, interactive Liquid Glass top bar for Compact or Separate mode.
@@ -171,7 +248,9 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         build_compact_strip(address_pill, callbacks.compact_tabs, callbacks.on_new_tab)
     } else {
         Border::new()
+            .width(SEPARATE_ADDRESS_PILL_W)
             .margin(Thickness::new(10.0, 4.0, 10.0, 4.0))
+            .horizontal_alignment(HorizontalAlignment::Center)
             .vertical_alignment(VerticalAlignment::Center)
             .grid_column(1)
             .content(address_pill)
@@ -179,9 +258,18 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     };
 
     let mut right_items: Vec<View> = Vec::new();
+    if model.toolbar.is_visible(ToolbarItemId::Share) {
+        right_items.push(path_button(
+            ICON_SHARE,
+            TOOLBAR_BTN_W,
+            TOOLBAR_BTN_H,
+            true,
+            callbacks.on_share,
+        ));
+    }
     if model.toolbar.is_visible(ToolbarItemId::SplitView) {
         right_items.push(accent_path_button(
-            ICON_SPLIT,
+            ICON_TAB_OVERVIEW,
             TOOLBAR_BTN_W,
             TOOLBAR_BTN_H,
             true,
@@ -211,11 +299,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     if model.toolbar.is_visible(ToolbarItemId::PasswordVault) {
         right_items.push(accent_path_button(
-            if model.vault_unlocked {
-                ICON_UNLOCK
-            } else {
-                ICON_LOCK
-            },
+            ICON_KEY,
             TOOLBAR_BTN_W,
             TOOLBAR_BTN_H,
             true,
@@ -419,7 +503,7 @@ fn build_compact_strip(
     for tab in tabs {
         if tab.is_active {
             let active_wrap: View = Border::new()
-                .min_width(240.0)
+                .width(COMPACT_ACTIVE_PILL_W)
                 .margin(Thickness::new(2.0, 4.0, 2.0, 4.0))
                 .vertical_alignment(VerticalAlignment::Center)
                 .content(active_pill.clone())
@@ -465,6 +549,7 @@ fn build_compact_strip(
             compact_button(36.0, 26.0, true, tab.on_close).content(vector_icon(ICON_SMALL_CLOSE));
 
         let pill = Border::new()
+            .width(COMPACT_TAB_PILL_W)
             .height(32.0)
             .corner_radius(CornerRadius::uniform(8.0))
             .background(Brush::from(Color::argb(0x1C, 0xFF, 0xFF, 0xFF)))
@@ -483,7 +568,7 @@ fn build_compact_strip(
         children.push((Key::from(format!("tab-{}", tab.id)), pill.into()));
     }
 
-    let add_btn = path_button(ICON_PLUS, 38.0, 28.0, true, on_new_tab);
+    let add_btn = path_button(ICON_PLUS, COMPACT_ADD_BTN_W, 28.0, true, on_new_tab);
     children.push((Key::from("compact-add"), add_btn));
 
     StackPanel::new()
@@ -534,12 +619,12 @@ fn brand_badge(is_private: bool) -> View {
         Color::argb(0x30, 0xFF, 0xFF, 0xFF)
     };
     Border::new()
+        .width(BRAND_BADGE_W)
         .height(26.0)
         .corner_radius(CornerRadius::uniform(8.0))
         .background(Brush::from(bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(border))
-        .padding(Thickness::new(9.0, 0.0, 9.0, 0.0))
         .margin(Thickness::new(0.0, 0.0, 4.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .content(
@@ -547,6 +632,7 @@ fn brand_badge(is_private: bool) -> View {
                 .text("Chronos Navi")
                 .font_size(11.5)
                 .font_weight(FontWeight::SEMI_BOLD)
+                .horizontal_alignment(HorizontalAlignment::Center)
                 .vertical_alignment(VerticalAlignment::Center),
         )
         .into()

@@ -35,19 +35,48 @@ impl Default for ChromeMetrics {
 
 /// The metrics Chronos Navi uses for its Liquid Glass borderless chrome.
 pub const CHRONOS_METRICS: ChromeMetrics = ChromeMetrics {
-    top_bar_height: 52.0,
-    compact_top_bar_height: 58.0,
-    tab_strip_height: 36.0,
+    top_bar_height: 48.0,
+    compact_top_bar_height: 48.0,
+    tab_strip_height: 38.0,
     caption_button_width: 42.0,
     caption_button_height: 30.0,
     resize_border_thickness: 6.0,
-    drag_handle_height: 8.0,
+    drag_handle_height: 9.0,
     corner_radius: 10.0,
 };
 
 /// Backwards-compatible alias for [`CHRONOS_METRICS`].
 #[allow(dead_code)]
 pub const SAFARI_METRICS: ChromeMetrics = CHRONOS_METRICS;
+
+/// Live horizontal geometry of the top bar (in DIPs) used to compute exact
+/// non-interactive drag rectangles for `WM_NCHITTEST` (`HTCAPTION`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TopBarDragLayout {
+    pub top_bar_height: f64,
+    pub sidebar_width: f64,
+    pub brand_width: f64,
+    pub left_controls_width: f64,
+    pub right_controls_width: f64,
+    pub compact_mode: bool,
+    pub compact_content_width: f64,
+    pub separate_pill_width: f64,
+}
+
+impl Default for TopBarDragLayout {
+    fn default() -> Self {
+        Self {
+            top_bar_height: CHRONOS_METRICS.top_bar_height,
+            sidebar_width: 0.0,
+            brand_width: 110.0,
+            left_controls_width: 240.0,
+            right_controls_width: 350.0,
+            compact_mode: true,
+            compact_content_width: 396.0,
+            separate_pill_width: 520.0,
+        }
+    }
+}
 
 /// An axis-aligned rectangle in device independent pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -130,15 +159,130 @@ pub struct HitTestInput {
     pub is_maximized: bool,
 }
 
-/// Classifies a client-relative DIP coordinate for borderless `WM_NCHITTEST`.
-///
-/// Interactive controls inside the top bar (navigation buttons, address pill,
-/// toolbar actions, and integrated caption buttons) return [`HitTestRegion::Client`]
-/// so WinUI handles pointer hover and clicks natively. The outer 6 DIP border
-/// returns resize edges (when not maximized), and the top 8 DIP grab strip
-/// above the toolbar returns [`HitTestRegion::Caption`] for native Windows 11
-/// dragging, Aero Snap, and double-click maximize/restore.
-pub fn hit_test_window(input: HitTestInput, metrics: &ChromeMetrics) -> HitTestRegion {
+/// Computes the non-interactive top-bar drag rectangles (in client DIPs) so
+/// every empty space in the Liquid Glass bar—the `Chronos Navi` brand pill,
+/// the top/bottom glass margins, and the open bar area between the address
+/// capsule/tabs and right toolbar buttons—drags the window natively while
+/// keeping all interactive controls clickable.
+pub fn compute_top_bar_drag_rects(
+    layout: &TopBarDragLayout,
+    client_width: f64,
+    is_maximized: bool,
+    metrics: &ChromeMetrics,
+) -> Vec<Rect> {
+    let mut rects = Vec::with_capacity(6);
+    let top_y = if is_maximized {
+        0.0
+    } else {
+        metrics.resize_border_thickness
+    };
+    let bar_h = layout.top_bar_height.max(top_y);
+    let usable_h = (bar_h - top_y).max(0.0);
+    if usable_h <= 0.0 || client_width <= 0.0 {
+        return rects;
+    }
+
+    let bar_left = layout.sidebar_width.clamp(0.0, client_width);
+    let caption_total_w = metrics.caption_button_width * 3.0 + 8.0;
+    let right_limit = (client_width - caption_total_w).max(bar_left);
+
+    // 1. Sidebar header title area (left of the sidebar '+' button) when open.
+    if bar_left > 56.0 {
+        let sb_drag_w = (bar_left - 52.0).max(0.0);
+        if sb_drag_w > 0.0 {
+            rects.push(Rect {
+                x: if is_maximized {
+                    0.0
+                } else {
+                    metrics.resize_border_thickness
+                },
+                y: top_y,
+                width: sb_drag_w,
+                height: (42.0 - top_y).max(0.0),
+            });
+        }
+    }
+
+    // 2. Non-interactive `Chronos Navi` brand pill on the left of the top bar.
+    let brand_w = layout.brand_width.min((right_limit - bar_left).max(0.0));
+    if brand_w > 0.0 {
+        rects.push(Rect {
+            x: bar_left,
+            y: top_y,
+            width: brand_w,
+            height: usable_h,
+        });
+    }
+
+    // 3. Top & bottom glass margin strips above/below the 30 DIP controls.
+    let btn_top = ((bar_h - 30.0) * 0.5).max(top_y);
+    let btn_bottom = (bar_h - ((bar_h - 30.0) * 0.5)).min(bar_h);
+    let margin_w = (right_limit - bar_left).max(0.0);
+    if margin_w > 0.0 && btn_top > top_y {
+        rects.push(Rect {
+            x: bar_left,
+            y: top_y,
+            width: margin_w,
+            height: btn_top - top_y,
+        });
+    }
+    if margin_w > 0.0 && bar_h > btn_bottom {
+        rects.push(Rect {
+            x: bar_left,
+            y: btn_bottom,
+            width: margin_w,
+            height: bar_h - btn_bottom,
+        });
+    }
+
+    // 4. Open glass areas in the center column between left/center/right controls.
+    let center_left = (bar_left + layout.left_controls_width).min(right_limit);
+    let center_right = (client_width - layout.right_controls_width)
+        .min(right_limit)
+        .max(center_left);
+    let center_w = center_right - center_left;
+    if center_w > 0.0 {
+        if layout.compact_mode {
+            let drag_start = (center_left + layout.compact_content_width).min(center_right);
+            let gap_w = center_right - drag_start;
+            if gap_w > 4.0 {
+                rects.push(Rect {
+                    x: drag_start,
+                    y: top_y,
+                    width: gap_w,
+                    height: usable_h,
+                });
+            }
+        } else {
+            let pill_w = layout.separate_pill_width.min((center_w - 20.0).max(0.0));
+            let side_gap = ((center_w - pill_w) * 0.5).max(0.0);
+            if side_gap > 4.0 {
+                rects.push(Rect {
+                    x: center_left,
+                    y: top_y,
+                    width: side_gap,
+                    height: usable_h,
+                });
+                rects.push(Rect {
+                    x: center_right - side_gap,
+                    y: top_y,
+                    width: side_gap,
+                    height: usable_h,
+                });
+            }
+        }
+    }
+
+    rects
+}
+
+/// Classifies a client-relative DIP coordinate for borderless `WM_NCHITTEST`
+/// using the live [`TopBarDragLayout`].
+pub fn hit_test_window_with_layout(
+    input: HitTestInput,
+    metrics: &ChromeMetrics,
+    layout: &TopBarDragLayout,
+) -> HitTestRegion {
     if !input.is_maximized {
         let border = metrics.resize_border_thickness;
         let on_left = input.x < border;
@@ -164,14 +308,29 @@ pub fn hit_test_window(input: HitTestInput, metrics: &ChromeMetrics) -> HitTestR
         if caption_button_at(input.x, input.y, input.client_width, metrics).is_some() {
             return HitTestRegion::Client;
         }
-        // Top grab strip above controls allows effortless window dragging and
-        // Aero Snap without intercepting clicks on buttons or the URL bar.
-        if input.y < metrics.drag_handle_height {
+        let mut effective = *layout;
+        effective.top_bar_height = input.top_bar_height;
+        let drag_rects = compute_top_bar_drag_rects(
+            &effective,
+            input.client_width,
+            input.is_maximized,
+            metrics,
+        );
+        if drag_rects.iter().any(|r| r.contains(input.x, input.y)) {
             return HitTestRegion::Caption;
         }
     }
 
     HitTestRegion::Client
+}
+
+/// Classifies a client-relative DIP coordinate using default top-bar layout.
+pub fn hit_test_window(input: HitTestInput, metrics: &ChromeMetrics) -> HitTestRegion {
+    let layout = TopBarDragLayout {
+        top_bar_height: input.top_bar_height,
+        ..TopBarDragLayout::default()
+    };
+    hit_test_window_with_layout(input, metrics, &layout)
 }
 
 /// Computes the on-screen rectangles of the caption buttons.
@@ -250,13 +409,13 @@ mod tests {
     }
 
     #[test]
-    fn hit_test_window_identifies_resize_edges_and_drag_strip() {
+    fn hit_test_window_identifies_resize_edges_and_drag_regions() {
         let base = HitTestInput {
             x: 2.0,
             y: 2.0,
             client_width: 1440.0,
             client_height: 900.0,
-            top_bar_height: 52.0,
+            top_bar_height: 48.0,
             is_maximized: false,
         };
         assert_eq!(
@@ -264,6 +423,7 @@ mod tests {
             HitTestRegion::ResizeTopLeft
         );
 
+        // Top glass strip above buttons drags the window.
         let drag = HitTestInput {
             x: 500.0,
             y: 7.0,
@@ -274,9 +434,32 @@ mod tests {
             HitTestRegion::Caption
         );
 
+        // Brand badge on the left drags the window.
+        let brand_drag = HitTestInput {
+            x: 45.0,
+            y: 24.0,
+            ..base
+        };
+        assert_eq!(
+            hit_test_window(brand_drag, &CHRONOS_METRICS),
+            HitTestRegion::Caption
+        );
+
+        // Open space between compact strip and right controls drags the window.
+        let empty_gap = HitTestInput {
+            x: 820.0,
+            y: 24.0,
+            ..base
+        };
+        assert_eq!(
+            hit_test_window(empty_gap, &CHRONOS_METRICS),
+            HitTestRegion::Caption
+        );
+
+        // Interactive address pill remains Client so TextBox typing works.
         let address_bar = HitTestInput {
-            x: 500.0,
-            y: 26.0,
+            x: 380.0,
+            y: 24.0,
             ..base
         };
         assert_eq!(
