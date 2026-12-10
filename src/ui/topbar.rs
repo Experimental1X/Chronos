@@ -137,8 +137,8 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .on_text_changed(callbacks.on_address_changed)
         .grid_column(1);
 
-    let go_button = symbol_button(Symbol::Go, 30.0, 30.0, true, callbacks.on_submit.clone())
-        .grid_column(2);
+    let go_button =
+        symbol_button(Symbol::Go, 30.0, 30.0, true, callbacks.on_submit.clone()).grid_column(2);
 
     let address_grid = Grid::new()
         .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
