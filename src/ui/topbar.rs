@@ -231,7 +231,11 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .vertical_alignment(VerticalAlignment::Center)
         .into();
     right_items.push(divider);
-    right_items.push(caption_glyph_button("\u{E921}", false, callbacks.on_minimize));
+    right_items.push(caption_glyph_button(
+        "\u{E921}",
+        false,
+        callbacks.on_minimize,
+    ));
     right_items.push(caption_glyph_button(
         if model.is_maximized {
             "\u{E923}"
