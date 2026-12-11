@@ -539,7 +539,10 @@ impl ChronosNaviApp {
         } else {
             out.push((
                 "Top Hit",
-                format!("Search {} for \"{query}\"", cfg.search_engine.display_name()),
+                format!(
+                    "Search {} for \"{query}\"",
+                    cfg.search_engine.display_name()
+                ),
                 String::new(),
                 None,
                 SuggestionTarget::Navigate(query.to_owned()),
