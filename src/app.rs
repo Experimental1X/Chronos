@@ -449,7 +449,7 @@ impl ChronosNaviApp {
     fn request_search_suggestions(&mut self, query: &str, context: &ComponentContext<Self>) {
         let trimmed = query.trim();
         let cfg = self.services.snapshot_config();
-        if !cfg.search_suggestions_enabled || trimmed.len() < 2 || trimmed.contains("://") {
+        if !cfg.include_search_suggestions || trimmed.len() < 2 || trimmed.contains("://") {
             self.remote_suggestions.clear();
             return;
         }
@@ -539,7 +539,7 @@ impl ChronosNaviApp {
         } else {
             out.push((
                 "Top Hit",
-                format!("Search {} for "{query}"", cfg.search_engine.label()),
+                format!("Search {} for \"{query}\"", cfg.search_engine.label()),
                 String::new(),
                 None,
                 SuggestionTarget::Navigate(query.to_owned()),
@@ -979,6 +979,30 @@ impl ChronosNaviApp {
             }
             ShortcutAction::ToggleReaderMode => {
                 self.toggle_reader_mode();
+            }
+            ShortcutAction::SuggestUp => {
+                if self.active_popover == PopoverKind::SearchSuggestions {
+                    let cfg = self.services.snapshot_config();
+                    let count = self.build_suggestion_items(&cfg).len();
+                    if count > 0 {
+                        self.suggestion_selected = Some(match self.suggestion_selected {
+                            Some(0) | None => count - 1,
+                            Some(i) => i - 1,
+                        });
+                    }
+                }
+            }
+            ShortcutAction::SuggestDown => {
+                if self.active_popover == PopoverKind::SearchSuggestions {
+                    let cfg = self.services.snapshot_config();
+                    let count = self.build_suggestion_items(&cfg).len();
+                    if count > 0 {
+                        self.suggestion_selected = Some(match self.suggestion_selected {
+                            Some(i) if i + 1 < count => i + 1,
+                            _ => 0,
+                        });
+                    }
+                }
             }
         }
     }

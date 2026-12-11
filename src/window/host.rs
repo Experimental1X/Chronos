@@ -93,6 +93,8 @@ pub enum ShortcutAction {
     OpenSettings,
     ToggleSplitView,
     ToggleReaderMode,
+    SuggestUp,
+    SuggestDown,
 }
 
 /// Maps keystroke modifiers + Win32 virtual-key code into a browser shortcut.
@@ -1314,11 +1316,23 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w_param: usize, l_param:
                         GetActiveWindow() as isize,
                     )
                 };
-                if let Some(action) = classify_shortcut(ctrl, shift, alt, w_param as u32)
+                let vk = w_param as u32;
+                if let Some(action) = classify_shortcut(ctrl, shift, alt, vk)
                     && let Some(cb) = state.handlers.get(&active)
                 {
                     cb(action);
                     handled = true;
+                } else if !ctrl
+                    && !shift
+                    && !alt
+                    && (vk == 0x26 || vk == 0x28)
+                    && let Some(cb) = state.handlers.get(&active)
+                {
+                    cb(if vk == 0x26 {
+                        ShortcutAction::SuggestUp
+                    } else {
+                        ShortcutAction::SuggestDown
+                    });
                 }
             }
         }

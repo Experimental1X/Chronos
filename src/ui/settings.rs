@@ -2529,7 +2529,6 @@ impl SettingsWindow {
                         .content(
                             FontIcon::new()
                                 .glyph("\u{EA86}")
-                                .font_size(14.0)
                                 .horizontal_alignment(HorizontalAlignment::Center)
                                 .vertical_alignment(VerticalAlignment::Center),
                         )

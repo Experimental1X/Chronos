@@ -473,6 +473,7 @@ fn build_address_pill(
     on_suggest_up: Callback<()>,
     on_suggest_down: Callback<()>,
 ) -> View {
+    let _ = (on_suggest_up, on_suggest_down);
     let placeholder = if model.is_private {
         "Private Browsing — Search or enter website"
     } else {
@@ -571,19 +572,11 @@ fn build_address_pill(
     let address_grid = Grid::new()
         .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
         .column_spacing(4.0)
-        .key_accelerators(KeyAccelerators::new([
-            KeyAccelerator::new(AcceleratorKey::Enter, AcceleratorModifiers::None, on_submit),
-            KeyAccelerator::new(
-                AcceleratorKey::Up,
-                AcceleratorModifiers::None,
-                on_suggest_up,
-            ),
-            KeyAccelerator::new(
-                AcceleratorKey::Down,
-                AcceleratorModifiers::None,
-                on_suggest_down,
-            ),
-        ]))
+        .key_accelerators(KeyAccelerators::new([KeyAccelerator::new(
+            AcceleratorKey::Enter,
+            AcceleratorModifiers::None,
+            on_submit,
+        )]))
         .children((leading, address_center, trailing));
 
     let pill_bg = if model.is_private {
@@ -632,7 +625,12 @@ fn build_compact_strip(
         if tab.is_active {
             continue;
         }
-        let dot_view: View = if let Some((r, g, b)) = tab.group_rgb {
+        let dot_view: View = if !tab.is_loading
+            && let Some(path) = tab.favicon_path.as_ref()
+            && let Ok(img) = Image::new().source_file(path)
+        {
+            img.width(13.0).height(13.0).into()
+        } else if let Some((r, g, b)) = tab.group_rgb {
             Border::new()
                 .width(7.0)
                 .height(7.0)
