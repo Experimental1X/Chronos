@@ -1760,9 +1760,10 @@ pub fn http_get_bytes(url: &str, timeout_ms: i32, max_bytes: usize) -> Option<Ve
         None => (rest, "/"),
     };
     let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => {
-            (h, p.parse::<u16>().unwrap_or(if is_https { 443 } else { 80 }))
-        }
+        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => (
+            h,
+            p.parse::<u16>().unwrap_or(if is_https { 443 } else { 80 }),
+        ),
         _ => (authority, if is_https { 443 } else { 80 }),
     };
     if host.is_empty() {
@@ -1809,8 +1810,15 @@ pub fn http_get_bytes(url: &str, timeout_ms: i32, max_bytes: usize) -> Option<Ve
             return None;
         }
 
-        let sent = WinHttpSendRequest(request, core::ptr::null(), 0, core::ptr::null_mut(), 0, 0, 0)
-            != 0
+        let sent = WinHttpSendRequest(
+            request,
+            core::ptr::null(),
+            0,
+            core::ptr::null_mut(),
+            0,
+            0,
+            0,
+        ) != 0
             && WinHttpReceiveResponse(request, core::ptr::null_mut()) != 0;
 
         let mut out = Vec::new();

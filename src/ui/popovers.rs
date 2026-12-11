@@ -762,7 +762,12 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .vertical_alignment(VerticalAlignment::Stretch)
         .opacity(anim)
         .background(Brush::from(Color::argb(0xD9, 0x16, 0x18, 0x1E)))
-        .padding(Thickness::new(28.0 + settle, 20.0 + settle, 28.0 + settle, 20.0))
+        .padding(Thickness::new(
+            28.0 + settle,
+            20.0 + settle,
+            28.0 + settle,
+            20.0,
+        ))
         .content(layout)
         .into()
 }
@@ -1324,7 +1329,12 @@ pub fn build_search_suggestions(model: SearchSuggestionsPopoverModel) -> View {
                     .font_size(10.5)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
-                    .margin(Thickness::new(8.0, if idx == 0 { 2.0 } else { 6.0 }, 8.0, 2.0))
+                    .margin(Thickness::new(
+                        8.0,
+                        if idx == 0 { 2.0 } else { 6.0 },
+                        8.0,
+                        2.0,
+                    ))
                     .into(),
             ));
         }

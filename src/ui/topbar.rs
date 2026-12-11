@@ -66,7 +66,8 @@ const ICON_MORE: &str = "M 2.6,8 A 1.15,1.15 0 1 1 4.9,8 A 1.15,1.15 0 1 1 2.6,8
 // `rectangle.split.2x1`: two side-by-side rounded rectangles for Safari Split View.
 const ICON_SPLIT_VIEW: &str = "M 2.6,2.6 H 6.6 A 1.2,1.2 0 0 1 7.8,3.8 V 12.2 A 1.2,1.2 0 0 1 6.6,13.4 H 2.6 A 1.2,1.2 0 0 1 1.4,12.2 V 3.8 A 1.2,1.2 0 0 1 2.6,2.6 Z M 2.7,3.9 V 12.1 H 6.5 V 3.9 Z M 9.4,2.6 H 13.4 A 1.2,1.2 0 0 1 14.6,3.8 V 12.2 A 1.2,1.2 0 0 1 13.4,13.4 H 9.4 A 1.2,1.2 0 0 1 8.2,12.2 V 3.8 A 1.2,1.2 0 0 1 9.4,2.6 Z M 9.5,3.9 V 12.1 H 13.3 V 3.9 Z";
 // `arrow.down.circle`: clean downward arrow for Safari Downloads button.
-const ICON_DOWNLOAD_ARROW: &str = "M 7.3,3.2 H 8.7 V 9.8 L 10.7,7.8 L 11.7,8.8 L 8.0,12.5 L 4.3,8.8 L 5.3,7.8 L 7.3,9.8 Z";
+const ICON_DOWNLOAD_ARROW: &str =
+    "M 7.3,3.2 H 8.7 V 9.8 L 10.7,7.8 L 11.7,8.8 L 8.0,12.5 L 4.3,8.8 L 5.3,7.8 L 7.3,9.8 Z";
 // Optional Reader Mode (`doc.plaintext`) & PiP (`pip`) icons when enabled in Customize.
 const ICON_READER: &str = "M 3.6,2.0 H 12.4 A 1.4,1.4 0 0 1 13.8,3.4 V 12.6 A 1.4,1.4 0 0 1 12.4,14.0 H 3.6 A 1.4,1.4 0 0 1 2.2,12.6 V 3.4 A 1.4,1.4 0 0 1 3.6,2.0 Z M 3.6,3.3 V 12.7 H 12.4 V 3.3 Z M 4.8,5.2 H 11.2 V 6.4 H 4.8 Z M 4.8,7.6 H 11.2 V 8.8 H 4.8 Z M 4.8,10.0 H 8.8 V 11.2 H 4.8 Z";
 const ICON_PIP: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.7 A 0.5,0.5 0 0 0 2.7,4.2 V 11.8 A 0.5,0.5 0 0 0 3.2,12.3 H 12.8 A 0.5,0.5 0 0 0 13.3,11.8 V 4.2 A 0.5,0.5 0 0 0 12.8,3.7 Z M 7.6,7.6 H 12.0 V 11.0 H 7.6 Z";
@@ -571,11 +572,7 @@ fn build_address_pill(
         .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
         .column_spacing(4.0)
         .key_accelerators(KeyAccelerators::new([
-            KeyAccelerator::new(
-                AcceleratorKey::Enter,
-                AcceleratorModifiers::None,
-                on_submit,
-            ),
+            KeyAccelerator::new(AcceleratorKey::Enter, AcceleratorModifiers::None, on_submit),
             KeyAccelerator::new(
                 AcceleratorKey::Up,
                 AcceleratorModifiers::None,

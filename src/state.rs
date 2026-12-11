@@ -953,9 +953,7 @@ fn parse_manifest_extension(dir: &Path, id_key: String) -> Option<DiscoveredExte
             .or_else(|| icons.get("16"))
             .and_then(|v| v.as_str())
     });
-    let icon_path = icon_rel
-        .map(|rel| dir.join(rel))
-        .filter(|p| p.is_file());
+    let icon_path = icon_rel.map(|rel| dir.join(rel)).filter(|p| p.is_file());
     Some(DiscoveredExtension {
         id: id_key,
         name,
@@ -1052,7 +1050,10 @@ pub fn discover_rich_extensions(user_data_dir: &Path) -> Vec<DiscoveredExtension
     }
 
     // Also enumerate CEF/Chromium installed extensions under Default/Extensions
-    scan_chromium_extensions_dir(&user_data_dir.join("Default").join("Extensions"), &mut found);
+    scan_chromium_extensions_dir(
+        &user_data_dir.join("Default").join("Extensions"),
+        &mut found,
+    );
     scan_chromium_extensions_dir(
         &user_data_dir
             .join("CefCache")
