@@ -1,6 +1,7 @@
 //! Multi-pane macOS 27 Golden Gate Safari Navi Settings window (`General`,
 //! `Appearance`, `Tabs`, `AutoFill`, `Privacy`, `Websites`, `Search`, `Advanced`).
 
+use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
 use windows_reactor::{
@@ -228,6 +229,8 @@ impl Component for SettingsWindow {
 
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
         let cfg = self.services.snapshot_config();
+        let is_light = cfg.theme.is_light();
+        SETTINGS_IS_LIGHT.with(|c| c.set(is_light));
         context.window_visuals(
             WindowVisuals::new()
                 .backdrop(WindowBackdrop::Acrylic)
@@ -235,18 +238,31 @@ impl Component for SettingsWindow {
                 .theme(cfg.theme.to_window_theme()),
         );
         context.window_title("Navi Settings");
+        if let Some(win) = self.native_window {
+            host::set_window_dark_titlebar(win, !is_light);
+        } else {
+            host::set_titlebar_dark_by_title("Navi Settings", !is_light);
+        }
 
         let pane_tabs: Vec<(Key, View)> = SettingsPane::ALL
             .into_iter()
             .map(|pane| {
                 let selected = self.active_pane == pane;
                 let bg = if selected {
-                    Color::argb(0x34, 0x0A, 0x84, 0xFF)
+                    if is_light {
+                        Color::argb(0x28, 0x00, 0x7A, 0xFF)
+                    } else {
+                        Color::argb(0x34, 0x0A, 0x84, 0xFF)
+                    }
+                } else if is_light {
+                    Color::argb(0xB0, 0xFF, 0xFF, 0xFF)
                 } else {
                     Color::argb(0x0D, 0xFF, 0xFF, 0xFF)
                 };
                 let border = if selected {
-                    Color::argb(0x88, 0x5A, 0xAD, 0xFF)
+                    Color::argb(0x88, 0x0A, 0x84, 0xFF)
+                } else if is_light {
+                    Color::rgb(0xD2, 0xD2, 0xD7)
                 } else {
                     Color::argb(0x1E, 0xFF, 0xFF, 0xFF)
                 };
@@ -326,7 +342,10 @@ impl Component for SettingsWindow {
                             .vertical_alignment(VerticalAlignment::Center)
                             .children((
                                 squircle_badge,
-                                TextBlock::new().text(pane.label()).font_size(11.0),
+                                TextBlock::new()
+                                    .text(pane.label())
+                                    .font_size(11.0)
+                                    .foreground(Brush::from(primary_text_color())),
                             )),
                     );
 
@@ -341,11 +360,22 @@ impl Component for SettingsWindow {
             })
             .collect();
 
+        let (nav_bg, nav_border) = if is_light {
+            (
+                Color::argb(0xF2, 0xF5, 0xF5, 0xF7),
+                Color::rgb(0xD2, 0xD2, 0xD7),
+            )
+        } else {
+            (
+                Color::argb(0x22, 0xFF, 0xFF, 0xFF),
+                Color::argb(0x20, 0xFF, 0xFF, 0xFF),
+            )
+        };
         let top_nav = Border::new()
             .padding(Thickness::new(14.0, 12.0, 14.0, 12.0))
-            .background(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+            .background(Brush::from(nav_bg))
             .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
-            .border_brush(Brush::from(Color::argb(0x20, 0xFF, 0xFF, 0xFF)))
+            .border_brush(Brush::from(nav_border))
             .grid_row(0)
             .content(
                 StackPanel::new()
@@ -391,7 +421,7 @@ impl Component for SettingsWindow {
                             .unwrap_or_else(|| "Navi Settings 0.2.0 — Changes apply live.".into()),
                     )
                     .font_size(11.0)
-                    .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                    .foreground(Brush::from(secondary_text_color()))
                     .vertical_alignment(VerticalAlignment::Center)
                     .grid_column(0),
                 Button::new()
@@ -403,14 +433,28 @@ impl Component for SettingsWindow {
                     .content(TextBlock::new().text("Done").font_size(12.0)),
             ));
 
-        Grid::new()
-            .rows([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
-            .children((top_nav, body_scroll, footer))
+        let root_bg = if is_light {
+            Color::argb(0xEC, 0xEC, 0xEC, 0xEF)
+        } else {
+            Color::argb(0x00, 0x00, 0x00, 0x00)
+        };
+        Border::new()
+            .background(Brush::from(root_bg))
+            .content(
+                Grid::new()
+                    .rows([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
+                    .children((top_nav, body_scroll, footer)),
+            )
+            .into()
     }
 
     fn update(&mut self, msg: Self::Message, context: &ComponentContext<Self>) {
         if self.native_window.is_none() {
             self.native_window = host::claim_matching_window("Navi Settings");
+            if let Some(win) = self.native_window {
+                let is_light = self.services.snapshot_config().theme.is_light();
+                host::set_window_dark_titlebar(win, !is_light);
+            }
         }
 
         match msg {
@@ -477,6 +521,12 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::SetTheme(theme) => {
                 self.services.update_config(|c| c.theme = theme);
+                let is_light = theme.is_light();
+                if let Some(win) = self.native_window {
+                    host::set_window_dark_titlebar(win, !is_light);
+                } else {
+                    host::set_titlebar_dark_by_title("Navi Settings", !is_light);
+                }
                 self.status_message = Some(format!("Theme set to {}.", theme.display_name()));
             }
             SettingsMessage::ToggleShowColorInCompact(v) => {
@@ -1235,7 +1285,7 @@ impl SettingsWindow {
                             TextBlock::new()
                                 .text(cfg.download_dir.clone())
                                 .font_size(11.5)
-                                .foreground(Brush::from(Color::argb(0xCC, 0xFF, 0xFF, 0xFF))),
+                                .foreground(Brush::from(secondary_text_color())),
                         ),
                 ))
                 .into(),
@@ -1255,7 +1305,7 @@ impl SettingsWindow {
             TextBlock::new()
                 .text("Triggers from the aA Page Menu using your local LibreTranslate server (default http://127.0.0.1:5000) or any custom endpoint — zero heavy ML models bundled.")
                 .font_size(11.0)
-                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(secondary_text_color()))
                 .text_wrapping(TextWrapping::Wrap)
                 .into(),
             Grid::new()
@@ -1354,14 +1404,14 @@ impl SettingsWindow {
                     TextBlock::new()
                         .text(format!("{pct}% Tinted"))
                         .font_size(12.0)
-                        .foreground(Brush::from(Color::argb(0xCC, 0x64, 0xD2, 0xFF)))
+                        .foreground(Brush::from(accent_info_color()))
                         .grid_column(1),
                 ))
                 .into(),
             TextBlock::new()
                 .text("Adjusts toolbar and edge-to-edge sidebar frosted glass opacity live.")
                 .font_size(11.0)
-                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(secondary_text_color()))
                 .into(),
             Grid::new()
                 .columns([
@@ -1564,7 +1614,7 @@ impl SettingsWindow {
             TextBlock::new()
                 .text("Export or import open tabs and Tahoe Tab Groups as local JSON. Point the folder to Syncthing or OneDrive for optional device sync without cloud lock-in.")
                 .font_size(11.0)
-                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(secondary_text_color()))
                 .text_wrapping(TextWrapping::Wrap)
                 .into(),
             Grid::new()
@@ -1764,7 +1814,7 @@ impl SettingsWindow {
                         TextBlock::new()
                             .text("No passwords saved yet.")
                             .font_size(12.0)
-                            .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                            .foreground(Brush::from(secondary_text_color()))
                             .into(),
                     );
                 } else {
@@ -1785,7 +1835,7 @@ impl SettingsWindow {
                             backup_file.display()
                         ))
                         .font_size(11.0)
-                        .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                        .foreground(Brush::from(secondary_text_color()))
                         .text_wrapping(TextWrapping::Wrap)
                         .into(),
                     PasswordBox::new()
@@ -1859,7 +1909,7 @@ impl SettingsWindow {
                         TextBlock::new()
                             .text("No local Windows Hello passkeys enrolled yet.")
                             .font_size(11.5)
-                            .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                            .foreground(Brush::from(secondary_text_color()))
                             .into(),
                     );
                 } else {
@@ -1982,7 +2032,7 @@ impl SettingsWindow {
                         TextBlock::new()
                             .text("No local payment cards stored yet.")
                             .font_size(11.5)
-                            .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                            .foreground(Brush::from(secondary_text_color()))
                             .into(),
                     );
                 } else {
@@ -2054,7 +2104,7 @@ impl SettingsWindow {
                     TextBlock::new()
                         .text("Generates and tracks unique +alias labels locally inside your encrypted vault (zero external APIs).")
                         .font_size(11.0)
-                        .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                        .foreground(Brush::from(secondary_text_color()))
                         .text_wrapping(TextWrapping::Wrap)
                         .into(),
                     Grid::new()
@@ -2091,7 +2141,7 @@ impl SettingsWindow {
                         TextBlock::new()
                             .text("No local email aliases generated yet.")
                             .font_size(11.5)
-                            .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                            .foreground(Brush::from(secondary_text_color()))
                             .into(),
                     );
                 } else {
@@ -2206,7 +2256,7 @@ impl SettingsWindow {
                             TextBlock::new()
                                 .text(format!("{}   ·   {secret_text}", cred.username))
                                 .font_size(11.0)
-                                .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF))),
+                                .foreground(Brush::from(secondary_text_color())),
                         )),
                         Button::new()
                             .height(26.0)
@@ -2299,7 +2349,7 @@ impl SettingsWindow {
                 .text(flags_preview)
                 .font_size(11.0)
                 .text_wrapping(TextWrapping::Wrap)
-                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(secondary_text_color()))
                 .into(),
         ]);
 
@@ -2364,7 +2414,7 @@ impl SettingsWindow {
             TextBlock::new()
                 .text("DoH, anti-fingerprinting, and proxy Chromium switches apply on next launch.")
                 .font_size(11.0)
-                .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(secondary_text_color()))
                 .into(),
         ]);
 
@@ -2391,7 +2441,7 @@ impl SettingsWindow {
             TextBlock::new()
                 .text("Default policies applied when visiting websites.")
                 .font_size(11.5)
-                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(secondary_text_color()))
                 .into(),
             combo_setting(
                 "Auto-Play",
@@ -2484,7 +2534,7 @@ impl SettingsWindow {
                 ))
                 .font_size(11.5)
                 .text_wrapping(TextWrapping::Wrap)
-                .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(secondary_text_color()))
                 .into(),
             Button::new()
                 .height(30.0)
@@ -2502,7 +2552,7 @@ impl SettingsWindow {
                 TextBlock::new()
                     .text("No Chrome extensions or local scripts found yet.")
                     .font_size(12.0)
-                    .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                    .foreground(Brush::from(secondary_text_color()))
                     .into(),
             );
         } else {
@@ -2553,7 +2603,7 @@ impl SettingsWindow {
                         TextBlock::new()
                             .text(subtitle)
                             .font_size(11.0)
-                            .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF))),
+                            .foreground(Brush::from(secondary_text_color())),
                     ));
 
                 let toggle = ToggleSwitch::new()
@@ -2616,7 +2666,7 @@ impl SettingsWindow {
                 .text("Keep cookies, history, and site storage separated per profile locally on disk.")
                 .font_size(11.5)
                 .text_wrapping(TextWrapping::Wrap)
-                .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(secondary_text_color()))
                 .into(),
         ];
 
@@ -2647,7 +2697,7 @@ impl SettingsWindow {
                 TextBlock::new()
                     .text(storage_path.display().to_string())
                     .font_size(10.5)
-                    .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF))),
+                    .foreground(Brush::from(secondary_text_color())),
             ));
 
             let switch_btn = Button::new()
@@ -2757,7 +2807,7 @@ impl SettingsWindow {
             TextBlock::new()
                 .text("Track webpages locally and alert when page content changes.")
                 .font_size(11.5)
-                .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(secondary_text_color()))
                 .into(),
             combo_setting(
                 "Background check interval",
@@ -2789,7 +2839,7 @@ impl SettingsWindow {
                 TextBlock::new()
                     .text("No webpages tracked yet.")
                     .font_size(12.0)
-                    .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                    .foreground(Brush::from(secondary_text_color()))
                     .into(),
             );
         } else {
@@ -2875,7 +2925,7 @@ impl SettingsWindow {
                 )
                 .font_size(12.0)
                 .text_wrapping(TextWrapping::Wrap)
-                .foreground(Brush::from(Color::argb(0xCC, 0x64, 0xD2, 0xFF)))
+                .foreground(Brush::from(accent_info_color()))
                 .into(),
         ]);
 
@@ -2908,11 +2958,43 @@ impl SettingsWindow {
                 ))
                 .font_size(11.0)
                 .text_wrapping(TextWrapping::Wrap)
-                .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(secondary_text_color()))
                 .into(),
         ]);
 
         stack_cards(vec![search_and_a11y, gpu_card, dev_card, storage_card])
+    }
+}
+
+thread_local! {
+    static SETTINGS_IS_LIGHT: Cell<bool> = const { Cell::new(false) };
+}
+
+fn settings_is_light() -> bool {
+    SETTINGS_IS_LIGHT.with(Cell::get)
+}
+
+fn primary_text_color() -> Color {
+    if settings_is_light() {
+        Color::rgb(0x1D, 0x1D, 0x1F)
+    } else {
+        Color::rgb(0xF5, 0xF5, 0xF7)
+    }
+}
+
+fn secondary_text_color() -> Color {
+    if settings_is_light() {
+        Color::rgb(0x6E, 0x6E, 0x73)
+    } else {
+        Color::argb(0xAA, 0xFF, 0xFF, 0xFF)
+    }
+}
+
+fn accent_info_color() -> Color {
+    if settings_is_light() {
+        Color::rgb(0x00, 0x7A, 0xFF)
+    } else {
+        Color::argb(0xCC, 0x64, 0xD2, 0xFF)
     }
 }
 
@@ -2921,6 +3003,7 @@ fn section_title(text: &str) -> View {
         .text(text)
         .font_size(13.0)
         .font_weight(FontWeight::SEMI_BOLD)
+        .foreground(Brush::from(primary_text_color()))
         .into()
 }
 
@@ -2946,11 +3029,19 @@ fn setting_card(rows: Vec<View>) -> View {
         .enumerate()
         .map(|(i, v)| (Key::from(i), v))
         .collect();
+    let (bg, border) = if settings_is_light() {
+        (Color::rgb(0xFF, 0xFF, 0xFF), Color::rgb(0xD2, 0xD2, 0xD7))
+    } else {
+        (
+            Color::argb(0x16, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x22, 0xFF, 0xFF, 0xFF),
+        )
+    };
     Border::new()
         .corner_radius(CornerRadius::uniform(12.0))
-        .background(Brush::from(Color::argb(0x16, 0xFF, 0xFF, 0xFF)))
+        .background(Brush::from(bg))
         .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(border))
         .padding(Thickness::uniform(16.0))
         .content(StackPanel::new().spacing(10.0).keyed_children(keyed))
         .into()
@@ -2970,6 +3061,7 @@ fn combo_setting(
             TextBlock::new()
                 .text(label)
                 .font_size(12.0)
+                .foreground(Brush::from(primary_text_color()))
                 .text_wrapping(TextWrapping::Wrap)
                 .vertical_alignment(VerticalAlignment::Center)
                 .grid_column(0),
@@ -2991,6 +3083,7 @@ fn toggle_setting(label: &str, is_on: bool, on_toggled: windows_reactor::Callbac
             TextBlock::new()
                 .text(label)
                 .font_size(12.0)
+                .foreground(Brush::from(primary_text_color()))
                 .text_wrapping(TextWrapping::Wrap)
                 .vertical_alignment(VerticalAlignment::Center)
                 .grid_column(0),
@@ -3009,13 +3102,22 @@ fn layout_choice_card(
     on_click: windows_reactor::Callback<()>,
     col: i32,
 ) -> View {
+    let is_light = settings_is_light();
     let bg = if selected {
-        Color::argb(0x30, 0x0A, 0x84, 0xFF)
+        if is_light {
+            Color::argb(0x22, 0x00, 0x7A, 0xFF)
+        } else {
+            Color::argb(0x30, 0x0A, 0x84, 0xFF)
+        }
+    } else if is_light {
+        Color::rgb(0xF5, 0xF5, 0xF7)
     } else {
         Color::argb(0x0C, 0xFF, 0xFF, 0xFF)
     };
     let border = if selected {
-        Color::argb(0x90, 0x5A, 0xAD, 0xFF)
+        Color::rgb(0x00, 0x7A, 0xFF)
+    } else if is_light {
+        Color::rgb(0xD2, 0xD2, 0xD7)
     } else {
         Color::argb(0x22, 0xFF, 0xFF, 0xFF)
     };
@@ -3023,7 +3125,7 @@ fn layout_choice_card(
     Border::new()
         .corner_radius(CornerRadius::uniform(10.0))
         .background(Brush::from(bg))
-        .border_thickness(Thickness::uniform(1.0))
+        .border_thickness(Thickness::uniform(if selected { 1.5 } else { 1.0 }))
         .border_brush(Brush::from(border))
         .grid_column(col)
         .content(
@@ -3037,12 +3139,13 @@ fn layout_choice_card(
                         TextBlock::new()
                             .text(title)
                             .font_size(13.0)
-                            .font_weight(FontWeight::SEMI_BOLD),
+                            .font_weight(FontWeight::SEMI_BOLD)
+                            .foreground(Brush::from(primary_text_color())),
                         TextBlock::new()
                             .text(desc)
                             .font_size(11.0)
                             .text_wrapping(TextWrapping::Wrap)
-                            .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF))),
+                            .foreground(Brush::from(secondary_text_color())),
                     )),
                 ),
         )

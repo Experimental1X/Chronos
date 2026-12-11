@@ -215,6 +215,20 @@ pub enum Message {
     ExternalSync,
 }
 
+#[derive(Debug, Clone)]
+struct ViewportTransitionState {
+    kind: ui::popovers::ViewportTransitionKind,
+    started: Instant,
+    duration_ms: u64,
+    snapshot_path: Option<PathBuf>,
+    cleanup_snapshot: bool,
+}
+
+fn safari_ease_out(t: f64) -> f64 {
+    let x = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - x).powf(3.2)
+}
+
 /// Root WinUI component driving one Chronos Navi browser window.
 pub struct ChronosNaviApp {
     window_id: WindowId,
@@ -236,6 +250,12 @@ pub struct ChronosNaviApp {
     sidebar_anim: f64,
     popover_anim: f64,
     download_bounce: f64,
+    popover_anim_started: Option<Instant>,
+    viewport_transition: Option<ViewportTransitionState>,
+    tab_open_anims: HashMap<TabId, Instant>,
+    closing_tab_anim: Option<(TabId, Instant)>,
+    nav_press_pulse: Option<(u8, Instant)>,
+    last_is_light: bool,
     anim_last_tick: Instant,
     anim_running: bool,
     policy_notice: Option<String>,
@@ -307,6 +327,74 @@ impl ChronosNaviApp {
         (self.sidebar_anim - target_sidebar).abs() > 0.01
             || (self.active_popover != PopoverKind::None && self.popover_anim < 0.99)
             || self.download_bounce > 0.01
+            || self.viewport_transition.is_some()
+            || !self.tab_open_anims.is_empty()
+            || self.closing_tab_anim.is_some()
+            || self.nav_press_pulse.is_some()
+    }
+
+    fn tab_width_factor(&self, id: TabId) -> f64 {
+        if let Some((closing_id, started)) = self.closing_tab_anim
+            && closing_id == id
+        {
+            let t = started.elapsed().as_secs_f64() / 0.16;
+            return (1.0 - safari_ease_out(t)).clamp(0.05, 1.0);
+        }
+        if let Some(started) = self.tab_open_anims.get(&id) {
+            let t = started.elapsed().as_secs_f64() / 0.18;
+            return safari_ease_out(t).clamp(0.08, 1.0);
+        }
+        1.0
+    }
+
+    fn current_nav_pulse(&self) -> (u8, f64) {
+        if let Some((kind, started)) = self.nav_press_pulse {
+            let t = (started.elapsed().as_secs_f64() / 0.14).clamp(0.0, 1.0);
+            let amp = (std::f64::consts::PI * t).sin().clamp(0.0, 1.0);
+            return (kind, amp);
+        }
+        (0, 0.0)
+    }
+
+    fn capture_transition_snapshot(&mut self, tab_id: TabId) -> Option<PathBuf> {
+        let hwnd = self.tabs.tab_by_id(tab_id).and_then(|t| t.cef_window)?;
+        let dir = self.services.user_data_dir.join("Transitions");
+        let _ = std::fs::create_dir_all(&dir);
+        self.thumb_seq = self.thumb_seq.wrapping_add(1);
+        let path = dir.join(format!("trans-{}-{}.bmp", tab_id, self.thumb_seq));
+        let (vw, vh) = self.viewport_size_dips.unwrap_or((1280.0, 760.0));
+        let cap_w = (vw.round() as i32).clamp(480, 1280);
+        let cap_h = (vh.round() as i32).clamp(320, 800);
+        if window::host::capture_window_thumbnail_bmp(hwnd, &path, cap_w, cap_h) {
+            Some(path)
+        } else {
+            None
+        }
+    }
+
+    fn start_viewport_transition(
+        &mut self,
+        kind: ui::popovers::ViewportTransitionKind,
+        duration_ms: u64,
+        snapshot_path: Option<PathBuf>,
+        cleanup_snapshot: bool,
+        context: &ComponentContext<Self>,
+    ) {
+        if let Some(prev) = self.viewport_transition.take()
+            && prev.cleanup_snapshot
+            && let Some(old) = prev.snapshot_path
+        {
+            let _ = std::fs::remove_file(old);
+        }
+        self.viewport_transition = Some(ViewportTransitionState {
+            kind,
+            started: Instant::now(),
+            duration_ms,
+            snapshot_path,
+            cleanup_snapshot,
+        });
+        self.ensure_animation_loop(context);
+        self.sync_viewports(context);
     }
 
     fn ensure_animation_loop(&mut self, context: &ComponentContext<Self>) {
@@ -342,9 +430,11 @@ impl ChronosNaviApp {
         self.active_popover = next;
         if changed && next != PopoverKind::None {
             self.popover_anim = 0.0;
+            self.popover_anim_started = Some(Instant::now());
             self.ensure_animation_loop(context);
         } else if changed {
             self.popover_anim = 1.0;
+            self.popover_anim_started = None;
         }
         if self.is_animating() {
             self.ensure_animation_loop(context);
@@ -780,7 +870,8 @@ impl ChronosNaviApp {
             );
         }
 
-        let overlay_open = self.active_popover == PopoverKind::TabOverview;
+        let overlay_open =
+            self.active_popover == PopoverKind::TabOverview || self.viewport_transition.is_some();
         self.cef
             .sync_window_viewports(self.window_id, parent, &specs, overlay_open);
     }
@@ -835,9 +926,11 @@ impl ChronosNaviApp {
         let group_id = self.tabs.active_tab().and_then(|t| t.group_id);
         let new_id = alloc_tab_id();
         self.tabs.push_created_tab(new_id, target, group_id, true);
+        self.tab_open_anims.insert(new_id, Instant::now());
         self.active_popover = PopoverKind::None;
         self.address_editing = false;
         self.sync_address_from_active();
+        self.ensure_animation_loop(context);
         self.sync_viewports(context);
     }
 
@@ -1011,6 +1104,19 @@ impl ChronosNaviApp {
     }
 
     fn close_tab_by_id(&mut self, id: TabId, context: &ComponentContext<Self>) {
+        if self.tabs.tabs().len() > 1
+            && self.active_popover != PopoverKind::TabOverview
+            && self.closing_tab_anim.is_none()
+        {
+            self.closing_tab_anim = Some((id, Instant::now()));
+            self.ensure_animation_loop(context);
+            return;
+        }
+        self.finish_close_tab(id, context);
+    }
+
+    fn finish_close_tab(&mut self, id: TabId, context: &ComponentContext<Self>) {
+        self.tab_open_anims.remove(&id);
         if let Some(tab) = self.tabs.tab_by_id(id)
             && let Some(old_path) = &tab.thumbnail_path
         {
@@ -1063,6 +1169,14 @@ impl ChronosNaviApp {
     }
 
     fn spawn_settings_window(&self, pane: SettingsPane, context: &ComponentContext<Self>) {
+        if self
+            .services
+            .settings_window_open
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && window::host::focus_window_by_title("Navi Settings")
+        {
+            return;
+        }
         let input = ui::settings::SettingsInput {
             services: self.services.clone(),
             initial_pane: pane,
@@ -1089,6 +1203,7 @@ impl Component for ChronosNaviApp {
         let events_rx = Arc::new(Mutex::new(rx));
         let cfg = input.services.snapshot_config();
         input.cef.set_download_dir(&cfg.download_dir);
+        input.cef.set_color_scheme(cfg.theme.web_color_scheme());
 
         let initial_tab_id = alloc_tab_id();
         let start_src = if !input.options.start_url.trim().is_empty() && !input.is_private {
@@ -1130,6 +1245,12 @@ impl Component for ChronosNaviApp {
             },
             popover_anim: 1.0,
             download_bounce: 0.0,
+            popover_anim_started: None,
+            viewport_transition: None,
+            tab_open_anims: HashMap::new(),
+            closing_tab_anim: None,
+            nav_press_pulse: None,
+            last_is_light: cfg.theme.is_light(),
             anim_last_tick: Instant::now(),
             anim_running: false,
             policy_notice: None,
@@ -1253,6 +1374,7 @@ impl Component for ChronosNaviApp {
                             split_badge,
                             group_rgb,
                             favicon_path: tab.favicon_path.clone(),
+                            width_factor: self.tab_width_factor(tid),
                             on_select: context.message(Message::SelectTab(tid)),
                             on_close: context.message(Message::CloseTab(tid)),
                         }
@@ -1307,6 +1429,8 @@ impl Component for ChronosNaviApp {
                 }
             },
             downloads_bounce: self.download_bounce,
+            is_light: cfg.theme.is_light(),
+            nav_press_pulse: self.current_nav_pulse(),
         };
 
         let top_bar = ui::topbar::build_interactive(
@@ -1402,6 +1526,7 @@ impl Component for ChronosNaviApp {
                     split_role,
                     group_rgb,
                     favicon_path: tab.favicon_path.clone(),
+                    width_factor: self.tab_width_factor(tid),
                     on_select: context.message(Message::SelectTab(tid)),
                     on_open_in_split: context.message(Message::OpenTabInSplitView(tid)),
                     on_close: context.message(Message::CloseTab(tid)),
@@ -1417,6 +1542,7 @@ impl Component for ChronosNaviApp {
                 mode: cfg.tab_bar_mode,
                 glass_tint: cfg.glass_tint,
                 is_private: self.tabs.is_private_window(),
+                is_light: cfg.theme.is_light(),
                 split_active: split.is_some(),
                 groups: group_items,
                 tabs: tab_items,
@@ -1438,11 +1564,32 @@ impl Component for ChronosNaviApp {
             viewport::placeholder_view()
         };
 
+        let transition_overlay: View = if let Some(tr) = &self.viewport_transition {
+            let elapsed_ms = tr.started.elapsed().as_secs_f64() * 1000.0;
+            let raw = (elapsed_ms / (tr.duration_ms.max(1) as f64)).clamp(0.0, 1.0);
+            let (vw, vh) = self.viewport_size_dips.unwrap_or((
+                self.window_size.width,
+                (self.window_size.height - cfg.tab_bar_mode.top_chrome_height()).max(240.0),
+            ));
+            ui::popovers::build_viewport_transition_overlay(
+                &ui::popovers::ViewportTransitionModel {
+                    kind: tr.kind,
+                    progress: safari_ease_out(raw),
+                    is_light: cfg.theme.is_light(),
+                    viewport_width_dips: vw,
+                    viewport_height_dips: vh,
+                    snapshot_path: tr.snapshot_path.clone(),
+                },
+            )
+        } else {
+            View::empty()
+        };
+
         let main_pane = Grid::new()
             .element_ref(&self.viewport_ref)
             .grid_row(2)
             .grid_column(1)
-            .children((viewport_placeholder, popover_view));
+            .children((viewport_placeholder, transition_overlay, popover_view));
 
         let row0_h = cfg.tab_bar_mode.top_bar_height();
         let row1_h = cfg.tab_bar_mode.tab_strip_height();
@@ -1529,17 +1676,43 @@ impl Component for ChronosNaviApp {
             }
             Message::CloseTab(id) => self.close_tab_by_id(id, context),
             Message::SelectTab(id) => {
-                if self.active_popover != PopoverKind::TabOverview {
-                    self.capture_visible_tab_thumbnails();
-                }
-                let switched = self.tabs.switch_to(id);
+                let prev_active = self.tabs.active_tab_id();
                 let closing_overview = self.active_popover == PopoverKind::TabOverview;
+                let prev_snap = if !closing_overview && prev_active != id {
+                    self.capture_visible_tab_thumbnails();
+                    self.capture_transition_snapshot(prev_active)
+                } else {
+                    None
+                };
+                let target_thumb = self
+                    .tabs
+                    .tab_by_id(id)
+                    .and_then(|t| t.thumbnail_path.clone());
+                let switched = self.tabs.switch_to(id);
                 if switched || closing_overview {
                     self.active_popover = PopoverKind::None;
                     self.tab_overview_search.clear();
                     self.address_editing = false;
                     self.sync_address_from_active();
-                    self.sync_viewports(context);
+                    if closing_overview {
+                        self.start_viewport_transition(
+                            ui::popovers::ViewportTransitionKind::OverviewZoomOut,
+                            240,
+                            target_thumb,
+                            false,
+                            context,
+                        );
+                    } else if switched && prev_snap.is_some() {
+                        self.start_viewport_transition(
+                            ui::popovers::ViewportTransitionKind::TabSwitch,
+                            150,
+                            prev_snap,
+                            true,
+                            context,
+                        );
+                    } else {
+                        self.sync_viewports(context);
+                    }
                 }
             }
             Message::CreateGroupForActiveTab => {
@@ -1716,12 +1889,54 @@ impl Component for ChronosNaviApp {
                 }
                 self.cef.toggle_picture_in_picture(id);
             }
-            Message::GoBack => self.cef.go_back(self.tabs.active_tab_id()),
-            Message::GoForward => self.cef.go_forward(self.tabs.active_tab_id()),
+            Message::GoBack => {
+                let id = self.tabs.active_tab_id();
+                self.nav_press_pulse = Some((1, Instant::now()));
+                let snap = if self.tabs.active_tab().is_some_and(|t| t.can_go_back) {
+                    self.capture_transition_snapshot(id)
+                } else {
+                    None
+                };
+                self.cef.go_back(id);
+                if snap.is_some() {
+                    self.start_viewport_transition(
+                        ui::popovers::ViewportTransitionKind::BackSlide,
+                        220,
+                        snap,
+                        true,
+                        context,
+                    );
+                } else {
+                    self.ensure_animation_loop(context);
+                }
+            }
+            Message::GoForward => {
+                let id = self.tabs.active_tab_id();
+                self.nav_press_pulse = Some((2, Instant::now()));
+                let snap = if self.tabs.active_tab().is_some_and(|t| t.can_go_forward) {
+                    self.capture_transition_snapshot(id)
+                } else {
+                    None
+                };
+                self.cef.go_forward(id);
+                if snap.is_some() {
+                    self.start_viewport_transition(
+                        ui::popovers::ViewportTransitionKind::ForwardSlide,
+                        220,
+                        snap,
+                        true,
+                        context,
+                    );
+                } else {
+                    self.ensure_animation_loop(context);
+                }
+            }
             Message::Reload => {
                 let id = self.tabs.active_tab_id();
+                self.nav_press_pulse = Some((3, Instant::now()));
                 let loading = self.tabs.active_tab().is_some_and(|t| t.is_loading);
                 self.cef.reload_or_stop(id, loading);
+                self.ensure_animation_loop(context);
             }
             Message::ToggleSidebar => {
                 let next = !self.sidebar_visible;
@@ -1849,11 +2064,19 @@ impl Component for ChronosNaviApp {
                 }
 
                 if self.active_popover != PopoverKind::None && self.popover_anim < 1.0 {
-                    // Smooth cubic ease-out ~170ms
-                    let pop_step = 1.0 - (-dt * 19.0).exp();
-                    self.popover_anim += (1.0 - self.popover_anim) * pop_step;
-                    if (1.0 - self.popover_anim).abs() <= 0.012 {
+                    let dur_s = if self.active_popover == PopoverKind::TabOverview {
+                        0.24
+                    } else {
+                        0.15
+                    };
+                    let t = self
+                        .popover_anim_started
+                        .map(|s| s.elapsed().as_secs_f64() / dur_s)
+                        .unwrap_or(1.0);
+                    self.popover_anim = safari_ease_out(t);
+                    if t >= 1.0 {
                         self.popover_anim = 1.0;
+                        self.popover_anim_started = None;
                     }
                 }
 
@@ -1865,7 +2088,37 @@ impl Component for ChronosNaviApp {
                     }
                 }
 
-                if (self.sidebar_anim - prev_sidebar).abs() > 0.002 {
+                let mut need_viewport_sync = (self.sidebar_anim - prev_sidebar).abs() > 0.002;
+                if let Some(tr) = &self.viewport_transition
+                    && tr.started.elapsed().as_millis() as u64 >= tr.duration_ms
+                {
+                    if let Some(done) = self.viewport_transition.take()
+                        && done.cleanup_snapshot
+                        && let Some(old) = done.snapshot_path
+                    {
+                        let _ = std::fs::remove_file(old);
+                    }
+                    need_viewport_sync = true;
+                }
+
+                self.tab_open_anims
+                    .retain(|_, started| started.elapsed().as_millis() < 185);
+
+                if let Some((_, started)) = self.nav_press_pulse
+                    && started.elapsed().as_millis() >= 145
+                {
+                    self.nav_press_pulse = None;
+                }
+
+                if let Some((closing_id, started)) = self.closing_tab_anim
+                    && started.elapsed().as_millis() >= 160
+                {
+                    self.closing_tab_anim = None;
+                    self.finish_close_tab(closing_id, context);
+                    need_viewport_sync = false;
+                }
+
+                if need_viewport_sync {
                     self.sync_viewports(context);
                 }
 
@@ -2057,6 +2310,29 @@ impl Component for ChronosNaviApp {
                 if cfg.version != self.last_config_version {
                     self.last_config_version = cfg.version;
                     self.cef.set_download_dir(&cfg.download_dir);
+                    let is_light = cfg.theme.is_light();
+                    if is_light != self.last_is_light {
+                        self.last_is_light = is_light;
+                        self.cef.set_color_scheme(cfg.theme.web_color_scheme());
+                        let start_tabs: Vec<TabId> = self
+                            .tabs
+                            .tabs()
+                            .iter()
+                            .filter(|t| t.url == START_PAGE_TOKEN)
+                            .map(|t| t.id)
+                            .collect();
+                        let total_blocked = self.services.ledger.total_blocked();
+                        let is_priv = self.tabs.is_private_window();
+                        for tid in start_tabs {
+                            let url = engine_url_for(
+                                START_PAGE_TOKEN,
+                                total_blocked,
+                                is_priv,
+                                &cfg,
+                            );
+                            self.cef.navigate(tid, &url);
+                        }
+                    }
                     if cfg.tab_bar_mode != self.last_tab_bar_mode {
                         self.last_tab_bar_mode = cfg.tab_bar_mode;
                         if cfg.tab_bar_mode == TabBarMode::Vertical {
@@ -2186,6 +2462,7 @@ impl ChronosNaviApp {
             visible: self.sidebar_visible,
             anim_progress: self.sidebar_anim,
             is_private: self.tabs.is_private_window(),
+            is_light: cfg.theme.is_light(),
             vertical_tabs_mode,
             glass_tint: cfg.glass_tint,
             vault_unlocked: self.services.vault.is_unlocked(),
@@ -2215,6 +2492,7 @@ impl ChronosNaviApp {
                     .to_owned();
                 ui::popovers::build_privacy_report(ui::popovers::PrivacyPopoverModel {
                     anim_progress: self.popover_anim,
+                is_light: cfg.theme.is_light(),
                     site_host: host,
                     is_private: self.tabs.is_private_window(),
                     blocker_enabled: self.services.ledger.is_blocker_enabled(),
@@ -2232,6 +2510,7 @@ impl ChronosNaviApp {
                 let host = extract_clean_domain(active_url);
                 ui::popovers::build_page_menu(ui::popovers::PageMenuPopoverModel {
                     anim_progress: self.popover_anim,
+                is_light: cfg.theme.is_light(),
                     site_host: host,
                     reader_active: active_tab.is_some_and(|t| t.reader_active),
                     zoom_percent: active_tab.map_or(100, |t| t.zoom_percent),
@@ -2285,6 +2564,7 @@ impl ChronosNaviApp {
                     .unwrap_or(self.window_size.width);
                 ui::popovers::build_tab_overview(ui::popovers::TabOverviewPopoverModel {
                     anim_progress: self.popover_anim,
+                is_light: cfg.theme.is_light(),
                     tabs: cards,
                     total_tabs,
                     search_query: self.tab_overview_search.clone(),
@@ -2344,6 +2624,7 @@ impl ChronosNaviApp {
 
                 ui::popovers::build_vault_quick(ui::popovers::VaultPopoverModel {
                     anim_progress: self.popover_anim,
+                is_light: cfg.theme.is_light(),
                     status: self.services.vault.status(),
                     current_origin: if active_url == START_PAGE_TOKEN {
                         String::new()
@@ -2384,6 +2665,7 @@ impl ChronosNaviApp {
                 };
                 ui::popovers::build_share_handoff(ui::popovers::ShareHandoffPopoverModel {
                     anim_progress: self.popover_anim,
+                is_light: cfg.theme.is_light(),
                     title,
                     url: clean_url,
                     status_notice: self.share_notice.clone(),
@@ -2419,6 +2701,7 @@ impl ChronosNaviApp {
                 .collect();
                 ui::popovers::build_actions_customize(ui::popovers::ActionsPopoverModel {
                     anim_progress: self.popover_anim,
+                is_light: cfg.theme.is_light(),
                     engine_connected: any_connected,
                     tab_bar_mode: cfg.tab_bar_mode,
                     toolbar: cfg.toolbar,
@@ -2491,6 +2774,7 @@ impl ChronosNaviApp {
                     .collect();
                 ui::popovers::build_downloads_popover(ui::popovers::DownloadsPopoverModel {
                     anim_progress: self.popover_anim,
+                is_light: cfg.theme.is_light(),
                     items,
                     on_clear: context.message(Message::DownloadClearCompleted),
                     on_close: context.message(Message::DismissOverlay),
@@ -2515,6 +2799,7 @@ impl ChronosNaviApp {
                 ui::popovers::build_search_suggestions(
                     ui::popovers::SearchSuggestionsPopoverModel {
                         anim_progress: self.popover_anim,
+                is_light: cfg.theme.is_light(),
                         query: self.address_draft.clone(),
                         items,
                         on_close: context.message(Message::DismissOverlay),
@@ -2602,6 +2887,7 @@ fn engine_url_for(
             is_private,
             cfg.show_favorites_on_start,
             cfg.show_privacy_on_start,
+            cfg.theme.is_light(),
         );
     }
     normalized.to_owned()
@@ -2662,6 +2948,7 @@ pub fn start_page_data_url(
     is_private: bool,
     show_favorites: bool,
     show_privacy: bool,
+    is_light: bool,
 ) -> String {
     let title = if is_private {
         "Chronos Navi — Private Browsing"
@@ -2709,6 +2996,57 @@ pub fn start_page_data_url(
         String::new()
     };
 
+    let light = is_light && !is_private;
+    let (
+        scheme,
+        body_bg,
+        primary_fg,
+        secondary_fg,
+        shell_bg,
+        shell_border,
+        shell_shadow,
+        card_bg,
+        card_border,
+        card_shadow,
+        card_hover_bg,
+        card_hover_border,
+        shield_color,
+    ) = if light {
+        (
+            "light",
+            "radial-gradient(ellipse 68% 58% at 18% 16%, rgba(160, 200, 255, 0.42), transparent 62%), radial-gradient(ellipse 58% 52% at 84% 20%, rgba(196, 182, 255, 0.34), transparent 60%), radial-gradient(ellipse 64% 56% at 78% 86%, rgba(255, 204, 224, 0.28), transparent 62%), linear-gradient(145deg, #f5f5f7 0%, #eceef4 52%, #f2f4f8 100%)".to_owned(),
+            "#1d1d1f",
+            "#6e6e73",
+            "linear-gradient(160deg, rgba(255,255,255,0.82), rgba(248,248,252,0.70))",
+            "rgba(210,210,215,0.92)",
+            "0 24px 64px rgba(0,0,0,0.08), inset 0 1px 0 rgba(255,255,255,0.9)",
+            "rgba(255,255,255,0.86)",
+            "#d2d2d7",
+            "0 2px 8px rgba(0,0,0,0.04)",
+            "#ffffff",
+            "#007aff",
+            "#007aff",
+        )
+    } else {
+        (
+            "dark",
+            format!(
+                "radial-gradient(ellipse 68% 58% at 18% 16%, {accent}66, transparent 62%), radial-gradient(ellipse 58% 52% at 84% 20%, rgba(92, 132, 255, 0.30), transparent 60%), radial-gradient(ellipse 64% 56% at 78% 86%, rgba(168, 76, 198, 0.34), transparent 62%), radial-gradient(ellipse 50% 45% at 22% 84%, rgba(44, 152, 212, 0.24), transparent 60%), linear-gradient(145deg, #0d101b 0%, #141224 52%, #111520 100%)"
+            ),
+            "#f5f5f7",
+            "rgba(245,245,247,0.74)",
+            "linear-gradient(160deg, rgba(255,255,255,0.12), rgba(255,255,255,0.05))",
+            "rgba(255,255,255,0.18)",
+            "0 28px 80px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.22)",
+            "rgba(255,255,255,0.08)",
+            "rgba(255,255,255,0.18)",
+            "inset 0 1px 0 rgba(255,255,255,0.16)",
+            "rgba(255,255,255,0.15)",
+            "rgba(255,255,255,0.30)",
+            "#64d2ff",
+        )
+    };
+
     let html = format!(
         r##"<!doctype html>
 <html lang="en">
@@ -2716,48 +3054,43 @@ pub fn start_page_data_url(
 <meta charset="utf-8" />
 <title>{title}</title>
 <style>
-  :root {{ color-scheme: dark; }}
+  :root {{ color-scheme: {scheme}; }}
   body {{
     margin: 0; min-height: 100vh;
     font-family: "SF Pro", -apple-system, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-    background:
-      radial-gradient(ellipse 68% 58% at 18% 16%, {accent}66, transparent 62%),
-      radial-gradient(ellipse 58% 52% at 84% 20%, rgba(92, 132, 255, 0.30), transparent 60%),
-      radial-gradient(ellipse 64% 56% at 78% 86%, rgba(168, 76, 198, 0.34), transparent 62%),
-      radial-gradient(ellipse 50% 45% at 22% 84%, rgba(44, 152, 212, 0.24), transparent 60%),
-      linear-gradient(145deg, #0d101b 0%, #141224 52%, #111520 100%);
-    color: #f5f5f7; display: flex; align-items: center; justify-content: center;
+    background: {body_bg};
+    color: {primary_fg}; display: flex; align-items: center; justify-content: center;
   }}
   .shell {{
     width: min(780px, 88vw); padding: 38px; border-radius: 26px;
-    background: linear-gradient(160deg, rgba(255,255,255,0.12), rgba(255,255,255,0.05));
-    border: 1px solid rgba(255,255,255,0.18);
-    box-shadow: 0 28px 80px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.22);
+    background: {shell_bg};
+    border: 1px solid {shell_border};
+    box-shadow: {shell_shadow};
     backdrop-filter: blur(28px) saturate(165%);
   }}
   h1 {{ margin: 0 0 8px; font-size: 30px; font-weight: 600; letter-spacing: -0.025em; }}
-  p {{ margin: 0 0 24px; color: rgba(245,245,247,0.74); font-size: 14px; line-height: 1.5; }}
+  p {{ margin: 0 0 24px; color: {secondary_fg}; font-size: 14px; line-height: 1.5; }}
   .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(156px, 1fr)); gap: 14px; margin-bottom: 20px; }}
   a.card {{
-    display: block; padding: 16px 18px; border-radius: 16px; text-decoration: none; color: #f5f5f7;
-    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
+    display: block; padding: 16px 18px; border-radius: 16px; text-decoration: none; color: {primary_fg};
+    background: {card_bg}; border: 1px solid {card_border};
+    box-shadow: {card_shadow};
     backdrop-filter: blur(24px);
     transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
   }}
   a.card:hover {{
-    background: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.30);
+    background: {card_hover_bg}; border-color: {card_hover_border};
     transform: translateY(-2px);
   }}
   .title {{ font-size: 14px; font-weight: 600; margin-bottom: 4px; }}
-  .sub {{ font-size: 12px; color: rgba(245,245,247,0.66); }}
+  .sub {{ font-size: 12px; color: {secondary_fg}; }}
   .privacy {{
     display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
-    padding: 13px 18px; border-radius: 16px; background: rgba(255,255,255,0.08);
-    border: 1px solid rgba(255,255,255,0.18); backdrop-filter: blur(24px); font-size: 13px;
+    padding: 13px 18px; border-radius: 16px; background: {card_bg};
+    border: 1px solid {card_border}; backdrop-filter: blur(24px); font-size: 13px;
   }}
   .privacy-label {{ display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }}
-  .shield {{ width: 16px; height: 16px; color: #64d2ff; flex: 0 0 auto; }}
+  .shield {{ width: 16px; height: 16px; color: {shield_color}; flex: 0 0 auto; }}
 </style>
 </head>
 <body>
@@ -2870,7 +3203,7 @@ mod tests {
 
     #[test]
     fn start_page_data_uri_escapes_hash_and_renders_chronos_navi() {
-        let uri = start_page_data_url(42, false, true, true);
+        let uri = start_page_data_url(42, false, true, true, false);
         assert!(uri.starts_with("data:text/html;charset=utf-8,"));
         assert!(!uri.contains('#'));
         assert!(uri.contains("Chronos Navi Start Page"));

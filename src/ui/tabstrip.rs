@@ -48,6 +48,7 @@ pub struct TabPillItem {
     pub split_role: Option<&'static str>,
     pub group_rgb: Option<(u8, u8, u8)>,
     pub favicon_path: Option<std::path::PathBuf>,
+    pub width_factor: f64,
     pub on_select: Callback<()>,
     pub on_open_in_split: Callback<()>,
     pub on_close: Callback<()>,
@@ -62,6 +63,7 @@ pub struct TabStripModel {
     pub mode: TabBarMode,
     pub glass_tint: f64,
     pub is_private: bool,
+    pub is_light: bool,
     pub split_active: bool,
     pub groups: Vec<TabGroupItem>,
     pub tabs: Vec<TabPillItem>,
@@ -80,17 +82,26 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
         return View::empty();
     }
 
+    let light = model.is_light && !model.is_private;
+    let primary_fg = if light {
+        Color::rgb(0x1D, 0x1D, 0x1F)
+    } else {
+        Color::rgb(0xF5, 0xF5, 0xF7)
+    };
     let mut strip_children: Vec<(Key, View)> = Vec::new();
 
     for group in &model.groups {
         strip_children.push((
             Key::from(format!("group-{}", group.id)),
-            build_group_pill(group),
+            build_group_pill(group, primary_fg),
         ));
     }
 
     for tab in &model.tabs {
-        strip_children.push((Key::from(format!("tab-{}", tab.id)), build_tab_pill(tab)));
+        strip_children.push((
+            Key::from(format!("tab-{}", tab.id)),
+            build_tab_pill(tab, light, primary_fg),
+        ));
     }
 
     let new_tab_btn = zero_pad_button(38.0, 28.0, callbacks.on_new_tab)
@@ -131,12 +142,20 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
         right_actions.push((Key::from("swap-split"), swap_pill.into()));
     }
 
+    let (group_bg, group_border) = if light {
+        (Color::rgb(0xFF, 0xFF, 0xFF), Color::rgb(0xD2, 0xD2, 0xD7))
+    } else {
+        (
+            Color::argb(0x20, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x34, 0xFF, 0xFF, 0xFF),
+        )
+    };
     let new_group_pill = Border::new()
         .height(26.0)
         .corner_radius(CornerRadius::uniform(13.0))
-        .background(Brush::from(Color::argb(0x20, 0xFF, 0xFF, 0xFF)))
+        .background(Brush::from(group_bg))
         .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x34, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(group_border))
         .vertical_alignment(VerticalAlignment::Center)
         .content(
             zero_pad_button(92.0, 26.0, callbacks.on_new_group).content(
@@ -144,6 +163,7 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
                     .text("+ Group")
                     .font_size(11.0)
                     .font_weight(FontWeight::SEMI_BOLD)
+                    .foreground(Brush::from(primary_fg))
                     .vertical_alignment(VerticalAlignment::Center),
             ),
         );
@@ -161,8 +181,16 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
     let alpha = (56.0 + tint * 168.0).round().clamp(40.0, 224.0) as u8;
     let strip_bg = if model.is_private {
         Brush::from(Color::argb(alpha, 0x20, 0x17, 0x31))
+    } else if light {
+        let light_alpha = (190.0 + tint * 54.0).round().clamp(176.0, 244.0) as u8;
+        Brush::from(Color::argb(light_alpha, 0xEC, 0xEC, 0xEF))
     } else {
         Brush::from(Color::argb(alpha, 0x18, 0x1A, 0x20))
+    };
+    let strip_border = if light {
+        Color::argb(0xEE, 0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     };
 
     let strip_grid = Grid::new()
@@ -175,14 +203,14 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
         .height(38.0)
         .background(strip_bg)
         .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
-        .border_brush(Brush::from(Color::argb(0x2E, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(strip_border))
         .grid_row(1)
         .grid_column(1)
         .content(strip_grid)
         .into()
 }
 
-fn build_group_pill(group: &TabGroupItem) -> View {
+fn build_group_pill(group: &TabGroupItem, primary_fg: Color) -> View {
     let (r, g, b) = group.rgb;
     let swatch_btn = zero_pad_button(32.0, 24.0, group.on_cycle_color.clone()).content(
         Border::new()
@@ -207,7 +235,8 @@ fn build_group_pill(group: &TabGroupItem) -> View {
             TextBlock::new()
                 .text(label)
                 .font_size(11.0)
-                .font_weight(FontWeight::SEMI_BOLD),
+                .font_weight(FontWeight::SEMI_BOLD)
+                .foreground(Brush::from(primary_fg)),
         );
 
     Border::new()
@@ -229,7 +258,7 @@ fn build_group_pill(group: &TabGroupItem) -> View {
         .into()
 }
 
-fn build_tab_pill(tab: &TabPillItem) -> View {
+fn build_tab_pill(tab: &TabPillItem, light: bool, primary_fg: Color) -> View {
     let icon = if tab.is_loading {
         ICON_RELOAD
     } else if tab.is_private {
@@ -268,6 +297,7 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
             TextBlock::new()
                 .text(title)
                 .font_size(12.0)
+                .foreground(Brush::from(primary_fg))
                 .max_lines(1)
                 .text_trimming(TextTrimming::CharacterEllipsis)
                 .vertical_alignment(VerticalAlignment::Center)
@@ -292,9 +322,10 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
         ));
     }
 
+    let wf = tab.width_factor.clamp(0.05, 1.0);
     let select_btn = Button::new()
-        .min_width(116.0)
-        .max_width(204.0)
+        .min_width((116.0 * wf).max(8.0))
+        .max_width((204.0 * wf).max(12.0))
         .min_height(0.0)
         .height(26.0)
         .style(ButtonStyle::Subtle)
@@ -321,12 +352,24 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
     let close_btn =
         zero_pad_button(30.0, 26.0, tab.on_close.clone()).content(vector_icon(ICON_SMALL_CLOSE));
 
-    let bg = if tab.is_active {
+    let bg = if light {
+        if tab.is_active {
+            Color::rgb(0xFF, 0xFF, 0xFF)
+        } else {
+            Color::argb(0xB8, 0xE2, 0xE2, 0xE7)
+        }
+    } else if tab.is_active {
         Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     } else {
         Color::argb(0x16, 0xFF, 0xFF, 0xFF)
     };
-    let border = if tab.is_active {
+    let border = if light {
+        if tab.is_active {
+            Color::rgb(0xD2, 0xD2, 0xD7)
+        } else {
+            Color::argb(0x99, 0xD2, 0xD2, 0xD7)
+        }
+    } else if tab.is_active {
         Color::argb(0x40, 0xFF, 0xFF, 0xFF)
     } else {
         Color::argb(0x24, 0xFF, 0xFF, 0xFF)
@@ -334,6 +377,7 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
 
     Border::new()
         .height(28.0)
+        .opacity(wf)
         .corner_radius(CornerRadius::uniform(8.0))
         .background(Brush::from(bg))
         .border_thickness(Thickness::uniform(1.0))

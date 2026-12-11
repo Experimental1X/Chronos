@@ -52,6 +52,7 @@ impl PopoverKind {
 
 pub struct PageMenuPopoverModel {
     pub anim_progress: f64,
+    pub is_light: bool,
     pub site_host: String,
     pub reader_active: bool,
     pub zoom_percent: u32,
@@ -82,6 +83,7 @@ pub struct TabOverviewCard {
 
 pub struct TabOverviewPopoverModel {
     pub anim_progress: f64,
+    pub is_light: bool,
     pub tabs: Vec<TabOverviewCard>,
     pub total_tabs: usize,
     pub search_query: String,
@@ -95,6 +97,7 @@ pub struct TabOverviewPopoverModel {
 
 pub struct PrivacyPopoverModel {
     pub anim_progress: f64,
+    pub is_light: bool,
     pub site_host: String,
     pub is_private: bool,
     pub blocker_enabled: bool,
@@ -109,6 +112,7 @@ pub struct PrivacyPopoverModel {
 
 pub struct ShareHandoffPopoverModel {
     pub anim_progress: f64,
+    pub is_light: bool,
     pub title: String,
     pub url: String,
     pub status_notice: Option<String>,
@@ -133,6 +137,7 @@ pub struct VaultQuickCard {
 
 pub struct VaultPopoverModel {
     pub anim_progress: f64,
+    pub is_light: bool,
     pub status: VaultStatus,
     pub current_origin: String,
     pub password_draft: String,
@@ -157,6 +162,7 @@ pub struct VaultPopoverModel {
 
 pub struct ActionsPopoverModel {
     pub anim_progress: f64,
+    pub is_light: bool,
     pub engine_connected: bool,
     pub tab_bar_mode: TabBarMode,
     pub toolbar: ToolbarConfig,
@@ -192,6 +198,7 @@ pub struct DownloadEntryView {
 
 pub struct DownloadsPopoverModel {
     pub anim_progress: f64,
+    pub is_light: bool,
     pub items: Vec<DownloadEntryView>,
     pub on_clear: Callback<()>,
     pub on_close: Callback<()>,
@@ -208,9 +215,178 @@ pub struct SearchSuggestionRow {
 
 pub struct SearchSuggestionsPopoverModel {
     pub anim_progress: f64,
+    pub is_light: bool,
     pub query: String,
     pub items: Vec<SearchSuggestionRow>,
     pub on_close: Callback<()>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PopoverPalette {
+    card_bg: Color,
+    card_border: Color,
+    inner_bg: Color,
+    inner_border: Color,
+    primary_fg: Color,
+    secondary_fg: Color,
+    overview_bg: Color,
+}
+
+impl PopoverPalette {
+    fn for_theme(is_light: bool) -> Self {
+        if is_light {
+            Self {
+                card_bg: Color::argb(0xF6, 0xF5, 0xF5, 0xF7),
+                card_border: Color::rgb(0xD2, 0xD2, 0xD7),
+                inner_bg: Color::rgb(0xFF, 0xFF, 0xFF),
+                inner_border: Color::rgb(0xD2, 0xD2, 0xD7),
+                primary_fg: Color::rgb(0x1D, 0x1D, 0x1F),
+                secondary_fg: Color::rgb(0x6E, 0x6E, 0x73),
+                overview_bg: Color::argb(0xE8, 0xEC, 0xEC, 0xEF),
+            }
+        } else {
+            Self {
+                card_bg: Color::argb(0xF0, 0x22, 0x22, 0x27),
+                card_border: Color::argb(0x36, 0xFF, 0xFF, 0xFF),
+                inner_bg: Color::argb(0x16, 0xFF, 0xFF, 0xFF),
+                inner_border: Color::argb(0x22, 0xFF, 0xFF, 0xFF),
+                primary_fg: Color::rgb(0xF5, 0xF5, 0xF7),
+                secondary_fg: Color::argb(0xA4, 0xFF, 0xFF, 0xFF),
+                overview_bg: Color::argb(0xD9, 0x16, 0x18, 0x1E),
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewportTransitionKind {
+    BackSlide,
+    ForwardSlide,
+    TabSwitch,
+    OverviewZoomOut,
+}
+
+pub struct ViewportTransitionModel {
+    pub kind: ViewportTransitionKind,
+    pub progress: f64,
+    pub is_light: bool,
+    pub viewport_width_dips: f64,
+    pub viewport_height_dips: f64,
+    pub snapshot_path: Option<std::path::PathBuf>,
+}
+
+/// Renders a GPU-composited Safari 27 viewport transition overlay (Back/Forward
+/// slide with edge shadow, Tab Switch crossfade, or Tab Overview zoom-to-tab).
+pub fn build_viewport_transition_overlay(model: &ViewportTransitionModel) -> View {
+    let t = model.progress.clamp(0.0, 1.0);
+    let vw = model.viewport_width_dips.max(320.0);
+    let vh = model.viewport_height_dips.max(240.0);
+    let backdrop = if model.is_light {
+        Color::argb(0xE6, 0xF5, 0xF5, 0xF7)
+    } else {
+        Color::argb(0xE6, 0x14, 0x16, 0x1C)
+    };
+    let edge_shadow = if model.is_light {
+        Color::argb(0x40, 0x1D, 0x1D, 0x1F)
+    } else {
+        Color::argb(0x88, 0x00, 0x00, 0x00)
+    };
+
+    match model.kind {
+        ViewportTransitionKind::OverviewZoomOut => {
+            let cur_w = 260.0 + (vw - 260.0) * t;
+            let cur_h = 180.0 + (vh - 180.0) * t;
+            let radius = (12.0 * (1.0 - t)).max(0.0);
+            let card_content: View = if let Some(path) = model.snapshot_path.as_ref()
+                && let Ok(img) = Image::new().source_file(path)
+            {
+                img.width(cur_w).height(cur_h).into()
+            } else {
+                Border::new()
+                    .background(Brush::from(backdrop))
+                    .width(cur_w)
+                    .height(cur_h)
+                    .into()
+            };
+            let bg_alpha = ((1.0 - t) * 210.0).round().clamp(0.0, 210.0) as u8;
+            let scrim = if model.is_light {
+                Color::argb(bg_alpha, 0xEC, 0xEC, 0xEF)
+            } else {
+                Color::argb(bg_alpha, 0x16, 0x18, 0x1E)
+            };
+            Border::new()
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .vertical_alignment(VerticalAlignment::Stretch)
+                .background(Brush::from(scrim))
+                .opacity((1.0 - (t - 0.78).max(0.0) / 0.22).clamp(0.0, 1.0))
+                .content(
+                    Border::new()
+                        .width(cur_w)
+                        .height(cur_h)
+                        .corner_radius(CornerRadius::uniform(radius))
+                        .background(Brush::from(backdrop))
+                        .border_thickness(Thickness::uniform(if t < 0.9 { 1.5 } else { 0.0 }))
+                        .border_brush(Brush::from(Color::rgb(0x0A, 0x84, 0xFF)))
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .content(card_content),
+                )
+                .into()
+        }
+        ViewportTransitionKind::BackSlide | ViewportTransitionKind::ForwardSlide => {
+            let shift = (t * vw * 0.45).min(vw * 0.55);
+            let (margin, border_thick) = if model.kind == ViewportTransitionKind::BackSlide {
+                (
+                    Thickness::new(shift, 0.0, 0.0, 0.0),
+                    Thickness::new(4.0, 0.0, 0.0, 0.0),
+                )
+            } else {
+                (
+                    Thickness::new(0.0, 0.0, shift, 0.0),
+                    Thickness::new(0.0, 0.0, 4.0, 0.0),
+                )
+            };
+            let inner: View = if let Some(path) = model.snapshot_path.as_ref()
+                && let Ok(img) = Image::new().source_file(path)
+            {
+                img.horizontal_alignment(HorizontalAlignment::Stretch)
+                    .vertical_alignment(VerticalAlignment::Stretch)
+                    .into()
+            } else {
+                Border::new().background(Brush::from(backdrop)).into()
+            };
+            Border::new()
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .vertical_alignment(VerticalAlignment::Stretch)
+                .margin(margin)
+                .opacity((1.0 - t * 0.88).clamp(0.0, 1.0))
+                .background(Brush::from(backdrop))
+                .border_thickness(border_thick)
+                .border_brush(Brush::from(edge_shadow))
+                .content(inner)
+                .into()
+        }
+        ViewportTransitionKind::TabSwitch => {
+            let slide = t * 14.0;
+            let inner: View = if let Some(path) = model.snapshot_path.as_ref()
+                && let Ok(img) = Image::new().source_file(path)
+            {
+                img.horizontal_alignment(HorizontalAlignment::Stretch)
+                    .vertical_alignment(VerticalAlignment::Stretch)
+                    .into()
+            } else {
+                Border::new().background(Brush::from(backdrop)).into()
+            };
+            Border::new()
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .vertical_alignment(VerticalAlignment::Stretch)
+                .margin(Thickness::new(slide, 0.0, 0.0, 0.0))
+                .opacity((1.0 - t).powf(1.25).clamp(0.0, 1.0))
+                .background(Brush::from(backdrop))
+                .content(inner)
+                .into()
+        }
+    }
 }
 
 pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
@@ -258,7 +434,7 @@ pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
             TextBlock::new()
                 .text("No known trackers detected on this page.")
                 .font_size(12.0)
-                .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93)))
                 .into(),
         );
     } else {
@@ -296,7 +472,7 @@ pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
     }
 
     rows.push(action_btn("Clear Privacy Statistics", model.on_clear_stats));
-    wrap_popover_card(rows, HorizontalAlignment::Left, model.anim_progress)
+    wrap_popover_card(rows, HorizontalAlignment::Left, model.anim_progress, model.is_light)
 }
 
 pub fn build_vault_quick(model: VaultPopoverModel) -> View {
@@ -389,7 +565,7 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
                     TextBlock::new()
                         .text("No saved logins for this origin yet.")
                         .font_size(12.0)
-                        .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                        .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93)))
                         .into(),
                 );
             } else {
@@ -505,7 +681,7 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
         "Manage All Passwords in Navi Settings...",
         model.on_open_passwords_settings,
     ));
-    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress)
+    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress, model.is_light)
 }
 
 pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
@@ -600,10 +776,18 @@ pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
         action_btn("Website Settings...", model.on_website_settings),
     ];
 
-    wrap_popover_card_with_width(rows, HorizontalAlignment::Right, 340.0, model.anim_progress)
+    wrap_popover_card_with_width(
+        rows,
+        HorizontalAlignment::Right,
+        340.0,
+        model.anim_progress,
+        model.is_light,
+    )
 }
 
 pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
+    let pal = PopoverPalette::for_theme(model.is_light);
+    let anim = model.anim_progress.clamp(0.0, 1.0);
     let shown = model.tabs.len();
     let total = model.total_tabs;
     let subtitle = if !model.search_query.trim().is_empty() {
@@ -629,20 +813,31 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
             TextBlock::new()
                 .text("Tab Overview")
                 .font_size(18.0)
-                .font_weight(FontWeight::SEMI_BOLD),
+                .font_weight(FontWeight::SEMI_BOLD)
+                .foreground(Brush::from(pal.primary_fg)),
             TextBlock::new()
                 .text(subtitle)
                 .font_size(11.5)
-                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF))),
+                .foreground(Brush::from(pal.secondary_fg)),
         ));
 
+    let search_bg = if model.is_light {
+        Color::rgb(0xFF, 0xFF, 0xFF)
+    } else {
+        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+    };
+    let search_border = if model.is_light {
+        Color::rgb(0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x36, 0xFF, 0xFF, 0xFF)
+    };
     let search_box = Border::new()
         .width(320.0)
         .height(34.0)
         .corner_radius(CornerRadius::uniform(17.0))
-        .background(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+        .background(Brush::from(search_bg))
         .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x36, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(search_border))
         .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
@@ -707,7 +902,7 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
                     TextBlock::new()
                         .text("No matching tabs")
                         .font_size(14.0)
-                        .foreground(Brush::from(Color::argb(0xB8, 0xFF, 0xFF, 0xFF))),
+                        .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93))),
                 )
                 .into(),
         ));
@@ -718,7 +913,10 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
             let mut row_cards: Vec<(Key, View)> = Vec::with_capacity(cols);
             for col_idx in 0..cols {
                 if let Some(card) = iter.next() {
-                    row_cards.push((Key::from(col_idx), tab_overview_card(card)));
+                    row_cards.push((
+                        Key::from(col_idx),
+                        tab_overview_card(card, model.is_light, anim),
+                    ));
                 } else {
                     break;
                 }
@@ -755,27 +953,38 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .row_spacing(18.0)
         .children((top_bar, scroll));
 
-    let anim = model.anim_progress.clamp(0.0, 1.0);
-    let settle = (1.0 - anim) * 14.0;
+    let settle = (1.0 - anim) * 16.0;
     Border::new()
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .opacity(anim)
-        .background(Brush::from(Color::argb(0xD9, 0x16, 0x18, 0x1E)))
+        .background(Brush::from(pal.overview_bg))
         .padding(Thickness::new(
-            28.0 + settle,
-            20.0 + settle,
-            28.0 + settle,
+            (28.0 - settle * 0.5).max(8.0),
+            (20.0 - settle * 0.4).max(8.0),
+            (28.0 - settle * 0.5).max(8.0),
             20.0,
         ))
         .content(layout)
         .into()
 }
 
-fn tab_overview_card(tab: TabOverviewCard) -> View {
+fn tab_overview_card(tab: TabOverviewCard, is_light: bool, anim: f64) -> View {
+    let pal = PopoverPalette::for_theme(is_light);
+    // Smooth Safari zoom-down from larger scale (1.16x -> 1.0x) as Tab Overview opens.
+    let zoom_scale = 1.0 + (1.0 - anim.clamp(0.0, 1.0)) * 0.16;
+    let card_w = (260.0 * zoom_scale).round();
+    let card_h = (180.0 * zoom_scale).round();
+    let preview_w = (244.0 * zoom_scale).round();
+    let preview_h = (132.0 * zoom_scale).round();
+
     let (card_bg, border_color, border_width) = if tab.is_active {
         (
-            Color::argb(0xEE, 0x1F, 0x26, 0x33),
+            if is_light {
+                Color::rgb(0xFF, 0xFF, 0xFF)
+            } else {
+                Color::argb(0xEE, 0x1F, 0x26, 0x33)
+            },
             Color::rgb(0x0A, 0x84, 0xFF),
             2.0,
         )
@@ -783,6 +992,12 @@ fn tab_overview_card(tab: TabOverviewCard) -> View {
         (
             Color::argb(0xEE, 0x22, 0x1B, 0x30),
             Color::argb(0x66, 0xA8, 0x82, 0xFF),
+            1.0,
+        )
+    } else if is_light {
+        (
+            Color::rgb(0xFF, 0xFF, 0xFF),
+            Color::rgb(0xD2, 0xD2, 0xD7),
             1.0,
         )
     } else {
@@ -823,6 +1038,11 @@ fn tab_overview_card(tab: TabOverviewCard) -> View {
         .text(tab.title)
         .font_size(12.0)
         .font_weight(FontWeight::SEMI_BOLD)
+        .foreground(Brush::from(if tab.is_private {
+            Color::rgb(0xF5, 0xF5, 0xF7)
+        } else {
+            pal.primary_fg
+        }))
         .max_lines(1)
         .text_trimming(TextTrimming::CharacterEllipsis)
         .vertical_alignment(VerticalAlignment::Center)
@@ -846,10 +1066,15 @@ fn tab_overview_card(tab: TabOverviewCard) -> View {
                 .height(11.0),
         );
 
+    let header_bg = if is_light && !tab.is_private {
+        Color::rgb(0xF5, 0xF5, 0xF7)
+    } else {
+        Color::argb(0x16, 0xFF, 0xFF, 0xFF)
+    };
     let header = Border::new()
         .height(32.0)
         .padding(Thickness::new(10.0, 0.0, 6.0, 0.0))
-        .background(Brush::from(Color::argb(0x16, 0xFF, 0xFF, 0xFF)))
+        .background(Brush::from(header_bg))
         .grid_row(0)
         .content(
             Grid::new()
@@ -871,7 +1096,7 @@ fn tab_overview_card(tab: TabOverviewCard) -> View {
     let preview_body: View = if let Some(path) = tab.thumbnail_path.as_ref()
         && let Ok(img) = Image::new().source_file(path)
     {
-        img.width(244.0).height(132.0).into()
+        img.width(preview_w).height(preview_h).into()
     } else {
         let initial = display_domain
             .chars()
@@ -918,23 +1143,28 @@ fn tab_overview_card(tab: TabOverviewCard) -> View {
                     .max_lines(1)
                     .text_trimming(TextTrimming::CharacterEllipsis)
                     .horizontal_alignment(HorizontalAlignment::Center)
-                    .foreground(Brush::from(Color::argb(0xCC, 0xFF, 0xFF, 0xFF))),
+                    .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93))),
                 TextBlock::new()
                     .text(sub_hint)
                     .font_size(10.0)
                     .horizontal_alignment(HorizontalAlignment::Center)
-                    .foreground(Brush::from(Color::argb(0x80, 0xFF, 0xFF, 0xFF))),
+                    .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93))),
             ))
             .into()
     };
 
+    let preview_bg = if is_light && !tab.is_private {
+        Color::rgb(0xEC, 0xEC, 0xEF)
+    } else {
+        Color::argb(0xFF, 0x12, 0x14, 0x1A)
+    };
     let preview_slot = Border::new()
         .padding(Thickness::new(6.0, 6.0, 6.0, 6.0))
         .grid_row(1)
         .content(
             Button::new()
-                .width(244.0)
-                .height(132.0)
+                .width(preview_w)
+                .height(preview_h)
                 .min_width(0.0)
                 .min_height(0.0)
                 .style(ButtonStyle::Subtle)
@@ -944,17 +1174,17 @@ fn tab_overview_card(tab: TabOverviewCard) -> View {
                 .on_click(tab.on_select)
                 .content(
                     Border::new()
-                        .width(244.0)
-                        .height(132.0)
+                        .width(preview_w)
+                        .height(preview_h)
                         .corner_radius(CornerRadius::uniform(8.0))
-                        .background(Brush::from(Color::argb(0xFF, 0x12, 0x14, 0x1A)))
+                        .background(Brush::from(preview_bg))
                         .content(preview_body),
                 ),
         );
 
     Border::new()
-        .width(260.0)
-        .height(180.0)
+        .width(card_w)
+        .height(card_h)
         .corner_radius(CornerRadius::uniform(12.0))
         .background(Brush::from(card_bg))
         .border_thickness(Thickness::uniform(border_width))
@@ -983,7 +1213,7 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
             TextBlock::new()
                 .text("Scan with your phone camera for instant offline URL handoff — generated 100% locally with zero network requests.")
                 .font_size(11.0)
-                .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93)))
                 .text_wrapping(TextWrapping::Wrap)
                 .into(),
         );
@@ -1011,7 +1241,7 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
     }
 
     let _ = model.title;
-    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress)
+    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress, model.is_light)
 }
 
 /// Renders an offline QR code for `payload` using merged horizontal module runs inside a
@@ -1130,7 +1360,7 @@ pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
     }
     rows.push(action_btn("Reset Default Toolbar", model.on_reset_toolbar));
 
-    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress)
+    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress, model.is_light)
 }
 
 pub fn build_downloads_popover(model: DownloadsPopoverModel) -> View {
@@ -1149,7 +1379,7 @@ pub fn build_downloads_popover(model: DownloadsPopoverModel) -> View {
             TextBlock::new()
                 .text("Files you download will appear here with real-time progress.")
                 .font_size(12.0)
-                .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93)))
                 .text_wrapping(TextWrapping::Wrap)
                 .into(),
         );
@@ -1191,7 +1421,7 @@ pub fn build_downloads_popover(model: DownloadsPopoverModel) -> View {
                     TextBlock::new()
                         .text(item.status_line)
                         .font_size(10.5)
-                        .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                        .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93)))
                         .max_lines(1)
                         .text_trimming(TextTrimming::CharacterEllipsis)
                         .into(),
@@ -1307,7 +1537,13 @@ pub fn build_downloads_popover(model: DownloadsPopoverModel) -> View {
         rows.push(action_btn("Clear Completed Downloads", model.on_clear));
     }
 
-    wrap_popover_card_with_width(rows, HorizontalAlignment::Right, 360.0, model.anim_progress)
+    wrap_popover_card_with_width(
+        rows,
+        HorizontalAlignment::Right,
+        360.0,
+        model.anim_progress,
+        model.is_light,
+    )
 }
 
 pub fn build_search_suggestions(model: SearchSuggestionsPopoverModel) -> View {
@@ -1328,7 +1564,7 @@ pub fn build_search_suggestions(model: SearchSuggestionsPopoverModel) -> View {
                     .text(item.section)
                     .font_size(10.5)
                     .font_weight(FontWeight::SEMI_BOLD)
-                    .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                    .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93)))
                     .margin(Thickness::new(
                         8.0,
                         if idx == 0 { 2.0 } else { 6.0 },
@@ -1388,7 +1624,7 @@ pub fn build_search_suggestions(model: SearchSuggestionsPopoverModel) -> View {
                     TextBlock::new()
                         .text(item.subtitle)
                         .font_size(10.5)
-                        .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                        .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93)))
                         .max_lines(1)
                         .text_trimming(TextTrimming::CharacterEllipsis),
                 ))
@@ -1430,6 +1666,7 @@ pub fn build_search_suggestions(model: SearchSuggestionsPopoverModel) -> View {
         idx += 1;
     }
 
+    let pal = PopoverPalette::for_theme(model.is_light);
     let _ = (model.query, model.on_close);
     let anim = model.anim_progress.clamp(0.0, 1.0);
     let top_margin = 6.0 + (1.0 - anim) * 8.0;
@@ -1439,9 +1676,9 @@ pub fn build_search_suggestions(model: SearchSuggestionsPopoverModel) -> View {
         .max_height(320.0)
         .opacity(anim)
         .corner_radius(CornerRadius::uniform(14.0))
-        .background(Brush::from(Color::argb(0xF2, 0x1E, 0x20, 0x26)))
+        .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x3C, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(pal.card_border))
         .margin(Thickness::new(0.0, top_margin, 0.0, 0.0))
         .padding(Thickness::new(8.0, 8.0, 8.0, 8.0))
         .horizontal_alignment(HorizontalAlignment::Center)
@@ -1455,8 +1692,13 @@ pub fn build_search_suggestions(model: SearchSuggestionsPopoverModel) -> View {
         .into()
 }
 
-fn wrap_popover_card(rows: Vec<View>, align: HorizontalAlignment, anim_progress: f64) -> View {
-    wrap_popover_card_with_width(rows, align, 356.0, anim_progress)
+fn wrap_popover_card(
+    rows: Vec<View>,
+    align: HorizontalAlignment,
+    anim_progress: f64,
+    is_light: bool,
+) -> View {
+    wrap_popover_card_with_width(rows, align, 356.0, anim_progress, is_light)
 }
 
 fn wrap_popover_card_with_width(
@@ -1464,7 +1706,9 @@ fn wrap_popover_card_with_width(
     align: HorizontalAlignment,
     width: f64,
     anim_progress: f64,
+    is_light: bool,
 ) -> View {
+    let pal = PopoverPalette::for_theme(is_light);
     let anim = anim_progress.clamp(0.0, 1.0);
     let top_margin = 12.0 + (1.0 - anim) * 10.0;
     let keyed: Vec<(Key, View)> = rows
@@ -1486,9 +1730,9 @@ fn wrap_popover_card_with_width(
         .width(width)
         .opacity(anim)
         .corner_radius(CornerRadius::uniform(14.0))
-        .background(Brush::from(Color::argb(0xF0, 0x22, 0x22, 0x27)))
+        .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x36, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(pal.card_border))
         .margin(Thickness::new(12.0, top_margin, 12.0, 12.0))
         .padding(Thickness::uniform(16.0))
         .horizontal_alignment(align)
@@ -1505,6 +1749,7 @@ fn zero_padding_overrides() -> ResourceOverrides {
 }
 
 fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
+    let sub_color = Color::rgb(0x8E, 0x8E, 0x93);
     let title_block: View = if subtitle.is_empty() {
         TextBlock::new()
             .text(title)
@@ -1524,7 +1769,7 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
                 TextBlock::new()
                     .text(subtitle)
                     .font_size(11.0)
-                    .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                    .foreground(Brush::from(sub_color))
                     .text_wrapping(TextWrapping::Wrap),
             ))
             .into()
@@ -1567,7 +1812,7 @@ fn stat_row(label: &str, detail: &str, value: u64) -> View {
                         TextBlock::new()
                             .text(detail)
                             .font_size(10.0)
-                            .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF))),
+                            .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93))),
                     )),
                     TextBlock::new()
                         .text(value.to_string())

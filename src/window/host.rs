@@ -1875,3 +1875,226 @@ pub fn reveal_in_file_explorer(file_path: &str) {
     let arg = format!("/select,{trimmed}");
     let _ = std::process::Command::new("explorer").arg(arg).spawn();
 }
+
+/// Returns `true` when Windows is currently set to Light mode for apps
+/// (`HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme == 1`).
+pub fn system_prefers_light_theme() -> bool {
+    #[cfg(not(windows))]
+    {
+        false
+    }
+    #[cfg(windows)]
+    {
+        const HKEY_CURRENT_USER: isize = -0x7FFF_FFFF_isize; // 0x80000001
+        const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn RegGetValueW(
+                hkey: isize,
+                subkey: *const u16,
+                value: *const u16,
+                flags: u32,
+                ty: *mut u32,
+                data: *mut core::ffi::c_void,
+                data_len: *mut u32,
+            ) -> i32;
+        }
+
+        let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let val_name: Vec<u16> = "AppsUseLightTheme"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut dword: u32 = 0;
+        let mut size: u32 = std::mem::size_of::<u32>() as u32;
+        // SAFETY: valid NUL-terminated UTF-16 strings and properly sized output buffer.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                val_name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                core::ptr::null_mut(),
+                (&mut dword as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        status == 0 && dword != 0
+    }
+}
+
+/// Switches a top-level Win32 window's DWM titlebar between dark and light chrome
+/// using `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20).
+pub fn set_window_dark_titlebar(window: NativeWindow, dark: bool) {
+    #[cfg(not(windows))]
+    {
+        let _ = (window, dark);
+    }
+    #[cfg(windows)]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: *mut core::ffi::c_void,
+                attr: u32,
+                val: *const core::ffi::c_void,
+                size: u32,
+            ) -> i32;
+        }
+        let val: i32 = i32::from(dark);
+        // SAFETY: valid HWND and 4-byte BOOL attribute payload.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                window.raw(),
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&val as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
+/// Finds an already-open top-level window belonging to this process whose title
+/// contains `required_title`, restores it if minimized, and brings it to front.
+/// Updates DWM immersive dark titlebar for any top-level window in this
+/// process whose title contains `required_title`.
+pub fn set_titlebar_dark_by_title(required_title: &str, dark: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(win) = find_window_by_title(required_title) {
+            set_window_dark_titlebar(win, dark);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (required_title, dark);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn find_window_by_title(required_title: &str) -> Option<NativeWindow> {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(*mut c_void, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
+        fn GetWindowTextW(hwnd: *mut c_void, lp_string: *mut u16, n_max_count: i32) -> i32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+    }
+
+    struct Search<'a> {
+        pid: u32,
+        needle: &'a str,
+        found: Option<NativeWindow>,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: *mut c_void, l_param: isize) -> i32 {
+        let state = unsafe { &mut *(l_param as *mut Search<'_>) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != state.pid || unsafe { IsWindowVisible(hwnd) } == 0 {
+            return 1;
+        }
+        let mut buf = [0u16; 256];
+        let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if len > 0 {
+            let title = String::from_utf16_lossy(&buf[..len as usize]);
+            if title.contains(state.needle) {
+                state.found = Some(NativeWindow(hwnd as isize));
+                return 0;
+            }
+        }
+        1
+    }
+
+    let mut state = Search {
+        pid: std::process::id(),
+        needle: required_title,
+        found: None,
+    };
+    unsafe {
+        EnumWindows(enum_proc, (&mut state as *mut Search<'_>) as isize);
+    }
+    state.found
+}
+
+pub fn focus_window_by_title(required_title: &str) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = required_title;
+        false
+    }
+    #[cfg(windows)]
+    {
+        const SW_RESTORE: i32 = 9;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn IsIconic(hwnd: *mut core::ffi::c_void) -> i32;
+            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+            fn BringWindowToTop(hwnd: *mut core::ffi::c_void) -> i32;
+        }
+
+        struct FindCtx<'a> {
+            pid: u32,
+            needle: &'a str,
+            found: *mut core::ffi::c_void,
+        }
+
+        unsafe extern "system" fn enum_proc(hwnd: *mut core::ffi::c_void, lparam: isize) -> i32 {
+            // SAFETY: lparam points to FindCtx on caller's stack for duration of EnumWindows.
+            let ctx = unsafe { &mut *(lparam as *mut FindCtx<'_>) };
+            let mut win_pid: u32 = 0;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, &mut win_pid);
+            }
+            if win_pid != ctx.pid {
+                return 1;
+            }
+            if unsafe { IsWindowVisible(hwnd) } == 0 {
+                return 1;
+            }
+            let mut buf = [0u16; 256];
+            let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+            if len > 0 {
+                let title = String::from_utf16_lossy(&buf[..len as usize]);
+                if title.contains(ctx.needle) {
+                    ctx.found = hwnd;
+                    return 0;
+                }
+            }
+            1
+        }
+
+        let mut ctx = FindCtx {
+            pid: unsafe { GetCurrentProcessId() },
+            needle: required_title,
+            found: core::ptr::null_mut(),
+        };
+        unsafe {
+            EnumWindows(enum_proc, (&mut ctx as *mut FindCtx<'_>) as isize);
+        }
+        if ctx.found.is_null() {
+            return false;
+        }
+        unsafe {
+            if IsIconic(ctx.found) != 0 {
+                ShowWindow(ctx.found, SW_RESTORE);
+            }
+            let _ = BringWindowToTop(ctx.found);
+            let _ = SetForegroundWindow(ctx.found);
+        }
+        true
+    }
+}

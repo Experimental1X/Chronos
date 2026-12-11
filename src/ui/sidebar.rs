@@ -52,6 +52,7 @@ pub struct SidebarModel {
     pub visible: bool,
     pub anim_progress: f64,
     pub is_private: bool,
+    pub is_light: bool,
     pub vertical_tabs_mode: bool,
     pub glass_tint: f64,
     pub vault_unlocked: bool,
@@ -73,6 +74,18 @@ pub fn build(model: SidebarModel) -> View {
         return View::empty();
     }
 
+    let light = model.is_light && !model.is_private;
+    let primary_fg = if light {
+        Color::rgb(0x1D, 0x1D, 0x1F)
+    } else {
+        Color::rgb(0xF5, 0xF5, 0xF7)
+    };
+    let secondary_fg = if light {
+        Color::rgb(0x6E, 0x6E, 0x73)
+    } else {
+        Color::argb(0xA4, 0xFF, 0xFF, 0xFF)
+    };
+
     let header_title = if model.is_private {
         "Chronos Navi Private"
     } else {
@@ -87,6 +100,7 @@ pub fn build(model: SidebarModel) -> View {
                 .text(header_title)
                 .font_size(14.0)
                 .font_weight(FontWeight::SEMI_BOLD)
+                .foreground(Brush::from(primary_fg))
                 .vertical_alignment(VerticalAlignment::Center)
                 .grid_column(0),
             Button::new()
@@ -106,13 +120,20 @@ pub fn build(model: SidebarModel) -> View {
 
     let mut rows: Vec<View> = vec![
         header_row,
-        sidebar_action_button("New Private Window", model.on_new_private_window),
-        sidebar_action_button("Save Tab to Group", model.on_create_group),
-        section_header(if model.vertical_tabs_mode {
-            "Vertical Tabs"
-        } else {
-            "Open Tabs"
-        }),
+        sidebar_action_button(
+            "New Private Window",
+            primary_fg,
+            model.on_new_private_window,
+        ),
+        sidebar_action_button("Save Tab to Group", primary_fg, model.on_create_group),
+        section_header(
+            if model.vertical_tabs_mode {
+                "Vertical Tabs"
+            } else {
+                "Open Tabs"
+            },
+            secondary_fg,
+        ),
     ];
 
     for tab in model.tabs {
@@ -121,12 +142,24 @@ pub fn build(model: SidebarModel) -> View {
         } else {
             tab.title
         };
-        let bg = if tab.is_active {
+        let bg = if light {
+            if tab.is_active {
+                Color::rgb(0xFF, 0xFF, 0xFF)
+            } else {
+                Color::argb(0x66, 0xFF, 0xFF, 0xFF)
+            }
+        } else if tab.is_active {
             Color::argb(0x34, 0xFF, 0xFF, 0xFF)
         } else {
             Color::argb(0x0C, 0xFF, 0xFF, 0xFF)
         };
-        let border = if tab.is_active {
+        let border = if light {
+            if tab.is_active {
+                Color::rgb(0xD2, 0xD2, 0xD7)
+            } else {
+                Color::argb(0x00, 0x00, 0x00, 0x00)
+            }
+        } else if tab.is_active {
             Color::argb(0x3A, 0xFF, 0xFF, 0xFF)
         } else {
             Color::argb(0x00, 0x00, 0x00, 0x00)
@@ -168,6 +201,7 @@ pub fn build(model: SidebarModel) -> View {
                         TextBlock::new()
                             .text(label)
                             .font_size(12.0)
+                            .foreground(Brush::from(primary_fg))
                             .max_lines(1)
                             .text_trimming(TextTrimming::CharacterEllipsis)
                             .vertical_alignment(VerticalAlignment::Center),
@@ -203,28 +237,30 @@ pub fn build(model: SidebarModel) -> View {
     }
 
     if !model.groups.is_empty() {
-        rows.push(section_header("Tab Groups"));
+        rows.push(section_header("Tab Groups", secondary_fg));
         for group in model.groups {
             let (r, g, b) = group.rgb;
             let arrow = if group.collapsed { "▸" } else { "▾" };
             rows.push(sidebar_item_with_dot(
                 &format!("{arrow} {}", group.name),
                 Color::rgb(r, g, b),
+                primary_fg,
                 group.on_toggle,
             ));
         }
     }
 
-    rows.push(section_header("Bookmarks & Reading List"));
+    rows.push(section_header("Bookmarks & Reading List", secondary_fg));
     for fav in model.favorites {
         rows.push(sidebar_bookmark_button(
             fav.title,
             fav.favicon_path.as_deref(),
+            primary_fg,
             fav.on_open,
         ));
     }
 
-    rows.push(section_header("Privacy & Vault"));
+    rows.push(section_header("Privacy & Vault", secondary_fg));
     rows.push(
         TextBlock::new()
             .text(format!(
@@ -237,7 +273,7 @@ pub fn build(model: SidebarModel) -> View {
                 }
             ))
             .font_size(11.0)
-            .foreground(Brush::from(Color::argb(0xBB, 0xFF, 0xFF, 0xFF)))
+            .foreground(Brush::from(secondary_fg))
             .into(),
     );
 
@@ -257,9 +293,14 @@ pub fn build(model: SidebarModel) -> View {
                 .content(StackPanel::new().spacing(5.0).keyed_children(keyed)),
         );
 
+    let footer_border = if light {
+        Color::rgb(0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+    };
     let settings_footer = Border::new()
         .border_thickness(Thickness::new(0.0, 1.0, 0.0, 0.0))
-        .border_brush(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(footer_border))
         .padding(Thickness::new(10.0, 8.0, 10.0, 10.0))
         .grid_row(1)
         .content(
@@ -283,12 +324,13 @@ pub fn build(model: SidebarModel) -> View {
                                 .text("Navi Settings")
                                 .font_size(12.0)
                                 .font_weight(FontWeight::SEMI_BOLD)
+                                .foreground(Brush::from(primary_fg))
                                 .vertical_alignment(VerticalAlignment::Center)
                                 .grid_column(1),
                             TextBlock::new()
                                 .text("Ctrl+,")
                                 .font_size(11.0)
-                                .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                                .foreground(Brush::from(secondary_fg))
                                 .vertical_alignment(VerticalAlignment::Center)
                                 .grid_column(2),
                         )),
@@ -304,8 +346,16 @@ pub fn build(model: SidebarModel) -> View {
     let alpha = (88.0 + tint * 156.0).round().clamp(64.0, 244.0) as u8;
     let sidebar_bg = if model.is_private {
         Color::argb(alpha, 0x1E, 0x15, 0x2E)
+    } else if light {
+        let light_alpha = (206.0 + tint * 44.0).round().clamp(192.0, 250.0) as u8;
+        Color::argb(light_alpha, 0xEC, 0xEC, 0xEF)
     } else {
         Color::argb(alpha, 0x16, 0x18, 0x1D)
+    };
+    let sidebar_border = if light {
+        Color::rgb(0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     };
 
     let animated_width = (SIDEBAR_WIDTH_DIPS * anim).max(1.0);
@@ -316,7 +366,7 @@ pub fn build(model: SidebarModel) -> View {
         .vertical_alignment(VerticalAlignment::Stretch)
         .background(Brush::from(sidebar_bg))
         .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
-        .border_brush(Brush::from(Color::argb(0x2E, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(sidebar_border))
         .grid_row(0)
         .grid_row_span(3)
         .grid_column(0)
@@ -333,17 +383,17 @@ fn vector_icon(data: &str) -> PathIcon {
         .vertical_alignment(VerticalAlignment::Center)
 }
 
-fn section_header(text: &str) -> View {
+fn section_header(text: &str, fg: Color) -> View {
     TextBlock::new()
         .text(text)
         .font_size(11.0)
         .font_weight(FontWeight::SEMI_BOLD)
-        .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+        .foreground(Brush::from(fg))
         .margin(Thickness::new(2.0, 8.0, 0.0, 2.0))
         .into()
 }
 
-fn sidebar_action_button(label: &str, on_click: Callback<()>) -> View {
+fn sidebar_action_button(label: &str, fg: Color, on_click: Callback<()>) -> View {
     Button::new()
         .height(28.0)
         .horizontal_alignment(HorizontalAlignment::Stretch)
@@ -354,6 +404,7 @@ fn sidebar_action_button(label: &str, on_click: Callback<()>) -> View {
             TextBlock::new()
                 .text(label)
                 .font_size(12.0)
+                .foreground(Brush::from(fg))
                 .margin(Thickness::new(4.0, 0.0, 4.0, 0.0)),
         )
         .into()
@@ -362,6 +413,7 @@ fn sidebar_action_button(label: &str, on_click: Callback<()>) -> View {
 fn sidebar_bookmark_button(
     label: &str,
     favicon_path: Option<&std::path::Path>,
+    fg: Color,
     on_click: Callback<()>,
 ) -> View {
     let leading: View = if let Some(path) = favicon_path
@@ -388,6 +440,7 @@ fn sidebar_bookmark_button(
                     TextBlock::new()
                         .text(label)
                         .font_size(12.0)
+                        .foreground(Brush::from(fg))
                         .max_lines(1)
                         .text_trimming(TextTrimming::CharacterEllipsis),
                 )),
@@ -395,7 +448,7 @@ fn sidebar_bookmark_button(
         .into()
 }
 
-fn sidebar_item_with_dot(label: &str, color: Color, on_click: Callback<()>) -> View {
+fn sidebar_item_with_dot(label: &str, color: Color, fg: Color, on_click: Callback<()>) -> View {
     Button::new()
         .height(26.0)
         .horizontal_alignment(HorizontalAlignment::Stretch)
@@ -414,7 +467,10 @@ fn sidebar_item_with_dot(label: &str, color: Color, on_click: Callback<()>) -> V
                         .height(8.0)
                         .corner_radius(CornerRadius::uniform(4.0))
                         .background(Brush::from(color)),
-                    TextBlock::new().text(label).font_size(12.0),
+                    TextBlock::new()
+                        .text(label)
+                        .font_size(12.0)
+                        .foreground(Brush::from(fg)),
                 )),
         )
         .into()

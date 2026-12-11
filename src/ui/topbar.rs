@@ -89,6 +89,7 @@ pub struct CompactTabEntry {
     pub split_badge: Option<&'static str>,
     pub group_rgb: Option<(u8, u8, u8)>,
     pub favicon_path: Option<std::path::PathBuf>,
+    pub width_factor: f64,
     pub on_select: Callback<()>,
     pub on_close: Callback<()>,
 }
@@ -122,6 +123,8 @@ pub struct TopBarModel {
     pub downloads_active: bool,
     pub downloads_progress: f64,
     pub downloads_bounce: f64,
+    pub is_light: bool,
+    pub nav_press_pulse: (u8, f64),
 }
 
 /// Interactive callbacks bound into the Chronos Navi toolbar.
@@ -228,8 +231,13 @@ pub fn compute_drag_layout(
 
 /// Builds the live, interactive Liquid Glass top bar for Compact or Separate mode.
 pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> View {
+    let light = model.is_light && !model.is_private;
+    let (pulse_kind, pulse_amt) = model.nav_press_pulse;
+    let back_pulse = if pulse_kind == 1 { pulse_amt } else { 0.0 };
+    let fwd_pulse = if pulse_kind == 2 { pulse_amt } else { 0.0 };
+
     let mut left_items: Vec<View> = Vec::new();
-    left_items.push(brand_badge(model.is_private));
+    left_items.push(brand_badge(model.is_private, light));
     if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
         left_items.push(accent_path_button(
             ICON_SIDEBAR,
@@ -240,24 +248,27 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             callbacks.on_sidebar,
         ));
     }
-    left_items.push(path_button(
+    left_items.push(pulsed_path_button(
         ICON_BACK,
         TOOLBAR_BTN_W,
         TOOLBAR_BTN_H,
         model.can_go_back,
+        back_pulse,
         callbacks.on_back,
     ));
-    left_items.push(path_button(
+    left_items.push(pulsed_path_button(
         ICON_FORWARD,
         TOOLBAR_BTN_W,
         TOOLBAR_BTN_H,
         model.can_go_forward,
+        fwd_pulse,
         callbacks.on_forward,
     ));
     if model.toolbar.is_visible(ToolbarItemId::PrivacyShield) {
         left_items.push(privacy_shield_button(
             model.blocked_site_count,
             model.active_popover == PopoverKind::PrivacyReport,
+            light,
             callbacks.on_privacy_shield,
         ));
     }
@@ -294,6 +305,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             callbacks.on_new_tab,
             model.show_color_in_compact_tab_bar,
             model.always_show_website_titles,
+            light,
         );
         Grid::new()
             .columns([GridLength::Auto, GridLength::Star(1.0)])
@@ -326,6 +338,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             model.downloads_progress,
             model.downloads_bounce,
             model.active_popover == PopoverKind::Downloads,
+            light,
             callbacks.on_downloads,
         ));
     }
@@ -398,11 +411,16 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         callbacks.on_menu,
     ));
 
+    let divider_color = if light {
+        Color::argb(0xCC, 0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x28, 0xFF, 0xFF, 0xFF)
+    };
     let divider: View = Border::new()
         .width(1.0)
         .height(16.0)
         .margin(Thickness::new(4.0, 0.0, 4.0, 0.0))
-        .background(Brush::from(Color::argb(0x28, 0xFF, 0xFF, 0xFF)))
+        .background(Brush::from(divider_color))
         .vertical_alignment(VerticalAlignment::Center)
         .into();
     right_items.push(divider);
@@ -441,8 +459,16 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let alpha = (68.0 + tint * 182.0).round().clamp(48.0, 234.0) as u8;
     let bar_bg = if model.is_private {
         Brush::from(Color::argb(alpha, 0x24, 0x1A, 0x36))
+    } else if light {
+        let light_alpha = (196.0 + tint * 52.0).round().clamp(180.0, 248.0) as u8;
+        Brush::from(Color::argb(light_alpha, 0xF5, 0xF5, 0xF7))
     } else {
         Brush::from(Color::argb(alpha, 0x1C, 0x1E, 0x24))
+    };
+    let bar_border = if light {
+        Color::argb(0xEE, 0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     };
 
     let bar_grid = Grid::new()
@@ -454,7 +480,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .height(bar_height)
         .background(bar_bg)
         .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
-        .border_brush(Brush::from(Color::argb(0x2E, 0xFF, 0xFF, 0xFF)))
+        .border_brush(Brush::from(bar_border))
         .grid_row(0)
         .grid_column(1)
         .content(bar_grid)
@@ -513,6 +539,12 @@ fn build_address_pill(
         .grid_column(0)
         .keyed_children(leading_items);
 
+    let light = model.is_light && !model.is_private;
+    let primary_fg = if light {
+        Color::rgb(0x1D, 0x1D, 0x1F)
+    } else {
+        Color::rgb(0xF5, 0xF5, 0xF7)
+    };
     let address_center: View =
         if !model.show_full_url && !model.address_editing && model.has_active_url {
             Button::new()
@@ -530,6 +562,7 @@ fn build_address_pill(
                     TextBlock::new()
                         .text(model.url.clone())
                         .font_size(13.0)
+                        .foreground(Brush::from(primary_fg))
                         .max_lines(1)
                         .text_trimming(TextTrimming::CharacterEllipsis)
                         .margin(Thickness::new(4.0, 0.0, 4.0, 0.0))
@@ -554,13 +587,23 @@ fn build_address_pill(
         model.active_popover == PopoverKind::PageMenu || model.reader_active,
         on_page_menu,
     );
-    let reload_button: View = compact_button(34.0, 28.0, true, on_reload)
-        .content(vector_icon(if model.is_loading {
+    let reload_pulse = if model.nav_press_pulse.0 == 3 {
+        model.nav_press_pulse.1
+    } else {
+        0.0
+    };
+    let reload_button = pulsed_path_button(
+        if model.is_loading {
             ICON_CLOSE
         } else {
             ICON_RELOAD
-        }))
-        .into();
+        },
+        34.0,
+        28.0,
+        true,
+        reload_pulse,
+        on_reload,
+    );
 
     let trailing = StackPanel::new()
         .orientation(Orientation::Horizontal)
@@ -581,11 +624,15 @@ fn build_address_pill(
 
     let pill_bg = if model.is_private {
         Color::argb(0x34, 0x5E, 0x45, 0x90)
+    } else if light {
+        Color::rgb(0xFF, 0xFF, 0xFF)
     } else {
         Color::argb(0x22, 0xFF, 0xFF, 0xFF)
     };
     let pill_border = if model.is_private {
         Color::argb(0x66, 0xA8, 0x82, 0xFF)
+    } else if light {
+        Color::rgb(0xD2, 0xD2, 0xD7)
     } else {
         Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     };
@@ -608,6 +655,7 @@ fn build_compact_strip(
     on_new_tab: Callback<()>,
     show_color: bool,
     always_show_titles: bool,
+    light: bool,
 ) -> View {
     let mut children: Vec<(Key, View)> = Vec::new();
     let address_wrap: View = Border::new()
@@ -652,14 +700,22 @@ fn build_compact_strip(
         } else {
             String::new()
         };
+        let wf = tab.width_factor.clamp(0.05, 1.0);
+        let tab_fg = if light {
+            Color::rgb(0x1D, 0x1D, 0x1F)
+        } else {
+            Color::rgb(0xF5, 0xF5, 0xF7)
+        };
         let label = TextBlock::new()
             .text(title_text)
             .font_size(11.5)
+            .foreground(Brush::from(tab_fg))
             .max_lines(1)
             .text_trimming(TextTrimming::CharacterEllipsis)
             .vertical_alignment(VerticalAlignment::Center);
 
-        let select_btn = compact_button(104.0, 28.0, true, tab.on_select)
+        let select_w = (104.0 * wf).max(8.0);
+        let select_btn = compact_button(select_w, 28.0, true, tab.on_select)
             .horizontal_content_alignment(HorizontalAlignment::Left)
             .content(
                 StackPanel::new()
@@ -672,14 +728,22 @@ fn build_compact_strip(
         let close_btn =
             compact_button(36.0, 26.0, true, tab.on_close).content(vector_icon(ICON_SMALL_CLOSE));
 
-        let (pill_bg, pill_border) = (
-            Color::argb(0x18, 0xFF, 0xFF, 0xFF),
-            Color::argb(0x2A, 0xFF, 0xFF, 0xFF),
-        );
+        let (pill_bg, pill_border) = if light {
+            (
+                Color::argb(0xCC, 0xE5, 0xE5, 0xEA),
+                Color::argb(0xCC, 0xD2, 0xD2, 0xD7),
+            )
+        } else {
+            (
+                Color::argb(0x18, 0xFF, 0xFF, 0xFF),
+                Color::argb(0x2A, 0xFF, 0xFF, 0xFF),
+            )
+        };
 
         let pill = Border::new()
-            .width(COMPACT_TAB_PILL_W)
+            .width((COMPACT_TAB_PILL_W * wf).max(10.0))
             .height(32.0)
+            .opacity(wf)
             .corner_radius(CornerRadius::uniform(8.0))
             .background(Brush::from(pill_bg))
             .border_thickness(Thickness::uniform(1.0))
@@ -728,7 +792,12 @@ fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
     }
 }
 
-fn privacy_shield_button(blocked: u64, active: bool, on_click: Callback<()>) -> View {
+fn privacy_shield_button(blocked: u64, active: bool, light: bool, on_click: Callback<()>) -> View {
+    let fg = if light {
+        Color::rgb(0x1D, 0x1D, 0x1F)
+    } else {
+        Color::rgb(0xF5, 0xF5, 0xF7)
+    };
     let inner: View = if blocked > 0 {
         StackPanel::new()
             .orientation(Orientation::Horizontal)
@@ -740,6 +809,7 @@ fn privacy_shield_button(blocked: u64, active: bool, on_click: Callback<()>) -> 
                     .text(blocked.to_string())
                     .font_size(11.0)
                     .font_weight(FontWeight::SEMI_BOLD)
+                    .foreground(Brush::from(fg))
                     .vertical_alignment(VerticalAlignment::Center),
             ))
             .into()
@@ -763,16 +833,25 @@ fn drag_spacer(col: i32) -> View {
         .into()
 }
 
-fn brand_badge(is_private: bool) -> View {
+fn brand_badge(is_private: bool, light: bool) -> View {
     let bg = if is_private {
         Color::argb(0x36, 0x8E, 0x62, 0xFF)
+    } else if light {
+        Color::rgb(0xFF, 0xFF, 0xFF)
     } else {
         Color::argb(0x1C, 0xFF, 0xFF, 0xFF)
     };
     let border = if is_private {
         Color::argb(0x66, 0xB8, 0x96, 0xFF)
+    } else if light {
+        Color::rgb(0xD2, 0xD2, 0xD7)
     } else {
         Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+    };
+    let fg = if light {
+        Color::rgb(0x1D, 0x1D, 0x1F)
+    } else {
+        Color::rgb(0xF5, 0xF5, 0xF7)
     };
     Border::new()
         .width(BRAND_BADGE_W)
@@ -788,6 +867,7 @@ fn brand_badge(is_private: bool) -> View {
                 .text("Chronos Navi")
                 .font_size(11.5)
                 .font_weight(FontWeight::SEMI_BOLD)
+                .foreground(Brush::from(fg))
                 .horizontal_alignment(HorizontalAlignment::Center)
                 .vertical_alignment(VerticalAlignment::Center),
         )
@@ -831,6 +911,30 @@ fn compact_button(width: f64, height: f64, enabled: bool, on_click: Callback<()>
 fn path_button(data: &str, width: f64, height: f64, enabled: bool, on_click: Callback<()>) -> View {
     compact_button(width, height, enabled, on_click)
         .content(vector_icon(data))
+        .into()
+}
+
+fn pulsed_path_button(
+    data: &str,
+    width: f64,
+    height: f64,
+    enabled: bool,
+    pulse: f64,
+    on_click: Callback<()>,
+) -> View {
+    let p = pulse.clamp(0.0, 1.0);
+    let btn: View = compact_button(width, height, enabled, on_click)
+        .content(vector_icon(data))
+        .into();
+    if p <= 0.01 {
+        return btn;
+    }
+    let press_y = (p * 1.6).min(2.0);
+    Border::new()
+        .opacity(1.0 - p * 0.22)
+        .margin(Thickness::new(0.0, press_y, 0.0, 0.0))
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(btn)
         .into()
 }
 
@@ -931,16 +1035,24 @@ fn downloads_progress_button(
     progress: f64,
     bounce: f64,
     popover_open: bool,
+    light: bool,
     on_click: Callback<()>,
 ) -> View {
     let pct = progress.clamp(0.0, 1.0);
     let ring_alpha = if is_active { 0xFF } else { 0x66 };
     let ring_color = if is_active || popover_open {
         Color::argb(ring_alpha, 0x0A, 0x84, 0xFF)
+    } else if light {
+        Color::rgb(0xD2, 0xD2, 0xD7)
     } else {
         Color::argb(0x66, 0xFF, 0xFF, 0xFF)
     };
 
+    let track_bg = if light {
+        Color::argb(0x44, 0x6E, 0x6E, 0x73)
+    } else {
+        Color::argb(0x38, 0xFF, 0xFF, 0xFF)
+    };
     let progress_bar_w = (22.0 * pct).clamp(2.0, 22.0);
     let inner: View = if is_active {
         StackPanel::new()
@@ -958,7 +1070,7 @@ fn downloads_progress_button(
                     .width(22.0)
                     .height(3.0)
                     .corner_radius(CornerRadius::uniform(1.5))
-                    .background(Brush::from(Color::argb(0x38, 0xFF, 0xFF, 0xFF)))
+                    .background(Brush::from(track_bg))
                     .horizontal_alignment(HorizontalAlignment::Center)
                     .content(
                         Border::new()
@@ -980,6 +1092,8 @@ fn downloads_progress_button(
         Color::argb(0x3A, 0x0A, 0x84, 0xFF)
     } else if is_active {
         Color::argb(0x22, 0x0A, 0x84, 0xFF)
+    } else if light {
+        Color::rgb(0xFF, 0xFF, 0xFF)
     } else {
         Color::argb(0x14, 0xFF, 0xFF, 0xFF)
     };

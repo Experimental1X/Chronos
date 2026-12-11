@@ -167,6 +167,11 @@ impl CefController {
         self.inner.control_download(id, action);
     }
 
+    /// Propagates the active Light/Dark `prefers-color-scheme` to all open web tabs.
+    pub fn set_color_scheme(&self, scheme: &'static str) {
+        self.inner.set_color_scheme(scheme);
+    }
+
     /// Toggles Safari-style Reader Mode typography overlay on `tab_id`.
     pub fn set_reader_mode(&self, tab_id: TabId, enable: bool) {
         self.inner.execute_script(
@@ -575,6 +580,7 @@ mod imp {
         download_dir: Mutex<String>,
         download_callbacks: Mutex<HashMap<u32, DownloadItemCallback>>,
         download_paused: Mutex<HashMap<u32, bool>>,
+        color_scheme: Mutex<&'static str>,
     }
 
     impl CefShared {
@@ -595,6 +601,7 @@ mod imp {
                 download_dir: Mutex::new(crate::state::default_downloads_dir()),
                 download_callbacks: Mutex::new(HashMap::new()),
                 download_paused: Mutex::new(HashMap::new()),
+                color_scheme: Mutex::new("dark"),
             })
         }
 
@@ -955,6 +962,21 @@ mod imp {
             }
         }
 
+        pub(super) fn set_color_scheme(&self, scheme: &'static str) {
+            if let Ok(mut guard) = self.color_scheme.lock() {
+                *guard = scheme;
+            }
+            let js = build_color_scheme_sync_js(scheme);
+            let tab_ids: Vec<TabId> = self
+                .state
+                .lock()
+                .map(|g| g.browsers.keys().copied().collect())
+                .unwrap_or_default();
+            for tid in tab_ids {
+                self.execute_script(tid, &js);
+            }
+        }
+
         pub(super) fn control_download(self: &Arc<Self>, id: u32, action: DownloadControl) {
             if let Ok(mut paused) = self.download_paused.lock() {
                 match action {
@@ -1287,6 +1309,16 @@ mod imp {
                 can_go_back: ::std::os::raw::c_int,
                 can_go_forward: ::std::os::raw::c_int,
             ) {
+                if is_loading == 0 {
+                    let scheme = self
+                        .shared
+                        .color_scheme
+                        .lock()
+                        .map(|g| *g)
+                        .unwrap_or("dark");
+                    let js = build_color_scheme_sync_js(scheme);
+                    self.shared.execute_script(self.tab_id, &js);
+                }
                 self.shared.emit(
                     self.window_id,
                     EngineEvent::LoadingStateChanged {
@@ -1819,6 +1851,7 @@ mod imp {
         pub(super) fn show_dev_tools(&self, _tab_id: TabId) {}
         pub(super) fn set_download_dir(&self, _dir: &str) {}
         pub(super) fn control_download(&self, _id: u32, _action: DownloadControl) {}
+        pub(super) fn set_color_scheme(&self, _scheme: &'static str) {}
     }
 
     /// No-op when compiled without `engine-chromium`.
@@ -1865,4 +1898,81 @@ mod tests {
         let escaped = js_string_literal("a\"b\\c<script>\n");
         assert_eq!(escaped, "\"a\\\"b\\\\c\\u003cscript\\u003e\\n\"");
     }
+}
+
+fn build_color_scheme_sync_js(scheme: &str) -> String {
+    let is_light = scheme == "light";
+    let mode = if is_light { "light" } else { "dark" };
+    format!(
+        r#"(function() {{
+  try {{
+    var mode = '{mode}';
+    var isLight = {is_light};
+    if (document.documentElement) {{
+      document.documentElement.style.colorScheme = mode;
+      var host = (location && location.hostname) ? location.hostname.toLowerCase() : '';
+      if (host.indexOf('youtube.com') !== -1) {{
+        if (isLight) {{
+          document.documentElement.removeAttribute('dark');
+        }} else {{
+          document.documentElement.setAttribute('dark', '');
+        }}
+      }}
+      if (host.indexOf('github.com') !== -1) {{
+        document.documentElement.setAttribute('data-color-mode', mode);
+      }}
+    }}
+    var meta = document.querySelector('meta[name="color-scheme"]');
+    if (!meta && document.head) {{
+      meta = document.createElement('meta');
+      meta.setAttribute('name', 'color-scheme');
+      document.head.appendChild(meta);
+    }}
+    if (meta) {{ meta.setAttribute('content', mode); }}
+    if (!window.__chronosMatchMediaPatched && window.matchMedia) {{
+      window.__chronosMatchMediaPatched = true;
+      window.__chronosOrigMatchMedia = window.matchMedia.bind(window);
+      window.__chronosColorListeners = [];
+      window.matchMedia = function(q) {{
+        var res = window.__chronosOrigMatchMedia(q);
+        var lq = String(q || '').toLowerCase();
+        if (lq.indexOf('prefers-color-scheme') !== -1) {{
+          var wantDark = lq.indexOf('dark') !== -1;
+          var wantLight = lq.indexOf('light') !== -1;
+          var proxy = {{
+            media: q,
+            get matches() {{
+              var m = window.__chronosColorScheme || 'dark';
+              if (wantDark) return m === 'dark';
+              if (wantLight) return m === 'light';
+              return res.matches;
+            }},
+            onchange: null,
+            addEventListener: function(t, fn) {{
+              if (t === 'change' && typeof fn === 'function') window.__chronosColorListeners.push({{ fn: fn, proxy: proxy }});
+            }},
+            removeEventListener: function(t, fn) {{
+              window.__chronosColorListeners = window.__chronosColorListeners.filter(function(x) {{ return x.fn !== fn; }});
+            }},
+            addListener: function(fn) {{
+              if (typeof fn === 'function') window.__chronosColorListeners.push({{ fn: fn, proxy: proxy }});
+            }},
+            removeListener: function(fn) {{
+              window.__chronosColorListeners = window.__chronosColorListeners.filter(function(x) {{ return x.fn !== fn; }});
+            }}
+          }};
+          return proxy;
+        }}
+        return res;
+      }};
+    }}
+    window.__chronosColorScheme = mode;
+    if (window.__chronosColorListeners) {{
+      window.__chronosColorListeners.forEach(function(entry) {{
+        try {{ entry.fn({{ matches: entry.proxy.matches, media: entry.proxy.media }}); }} catch (_) {{}}
+      }});
+    }}
+  }} catch (_) {{}}
+}})();"#
+    )
 }

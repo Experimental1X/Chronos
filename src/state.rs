@@ -141,6 +141,20 @@ impl ThemePreference {
         }
     }
 
+    /// Resolves whether this preference renders bright frosted Light Mode right now.
+    pub fn is_light(self) -> bool {
+        match self {
+            Self::Light => true,
+            Self::Dark => false,
+            Self::System => crate::window::host::system_prefers_light_theme(),
+        }
+    }
+
+    /// Web `prefers-color-scheme` value propagated to CEF pages.
+    pub fn web_color_scheme(self) -> &'static str {
+        if self.is_light() { "light" } else { "dark" }
+    }
+
     pub fn to_window_theme(self) -> windows_reactor::WindowTheme {
         match self {
             Self::System => windows_reactor::WindowTheme::System,
