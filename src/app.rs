@@ -2324,12 +2324,8 @@ impl Component for ChronosNaviApp {
                         let total_blocked = self.services.ledger.total_blocked();
                         let is_priv = self.tabs.is_private_window();
                         for tid in start_tabs {
-                            let url = engine_url_for(
-                                START_PAGE_TOKEN,
-                                total_blocked,
-                                is_priv,
-                                &cfg,
-                            );
+                            let url =
+                                engine_url_for(START_PAGE_TOKEN, total_blocked, is_priv, &cfg);
                             self.cef.navigate(tid, &url);
                         }
                     }
@@ -2492,7 +2488,7 @@ impl ChronosNaviApp {
                     .to_owned();
                 ui::popovers::build_privacy_report(ui::popovers::PrivacyPopoverModel {
                     anim_progress: self.popover_anim,
-                is_light: cfg.theme.is_light(),
+                    is_light: cfg.theme.is_light(),
                     site_host: host,
                     is_private: self.tabs.is_private_window(),
                     blocker_enabled: self.services.ledger.is_blocker_enabled(),
@@ -2510,7 +2506,7 @@ impl ChronosNaviApp {
                 let host = extract_clean_domain(active_url);
                 ui::popovers::build_page_menu(ui::popovers::PageMenuPopoverModel {
                     anim_progress: self.popover_anim,
-                is_light: cfg.theme.is_light(),
+                    is_light: cfg.theme.is_light(),
                     site_host: host,
                     reader_active: active_tab.is_some_and(|t| t.reader_active),
                     zoom_percent: active_tab.map_or(100, |t| t.zoom_percent),
@@ -2564,7 +2560,7 @@ impl ChronosNaviApp {
                     .unwrap_or(self.window_size.width);
                 ui::popovers::build_tab_overview(ui::popovers::TabOverviewPopoverModel {
                     anim_progress: self.popover_anim,
-                is_light: cfg.theme.is_light(),
+                    is_light: cfg.theme.is_light(),
                     tabs: cards,
                     total_tabs,
                     search_query: self.tab_overview_search.clone(),
@@ -2624,7 +2620,7 @@ impl ChronosNaviApp {
 
                 ui::popovers::build_vault_quick(ui::popovers::VaultPopoverModel {
                     anim_progress: self.popover_anim,
-                is_light: cfg.theme.is_light(),
+                    is_light: cfg.theme.is_light(),
                     status: self.services.vault.status(),
                     current_origin: if active_url == START_PAGE_TOKEN {
                         String::new()
@@ -2665,7 +2661,7 @@ impl ChronosNaviApp {
                 };
                 ui::popovers::build_share_handoff(ui::popovers::ShareHandoffPopoverModel {
                     anim_progress: self.popover_anim,
-                is_light: cfg.theme.is_light(),
+                    is_light: cfg.theme.is_light(),
                     title,
                     url: clean_url,
                     status_notice: self.share_notice.clone(),
@@ -2701,7 +2697,7 @@ impl ChronosNaviApp {
                 .collect();
                 ui::popovers::build_actions_customize(ui::popovers::ActionsPopoverModel {
                     anim_progress: self.popover_anim,
-                is_light: cfg.theme.is_light(),
+                    is_light: cfg.theme.is_light(),
                     engine_connected: any_connected,
                     tab_bar_mode: cfg.tab_bar_mode,
                     toolbar: cfg.toolbar,
@@ -2774,7 +2770,7 @@ impl ChronosNaviApp {
                     .collect();
                 ui::popovers::build_downloads_popover(ui::popovers::DownloadsPopoverModel {
                     anim_progress: self.popover_anim,
-                is_light: cfg.theme.is_light(),
+                    is_light: cfg.theme.is_light(),
                     items,
                     on_clear: context.message(Message::DownloadClearCompleted),
                     on_close: context.message(Message::DismissOverlay),
@@ -2799,7 +2795,7 @@ impl ChronosNaviApp {
                 ui::popovers::build_search_suggestions(
                     ui::popovers::SearchSuggestionsPopoverModel {
                         anim_progress: self.popover_anim,
-                is_light: cfg.theme.is_light(),
+                        is_light: cfg.theme.is_light(),
                         query: self.address_draft.clone(),
                         items,
                         on_close: context.message(Message::DismissOverlay),

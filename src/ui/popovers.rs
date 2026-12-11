@@ -472,7 +472,12 @@ pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
     }
 
     rows.push(action_btn("Clear Privacy Statistics", model.on_clear_stats));
-    wrap_popover_card(rows, HorizontalAlignment::Left, model.anim_progress, model.is_light)
+    wrap_popover_card(
+        rows,
+        HorizontalAlignment::Left,
+        model.anim_progress,
+        model.is_light,
+    )
 }
 
 pub fn build_vault_quick(model: VaultPopoverModel) -> View {
@@ -681,7 +686,12 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
         "Manage All Passwords in Navi Settings...",
         model.on_open_passwords_settings,
     ));
-    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress, model.is_light)
+    wrap_popover_card(
+        rows,
+        HorizontalAlignment::Right,
+        model.anim_progress,
+        model.is_light,
+    )
 }
 
 pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
@@ -1241,7 +1251,12 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
     }
 
     let _ = model.title;
-    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress, model.is_light)
+    wrap_popover_card(
+        rows,
+        HorizontalAlignment::Right,
+        model.anim_progress,
+        model.is_light,
+    )
 }
 
 /// Renders an offline QR code for `payload` using merged horizontal module runs inside a
@@ -1360,7 +1375,12 @@ pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
     }
     rows.push(action_btn("Reset Default Toolbar", model.on_reset_toolbar));
 
-    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress, model.is_light)
+    wrap_popover_card(
+        rows,
+        HorizontalAlignment::Right,
+        model.anim_progress,
+        model.is_light,
+    )
 }
 
 pub fn build_downloads_popover(model: DownloadsPopoverModel) -> View {
