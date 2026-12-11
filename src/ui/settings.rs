@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use windows_reactor::{
     Border, Brush, Button, ButtonStyle, ChildrenControl, Color, ComboBox, Component,
     ComponentContext, ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt,
-    GridLength, HorizontalAlignment, Key, LayoutControl, Orientation, PasswordBox,
+    GridLength, HorizontalAlignment, Image, Key, LayoutControl, Orientation, PasswordBox,
     PasswordRevealMode, ResourceOverrides, ResourceValue, ScrollBarVisibility, ScrollViewer,
     StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness, ToggleSwitch,
     VerticalAlignment, View, ViewContext, WindowBackdrop, WindowVisuals,
@@ -14,11 +14,11 @@ use windows_reactor::{
 
 use crate::engine::process;
 use crate::state::{
-    AppServices, AutoCloseTabs, AutoPlayPolicy, BrowserConfigData, CrossWindowCommand, DohProvider,
-    ExtensionEntry, MinimumFontSize, NewPageBehavior, NotifyInterval, NotifyWatcher, PageZoomLevel,
-    PopupPolicy, ProfileRecord, START_PAGE_TOKEN, SearchEngine, SettingsPane, SitePermissionPolicy,
-    StartupBehavior, TabOpenBehavior, ThemePreference, TranslationLanguage,
-    discover_extensions_in_dir,
+    AppServices, AutoCloseTabs, AutoPlayPolicy, BrowserConfigData, CrossWindowCommand,
+    DiscoveredExtension, DohProvider, ExtensionEntry, MinimumFontSize, NewPageBehavior,
+    NotifyInterval, NotifyWatcher, PageZoomLevel, PopupPolicy, ProfileRecord, START_PAGE_TOKEN,
+    SearchEngine, SettingsPane, SitePermissionPolicy, StartupBehavior, TabOpenBehavior,
+    ThemePreference, TranslationLanguage, discover_rich_extensions, uninstall_extension_path,
 };
 use crate::tabs::{TabBarMode, ToolbarItemId};
 use crate::vault::{VaultStatus, records::Credential};
@@ -91,6 +91,7 @@ pub enum SettingsMessage {
     SetLocationPermission(Option<usize>),
     ReloadExtensions,
     ToggleExtension(String, bool),
+    UninstallExtension(String, std::path::PathBuf),
     SwitchProfile(String),
     NewProfileNameDraft(String),
     CreateProfile,
@@ -173,7 +174,7 @@ pub struct SettingsWindow {
     alias_site_draft: String,
     custom_doh_draft: String,
     custom_proxy_draft: String,
-    discovered_extensions: Vec<String>,
+    discovered_extensions: Vec<DiscoveredExtension>,
     revealed_ids: Vec<i64>,
     status_message: Option<String>,
     native_window: Option<NativeWindow>,
@@ -190,7 +191,7 @@ impl Component for SettingsWindow {
             .settings_window_open
             .store(true, Ordering::Relaxed);
         let cfg = input.services.snapshot_config();
-        let discovered_extensions = discover_extensions_in_dir(&input.services.user_data_dir);
+        let discovered_extensions = discover_rich_extensions(&input.services.user_data_dir);
         Self {
             services: input.services.clone(),
             active_pane: input.initial_pane,
@@ -701,19 +702,38 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::SetLocationPermission(None) => {}
             SettingsMessage::ReloadExtensions => {
-                self.discovered_extensions =
-                    discover_extensions_in_dir(&self.services.user_data_dir);
+                self.discovered_extensions = discover_rich_extensions(&self.services.user_data_dir);
                 let count = self.discovered_extensions.len();
-                self.status_message = Some(format!("Scanned Extensions folder ({count} found)."));
+                self.status_message = Some(format!(
+                    "Scanned Chrome & local Extensions folders ({count} found)."
+                ));
             }
-            SettingsMessage::ToggleExtension(filename, enabled) => {
+            SettingsMessage::ToggleExtension(id, enabled) => {
                 self.services.update_config(|c| {
-                    if let Some(item) = c.extensions.iter_mut().find(|e| e.filename == filename) {
+                    if let Some(item) = c.extensions.iter_mut().find(|e| e.filename == id) {
                         item.enabled = enabled;
                     } else {
-                        c.extensions.push(ExtensionEntry { filename, enabled });
+                        c.extensions.push(ExtensionEntry {
+                            filename: id,
+                            enabled,
+                        });
                     }
                 });
+            }
+            SettingsMessage::UninstallExtension(id, path) => {
+                match uninstall_extension_path(&path) {
+                    Ok(()) => {
+                        self.services.update_config(|c| {
+                            c.extensions.retain(|e| e.filename != id);
+                        });
+                        self.discovered_extensions =
+                            discover_rich_extensions(&self.services.user_data_dir);
+                        self.status_message = Some(format!("Uninstalled extension '{id}'."));
+                    }
+                    Err(err) => {
+                        self.status_message = Some(format!("Could not uninstall: {err}"));
+                    }
+                }
             }
             SettingsMessage::SwitchProfile(id) => {
                 let target_dir = self.services.user_data_dir.join("Profiles").join(&id);
@@ -2456,11 +2476,10 @@ impl SettingsWindow {
     fn render_extensions(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let ext_dir = self.services.user_data_dir.join("Extensions");
         let mut list_rows: Vec<View> = vec![
-            section_title("Local Extensions & Filter Lists"),
+            section_title("Installed Chrome & Local Extensions"),
             TextBlock::new()
                 .text(format!(
-                    "Drop custom .js / .css user scripts or EasyList .txt files into:
-{}",
+                    "Displays Chromium/CEF extensions installed in your profile alongside unpacked folders, .crx packages, and custom .js / .css / .txt scripts in:\n{}",
                     ext_dir.display()
                 ))
                 .font_size(11.5)
@@ -2472,7 +2491,7 @@ impl SettingsWindow {
                 .on_click(context.message(SettingsMessage::ReloadExtensions))
                 .content(
                     TextBlock::new()
-                        .text("Reload Extensions Folder")
+                        .text("Refresh Installed Extensions")
                         .font_size(12.0),
                 )
                 .into(),
@@ -2481,25 +2500,110 @@ impl SettingsWindow {
         if self.discovered_extensions.is_empty() {
             list_rows.push(
                 TextBlock::new()
-                    .text("No local extensions or filter files found yet.")
+                    .text("No Chrome extensions or local scripts found yet.")
                     .font_size(12.0)
                     .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
                     .into(),
             );
         } else {
-            for name in &self.discovered_extensions {
+            for ext in &self.discovered_extensions {
                 let enabled = cfg
                     .extensions
                     .iter()
-                    .find(|e| &e.filename == name)
+                    .find(|e| e.filename == ext.id)
                     .is_none_or(|e| e.enabled);
-                let name_owned = name.clone();
-                list_rows.push(toggle_setting(
-                    name,
-                    enabled,
-                    context
-                        .callback(move |v| SettingsMessage::ToggleExtension(name_owned.clone(), v)),
-                ));
+                let ext_id_toggle = ext.id.clone();
+                let ext_id_del = ext.id.clone();
+                let ext_path_del = ext.path.clone();
+
+                let icon_view: View = if let Some(icon_path) = ext.icon_path.as_ref()
+                    && let Ok(img) = Image::new().source_file(icon_path)
+                {
+                    img.width(26.0).height(26.0).into()
+                } else {
+                    Border::new()
+                        .width(26.0)
+                        .height(26.0)
+                        .corner_radius(CornerRadius::uniform(7.0))
+                        .background(Brush::from(Color::argb(0x36, 0x30, 0xD1, 0x58)))
+                        .content(
+                            FontIcon::new()
+                                .glyph("\u{EA86}")
+                                .font_size(14.0)
+                                .horizontal_alignment(HorizontalAlignment::Center)
+                                .vertical_alignment(VerticalAlignment::Center),
+                        )
+                        .into()
+                };
+
+                let subtitle = if ext.version.is_empty() {
+                    ext.kind.clone()
+                } else {
+                    format!("{}  ·  v{}", ext.kind, ext.version)
+                };
+
+                let info = StackPanel::new()
+                    .spacing(2.0)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .grid_column(1)
+                    .children((
+                        TextBlock::new()
+                            .text(ext.name.clone())
+                            .font_size(12.5)
+                            .font_weight(FontWeight::SEMI_BOLD),
+                        TextBlock::new()
+                            .text(subtitle)
+                            .font_size(11.0)
+                            .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF))),
+                    ));
+
+                let toggle = ToggleSwitch::new()
+                    .is_on(enabled)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .grid_column(2)
+                    .on_toggled(context.callback(move |v| {
+                        SettingsMessage::ToggleExtension(ext_id_toggle.clone(), v)
+                    }));
+
+                let uninstall_btn = Button::new()
+                    .height(28.0)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .grid_column(3)
+                    .on_click(context.message(SettingsMessage::UninstallExtension(
+                        ext_id_del,
+                        ext_path_del,
+                    )))
+                    .content(TextBlock::new().text("Uninstall").font_size(11.0));
+
+                list_rows.push(
+                    Border::new()
+                        .corner_radius(CornerRadius::uniform(10.0))
+                        .background(Brush::from(Color::argb(0x16, 0xFF, 0xFF, 0xFF)))
+                        .border_thickness(Thickness::uniform(1.0))
+                        .border_brush(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+                        .padding(Thickness::new(12.0, 10.0, 12.0, 10.0))
+                        .content(
+                            Grid::new()
+                                .columns([
+                                    GridLength::Auto,
+                                    GridLength::Star(1.0),
+                                    GridLength::Auto,
+                                    GridLength::Auto,
+                                ])
+                                .column_spacing(12.0)
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .children((
+                                    Border::new()
+                                        .grid_column(0)
+                                        .vertical_alignment(VerticalAlignment::Center)
+                                        .content(icon_view),
+                                    info,
+                                    toggle,
+                                    uninstall_btn,
+                                )),
+                        )
+                        .into(),
+                );
             }
         }
 

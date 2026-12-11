@@ -4,7 +4,7 @@
 use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, Component,
     ContentControl, CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment,
-    Key, LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue,
+    Image, Key, LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue,
     ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextTrimming, Thickness,
     VerticalAlignment, View, ViewContext,
 };
@@ -23,6 +23,7 @@ const ICON_SMALL_CLOSE: &str = "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,
 const ICON_RELOAD: &str = "M 12.8,8 A 4.8,4.8 0 1 1 11.2,4.4 L 9.5,4.4 V 5.8 H 13.6 V 1.7 H 12.2 V 3.3 A 6.2,6.2 0 1 0 14.2,8 Z";
 const ICON_GLOBE: &str = "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
 const ICON_PRIVATE: &str = "M 8,1.6 L 13.4,3.8 V 7.8 C 13.4,11.2 11.1,13.7 8,14.6 C 4.9,13.7 2.6,11.2 2.6,7.8 V 3.8 Z M 8,3.1 L 4,4.7 V 7.8 C 4,10.4 5.7,12.4 8,13.2 C 10.3,12.4 12,10.4 12,7.8 V 4.7 Z";
+const ICON_SPLIT_MINI: &str = "M 2.5,3 H 6.8 A 1,1 0 0 1 7.8,4 V 12 A 1,1 0 0 1 6.8,13 H 2.5 A 1,1 0 0 1 1.5,12 V 4 A 1,1 0 0 1 2.5,3 Z M 2.8,4.3 V 11.7 H 6.5 V 4.3 Z M 9.2,3 H 13.5 A 1,1 0 0 1 14.5,4 V 12 A 1,1 0 0 1 13.5,13 H 9.2 A 1,1 0 0 1 8.2,12 V 4 A 1,1 0 0 1 9.2,3 Z M 9.5,4.3 V 11.7 H 13.2 V 4.3 Z";
 
 /// Visual representation of one Tab Group pill on the strip.
 #[derive(Debug, Clone)]
@@ -46,7 +47,9 @@ pub struct TabPillItem {
     pub is_private: bool,
     pub split_role: Option<&'static str>,
     pub group_rgb: Option<(u8, u8, u8)>,
+    pub favicon_path: Option<std::path::PathBuf>,
     pub on_select: Callback<()>,
+    pub on_open_in_split: Callback<()>,
     pub on_close: Callback<()>,
 }
 
@@ -235,7 +238,12 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
         ICON_GLOBE
     };
 
-    let leading: View = if let Some((r, g, b)) = tab.group_rgb {
+    let leading: View = if !tab.is_loading
+        && let Some(path) = tab.favicon_path.as_ref()
+        && let Ok(img) = Image::new().source_file(path)
+    {
+        img.width(14.0).height(14.0).into()
+    } else if let Some((r, g, b)) = tab.group_rgb {
         Border::new()
             .width(7.0)
             .height(7.0)
@@ -302,8 +310,16 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
                 .keyed_children(label_parts),
         );
 
+    let split_btn = zero_pad_button(22.0, 24.0, tab.on_open_in_split.clone()).content(
+        PathIcon::new()
+            .data(ICON_SPLIT_MINI)
+            .width(12.0)
+            .height(12.0)
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .vertical_alignment(VerticalAlignment::Center),
+    );
     let close_btn =
-        zero_pad_button(36.0, 26.0, tab.on_close.clone()).content(vector_icon(ICON_SMALL_CLOSE));
+        zero_pad_button(30.0, 26.0, tab.on_close.clone()).content(vector_icon(ICON_SMALL_CLOSE));
 
     let bg = if tab.is_active {
         Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
@@ -330,7 +346,7 @@ fn build_tab_pill(tab: &TabPillItem) -> View {
                 .orientation(Orientation::Horizontal)
                 .spacing(0.0)
                 .vertical_alignment(VerticalAlignment::Center)
-                .children((select_btn, close_btn)),
+                .children((select_btn, split_btn, close_btn)),
         )
         .into()
 }

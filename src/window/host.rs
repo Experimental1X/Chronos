@@ -1680,3 +1680,176 @@ pub fn capture_window_thumbnail_bmp(
         std::fs::write(out_path, &bmp).is_ok()
     }
 }
+
+#[link(name = "winhttp")]
+unsafe extern "system" {
+    fn WinHttpOpen(
+        psz_agent: *const u16,
+        dw_access_type: u32,
+        psz_proxy: *const u16,
+        psz_proxy_bypass: *const u16,
+        dw_flags: u32,
+    ) -> *mut core::ffi::c_void;
+    fn WinHttpSetTimeouts(
+        h_internet: *mut core::ffi::c_void,
+        n_resolve_timeout: i32,
+        n_connect_timeout: i32,
+        n_send_timeout: i32,
+        n_receive_timeout: i32,
+    ) -> i32;
+    fn WinHttpConnect(
+        h_session: *mut core::ffi::c_void,
+        pswz_server_name: *const u16,
+        n_server_port: u16,
+        dw_reserved: u32,
+    ) -> *mut core::ffi::c_void;
+    fn WinHttpOpenRequest(
+        h_connect: *mut core::ffi::c_void,
+        pwsz_verb: *const u16,
+        pwsz_object_name: *const u16,
+        pwsz_version: *const u16,
+        pwsz_referrer: *const u16,
+        ppwsz_accept_types: *const *const u16,
+        dw_flags: u32,
+    ) -> *mut core::ffi::c_void;
+    fn WinHttpSendRequest(
+        h_request: *mut core::ffi::c_void,
+        lpsz_headers: *const u16,
+        dw_headers_length: u32,
+        lp_optional: *mut core::ffi::c_void,
+        dw_optional_length: u32,
+        dw_total_length: u32,
+        dw_context: usize,
+    ) -> i32;
+    fn WinHttpReceiveResponse(
+        h_request: *mut core::ffi::c_void,
+        lp_reserved: *mut core::ffi::c_void,
+    ) -> i32;
+    fn WinHttpQueryDataAvailable(
+        h_request: *mut core::ffi::c_void,
+        lpdw_number_of_bytes_available: *mut u32,
+    ) -> i32;
+    fn WinHttpReadData(
+        h_request: *mut core::ffi::c_void,
+        lp_buffer: *mut core::ffi::c_void,
+        dw_number_of_bytes_to_read: u32,
+        lpdw_number_of_bytes_read: *mut u32,
+    ) -> i32;
+    fn WinHttpCloseHandle(h_internet: *mut core::ffi::c_void) -> i32;
+}
+
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Performs a lightweight HTTPS/HTTP GET request via Windows `winhttp.dll`,
+/// returning up to `max_bytes` of response body bytes.
+pub fn http_get_bytes(url: &str, timeout_ms: i32, max_bytes: usize) -> Option<Vec<u8>> {
+    const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
+    const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
+
+    let (is_https, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = url.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return None;
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => {
+            (h, p.parse::<u16>().unwrap_or(if is_https { 443 } else { 80 }))
+        }
+        _ => (authority, if is_https { 443 } else { 80 }),
+    };
+    if host.is_empty() {
+        return None;
+    }
+
+    let agent = to_wide_null("ChronosNavi/1.0");
+    let host_w = to_wide_null(host);
+    let verb_w = to_wide_null("GET");
+    let path_w = to_wide_null(path);
+
+    unsafe {
+        let session = WinHttpOpen(
+            agent.as_ptr(),
+            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            core::ptr::null(),
+            core::ptr::null(),
+            0,
+        );
+        if session.is_null() {
+            return None;
+        }
+        WinHttpSetTimeouts(session, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
+
+        let connect = WinHttpConnect(session, host_w.as_ptr(), port, 0);
+        if connect.is_null() {
+            WinHttpCloseHandle(session);
+            return None;
+        }
+
+        let flags = if is_https { WINHTTP_FLAG_SECURE } else { 0 };
+        let request = WinHttpOpenRequest(
+            connect,
+            verb_w.as_ptr(),
+            path_w.as_ptr(),
+            core::ptr::null(),
+            core::ptr::null(),
+            core::ptr::null(),
+            flags,
+        );
+        if request.is_null() {
+            WinHttpCloseHandle(connect);
+            WinHttpCloseHandle(session);
+            return None;
+        }
+
+        let sent = WinHttpSendRequest(request, core::ptr::null(), 0, core::ptr::null_mut(), 0, 0, 0)
+            != 0
+            && WinHttpReceiveResponse(request, core::ptr::null_mut()) != 0;
+
+        let mut out = Vec::new();
+        if sent {
+            loop {
+                let mut avail: u32 = 0;
+                if WinHttpQueryDataAvailable(request, &mut avail) == 0 || avail == 0 {
+                    break;
+                }
+                let remaining = max_bytes.saturating_sub(out.len());
+                if remaining == 0 {
+                    break;
+                }
+                let to_read = (avail as usize).min(remaining).min(16384);
+                let mut buf = vec![0u8; to_read];
+                let mut read: u32 = 0;
+                if WinHttpReadData(request, buf.as_mut_ptr().cast(), to_read as u32, &mut read) == 0
+                    || read == 0
+                {
+                    break;
+                }
+                out.extend_from_slice(&buf[..read as usize]);
+            }
+        }
+
+        WinHttpCloseHandle(request);
+        WinHttpCloseHandle(connect);
+        WinHttpCloseHandle(session);
+
+        if out.is_empty() { None } else { Some(out) }
+    }
+}
+
+/// Opens Windows File Explorer with `file_path` highlighted/selected.
+pub fn reveal_in_file_explorer(file_path: &str) {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let arg = format!("/select,{trimmed}");
+    let _ = std::process::Command::new("explorer").arg(arg).spawn();
+}

@@ -140,6 +140,7 @@ pub struct TabRecord {
     pub group_id: Option<GroupId>,
     pub cef_window: Option<NativeWindow>,
     pub thumbnail_path: Option<std::path::PathBuf>,
+    pub favicon_path: Option<std::path::PathBuf>,
 }
 
 impl TabRecord {
@@ -172,6 +173,7 @@ impl TabRecord {
             group_id,
             cef_window: None,
             thumbnail_path: None,
+            favicon_path: None,
         }
     }
 
@@ -232,7 +234,7 @@ impl Default for ToolbarConfig {
             show_split_view: true,
             show_reader_mode: false,
             show_pip: false,
-            show_vault: true,
+            show_vault: false,
             show_share: true,
             show_tab_overview: true,
         }
@@ -364,6 +366,46 @@ impl TabManager {
     ) -> Option<std::path::PathBuf> {
         let tab = self.tab_by_id_mut(id)?;
         tab.thumbnail_path.replace(path)
+    }
+
+    /// Stores the cached favicon image path for `id`.
+    pub fn set_tab_favicon(&mut self, id: TabId, path: std::path::PathBuf) {
+        if let Some(tab) = self.tab_by_id_mut(id) {
+            tab.favicon_path = Some(path);
+        }
+    }
+
+    /// Opens `tab_id` side-by-side in Split View with the current active tab
+    /// (or spawns `fallback_new_id` if `tab_id` is already the active/only tab).
+    pub fn open_tab_in_split_view(
+        &mut self,
+        tab_id: TabId,
+        fallback_new_id: TabId,
+        fallback_url: &str,
+    ) {
+        let active_id = self.active_tab_id();
+        if tab_id != active_id {
+            self.split_view = Some(SplitViewState {
+                primary_tab_id: active_id,
+                secondary_tab_id: tab_id,
+                ratio: 0.5,
+            });
+            return;
+        }
+        if let Some(other) = self.tabs.iter().find(|t| t.id != tab_id).map(|t| t.id) {
+            self.split_view = Some(SplitViewState {
+                primary_tab_id: tab_id,
+                secondary_tab_id: other,
+                ratio: 0.5,
+            });
+        } else {
+            self.push_created_tab(fallback_new_id, fallback_url.to_owned(), None, false);
+            self.split_view = Some(SplitViewState {
+                primary_tab_id: tab_id,
+                secondary_tab_id: fallback_new_id,
+                ratio: 0.5,
+            });
+        }
     }
 
     pub fn group_by_id(&self, id: GroupId) -> Option<&TabGroup> {

@@ -913,6 +913,164 @@ pub fn default_profiles() -> Vec<ProfileRecord> {
     ]
 }
 
+/// Rich metadata for a discovered Chrome/CEF extension or local user script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredExtension {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub kind: String,
+    pub path: PathBuf,
+    pub icon_path: Option<PathBuf>,
+}
+
+fn parse_manifest_extension(dir: &Path, id_key: String) -> Option<DiscoveredExtension> {
+    let manifest_path = dir.join("manifest.json");
+    let raw = std::fs::read_to_string(&manifest_path).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let raw_name = val
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&id_key)
+        .trim()
+        .to_owned();
+    let name = if raw_name.starts_with("__MSG_") || raw_name.is_empty() {
+        id_key.clone()
+    } else {
+        raw_name
+    };
+    let version = val
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("1.0")
+        .to_owned();
+    let icon_rel = val.get("icons").and_then(|icons| {
+        icons
+            .get("48")
+            .or_else(|| icons.get("32"))
+            .or_else(|| icons.get("64"))
+            .or_else(|| icons.get("128"))
+            .or_else(|| icons.get("16"))
+            .and_then(|v| v.as_str())
+    });
+    let icon_path = icon_rel
+        .map(|rel| dir.join(rel))
+        .filter(|p| p.is_file());
+    Some(DiscoveredExtension {
+        id: id_key,
+        name,
+        version,
+        kind: "Chrome Extension".to_owned(),
+        path: dir.to_path_buf(),
+        icon_path,
+    })
+}
+
+fn scan_chromium_extensions_dir(ext_root: &Path, out: &mut Vec<DiscoveredExtension>) {
+    let Ok(entries) = std::fs::read_dir(ext_root) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let ext_dir = entry.path();
+        if !ext_dir.is_dir() {
+            continue;
+        }
+        let ext_id = entry.file_name().to_string_lossy().into_owned();
+        if ext_dir.join("manifest.json").is_file() {
+            if let Some(meta) = parse_manifest_extension(&ext_dir, ext_id) {
+                out.push(meta);
+            }
+            continue;
+        }
+        // Standard Chromium layout: Extensions/<ext_id>/<version>/manifest.json
+        if let Ok(versions) = std::fs::read_dir(&ext_dir) {
+            let mut ver_dirs: Vec<PathBuf> = versions
+                .filter_map(Result::ok)
+                .map(|v| v.path())
+                .filter(|p| p.is_dir() && p.join("manifest.json").is_file())
+                .collect();
+            ver_dirs.sort();
+            if let Some(latest) = ver_dirs.pop()
+                && let Some(mut meta) = parse_manifest_extension(&latest, ext_id)
+            {
+                meta.path = ext_dir;
+                out.push(meta);
+            }
+        }
+    }
+}
+
+/// Discovers both CEF/Chrome extensions (from `Default/Extensions` and
+/// `Extensions/`) and local `.js`, `.css`, `.txt`, `.crx` user scripts.
+pub fn discover_rich_extensions(user_data_dir: &Path) -> Vec<DiscoveredExtension> {
+    let mut found: Vec<DiscoveredExtension> = Vec::new();
+    let local_ext_dir = user_data_dir.join("Extensions");
+    let _ = std::fs::create_dir_all(&local_ext_dir);
+
+    if let Ok(entries) = std::fs::read_dir(&local_ext_dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            let filename = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if let Some(meta) = parse_manifest_extension(&path, filename.clone()) {
+                    found.push(meta);
+                } else {
+                    found.push(DiscoveredExtension {
+                        id: filename.clone(),
+                        name: filename,
+                        version: "Local".to_owned(),
+                        kind: "Unpacked Extension".to_owned(),
+                        path,
+                        icon_path: None,
+                    });
+                }
+                continue;
+            }
+            let lower = filename.to_ascii_lowercase();
+            let kind = if lower.ends_with(".js") {
+                Some("User Script (.js)")
+            } else if lower.ends_with(".css") {
+                Some("User Style (.css)")
+            } else if lower.ends_with(".txt") {
+                Some("Filter List (.txt)")
+            } else if lower.ends_with(".crx") {
+                Some("Chrome Package (.crx)")
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                found.push(DiscoveredExtension {
+                    id: filename.clone(),
+                    name: filename,
+                    version: "Local".to_owned(),
+                    kind: kind.to_owned(),
+                    path,
+                    icon_path: None,
+                });
+            }
+        }
+    }
+
+    // Also enumerate CEF/Chromium installed extensions under Default/Extensions
+    scan_chromium_extensions_dir(&user_data_dir.join("Default").join("Extensions"), &mut found);
+    scan_chromium_extensions_dir(&user_data_dir.join("CefCache").join("Default").join("Extensions"), &mut found);
+
+    found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    found.dedup_by(|a, b| a.id == b.id);
+    found
+}
+
+/// Removes an installed extension folder or local script file from disk.
+pub fn uninstall_extension_path(path: &Path) -> Result<(), String> {
+    if path.is_dir() {
+        std::fs::remove_dir_all(path).map_err(|e| format!("Failed to remove extension: {e}"))
+    } else if path.is_file() {
+        std::fs::remove_file(path).map_err(|e| format!("Failed to remove file: {e}"))
+    } else {
+        Ok(())
+    }
+}
+
 /// Ensures `%LOCALAPPDATA%\Chronos Navi\UserData\Extensions` exists and discovers
 /// local `.js`, `.css`, `.txt` scripts/filters or unpacked extension folders.
 pub fn discover_extensions_in_dir(user_data_dir: &Path) -> Vec<String> {

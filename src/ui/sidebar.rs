@@ -3,7 +3,7 @@
 
 use windows_reactor::{
     Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ContentControl,
-    CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Key,
+    CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key,
     LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, ScrollBarVisibility,
     ScrollViewer, StackPanel, Symbol, SymbolIcon, TextBlock, TextTrimming, Thickness,
     VerticalAlignment, View,
@@ -26,6 +26,7 @@ pub struct SidebarTabEntry {
     pub is_active: bool,
     pub group_name: Option<String>,
     pub group_rgb: Option<(u8, u8, u8)>,
+    pub favicon_path: Option<std::path::PathBuf>,
     pub on_select: Callback<()>,
     pub on_close: Callback<()>,
 }
@@ -34,6 +35,7 @@ pub struct SidebarTabEntry {
 pub struct SidebarFavorite {
     pub title: &'static str,
     pub url: &'static str,
+    pub favicon_path: Option<std::path::PathBuf>,
     pub on_open: Callback<()>,
 }
 
@@ -48,6 +50,7 @@ pub struct SidebarGroupSummary {
 
 pub struct SidebarModel {
     pub visible: bool,
+    pub anim_progress: f64,
     pub is_private: bool,
     pub vertical_tabs_mode: bool,
     pub glass_tint: f64,
@@ -65,7 +68,8 @@ pub struct SidebarModel {
 /// Renders the 240 DIP Golden Gate edge-to-edge sidebar spanning the full
 /// left window height (`grid_row(0).grid_row_span(3).grid_column(0)`).
 pub fn build(model: SidebarModel) -> View {
-    if !model.visible {
+    let anim = model.anim_progress.clamp(0.0, 1.0);
+    if !model.visible && anim <= 0.01 {
         return View::empty();
     }
 
@@ -127,7 +131,11 @@ pub fn build(model: SidebarModel) -> View {
         } else {
             Color::argb(0x00, 0x00, 0x00, 0x00)
         };
-        let dot: View = if let Some((r, g, b)) = tab.group_rgb {
+        let dot: View = if let Some(path) = tab.favicon_path.as_ref()
+            && let Ok(img) = Image::new().source_file(path)
+        {
+            img.width(14.0).height(14.0).into()
+        } else if let Some((r, g, b)) = tab.group_rgb {
             Border::new()
                 .width(8.0)
                 .height(8.0)
@@ -209,7 +217,11 @@ pub fn build(model: SidebarModel) -> View {
 
     rows.push(section_header("Bookmarks & Reading List"));
     for fav in model.favorites {
-        rows.push(sidebar_bookmark_button(fav.title, fav.on_open));
+        rows.push(sidebar_bookmark_button(
+            fav.title,
+            fav.favicon_path.as_deref(),
+            fav.on_open,
+        ));
     }
 
     rows.push(section_header("Privacy & Vault"));
@@ -296,8 +308,10 @@ pub fn build(model: SidebarModel) -> View {
         Color::argb(alpha, 0x16, 0x18, 0x1D)
     };
 
+    let animated_width = (SIDEBAR_WIDTH_DIPS * anim).max(1.0);
     Border::new()
-        .width(SIDEBAR_WIDTH_DIPS)
+        .width(animated_width)
+        .opacity(anim)
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Stretch)
         .background(Brush::from(sidebar_bg))
@@ -345,7 +359,19 @@ fn sidebar_action_button(label: &str, on_click: Callback<()>) -> View {
         .into()
 }
 
-fn sidebar_bookmark_button(label: &str, on_click: Callback<()>) -> View {
+fn sidebar_bookmark_button(
+    label: &str,
+    favicon_path: Option<&std::path::Path>,
+    on_click: Callback<()>,
+) -> View {
+    let leading: View = if let Some(path) = favicon_path
+        && let Ok(img) = Image::new().source_file(path)
+    {
+        img.width(14.0).height(14.0).into()
+    } else {
+        vector_icon(ICON_BOOKMARK).into()
+    };
+
     Button::new()
         .height(28.0)
         .horizontal_alignment(HorizontalAlignment::Stretch)
@@ -358,7 +384,7 @@ fn sidebar_bookmark_button(label: &str, on_click: Callback<()>) -> View {
                 .spacing(7.0)
                 .vertical_alignment(VerticalAlignment::Center)
                 .children((
-                    vector_icon(ICON_BOOKMARK),
+                    leading,
                     TextBlock::new()
                         .text(label)
                         .font_size(12.0)

@@ -7,7 +7,7 @@
 use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
     ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontWeight, Grid,
-    GridChildExt, GridLength, HorizontalAlignment, Key, KeyAccelerator, KeyAccelerators,
+    GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator, KeyAccelerators,
     LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, StackPanel, TextBlock,
     TextBox, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
 };
@@ -61,7 +61,12 @@ const ICON_TAB_OVERVIEW: &str = "M 3.6,2.0 H 9.4 A 1.6,1.6 0 0 1 11.0,3.6 V 4.8 
 // `key`: thin-stroke key icon for Password Vault (distinct from address bar padlock).
 const ICON_KEY: &str = "M 5.2,4.8 A 3.2,3.2 0 1 0 8.2,8.7 H 11.0 V 10.5 H 12.3 V 8.7 H 13.3 V 10.5 H 14.6 V 7.3 H 8.2 A 3.2,3.2 0 0 0 5.2,4.8 Z M 5.2,6.2 A 1.8,1.8 0 1 1 5.2,9.8 A 1.8,1.8 0 1 1 5.2,6.2 Z";
 // `ellipsis.circle`: thin circle with 3 centered dots for Settings / More.
-const ICON_MORE: &str = "M 8,1.8 A 6.2,6.2 0 1 0 8,14.2 A 6.2,6.2 0 1 0 8,1.8 Z M 8,3.1 A 4.9,4.9 0 1 1 8,12.9 A 4.9,4.9 0 1 1 8,3.1 Z M 4.4,8 A 0.9,0.9 0 1 1 6.2,8 A 0.9,0.9 0 1 1 4.4,8 Z M 7.1,8 A 0.9,0.9 0 1 1 8.9,8 A 0.9,0.9 0 1 1 7.1,8 Z M 9.8,8 A 0.9,0.9 0 1 1 11.6,8 A 0.9,0.9 0 1 1 9.8,8 Z";
+// Clean Safari borderless `⋯` (three horizontal dots, no outer circle).
+const ICON_MORE: &str = "M 2.6,8 A 1.15,1.15 0 1 1 4.9,8 A 1.15,1.15 0 1 1 2.6,8 Z M 6.85,8 A 1.15,1.15 0 1 1 9.15,8 A 1.15,1.15 0 1 1 6.85,8 Z M 11.1,8 A 1.15,1.15 0 1 1 13.4,8 A 1.15,1.15 0 1 1 11.1,8 Z";
+// `rectangle.split.2x1`: two side-by-side rounded rectangles for Safari Split View.
+const ICON_SPLIT_VIEW: &str = "M 2.6,2.6 H 6.6 A 1.2,1.2 0 0 1 7.8,3.8 V 12.2 A 1.2,1.2 0 0 1 6.6,13.4 H 2.6 A 1.2,1.2 0 0 1 1.4,12.2 V 3.8 A 1.2,1.2 0 0 1 2.6,2.6 Z M 2.7,3.9 V 12.1 H 6.5 V 3.9 Z M 9.4,2.6 H 13.4 A 1.2,1.2 0 0 1 14.6,3.8 V 12.2 A 1.2,1.2 0 0 1 13.4,13.4 H 9.4 A 1.2,1.2 0 0 1 8.2,12.2 V 3.8 A 1.2,1.2 0 0 1 9.4,2.6 Z M 9.5,3.9 V 12.1 H 13.3 V 3.9 Z";
+// `arrow.down.circle`: clean downward arrow for Safari Downloads button.
+const ICON_DOWNLOAD_ARROW: &str = "M 7.3,3.2 H 8.7 V 9.8 L 10.7,7.8 L 11.7,8.8 L 8.0,12.5 L 4.3,8.8 L 5.3,7.8 L 7.3,9.8 Z";
 // Optional Reader Mode (`doc.plaintext`) & PiP (`pip`) icons when enabled in Customize.
 const ICON_READER: &str = "M 3.6,2.0 H 12.4 A 1.4,1.4 0 0 1 13.8,3.4 V 12.6 A 1.4,1.4 0 0 1 12.4,14.0 H 3.6 A 1.4,1.4 0 0 1 2.2,12.6 V 3.4 A 1.4,1.4 0 0 1 3.6,2.0 Z M 3.6,3.3 V 12.7 H 12.4 V 3.3 Z M 4.8,5.2 H 11.2 V 6.4 H 4.8 Z M 4.8,7.6 H 11.2 V 8.8 H 4.8 Z M 4.8,10.0 H 8.8 V 11.2 H 4.8 Z";
 const ICON_PIP: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.7 A 0.5,0.5 0 0 0 2.7,4.2 V 11.8 A 0.5,0.5 0 0 0 3.2,12.3 H 12.8 A 0.5,0.5 0 0 0 13.3,11.8 V 4.2 A 0.5,0.5 0 0 0 12.8,3.7 Z M 7.6,7.6 H 12.0 V 11.0 H 7.6 Z";
@@ -82,6 +87,7 @@ pub struct CompactTabEntry {
     pub is_private: bool,
     pub split_badge: Option<&'static str>,
     pub group_rgb: Option<(u8, u8, u8)>,
+    pub favicon_path: Option<std::path::PathBuf>,
     pub on_select: Callback<()>,
     pub on_close: Callback<()>,
 }
@@ -111,6 +117,10 @@ pub struct TopBarModel {
     pub show_full_url: bool,
     pub address_editing: bool,
     pub has_active_url: bool,
+    pub downloads_visible: bool,
+    pub downloads_active: bool,
+    pub downloads_progress: f64,
+    pub downloads_bounce: f64,
 }
 
 /// Interactive callbacks bound into the Chronos Navi toolbar.
@@ -125,13 +135,17 @@ pub struct TopBarCallbacks {
     pub on_address_changed: Callback<String>,
     pub on_begin_address_edit: Callback<()>,
     pub on_submit: Callback<()>,
+    pub on_downloads: Callback<()>,
     pub on_share: Callback<()>,
+    pub on_split_view: Callback<()>,
     pub on_tab_overview: Callback<()>,
     pub on_reader_mode: Callback<()>,
     pub on_pip: Callback<()>,
     pub on_vault: Callback<()>,
     pub on_new_tab: Callback<()>,
     pub on_menu: Callback<()>,
+    pub on_suggest_up: Callback<()>,
+    pub on_suggest_down: Callback<()>,
     pub on_minimize: Callback<()>,
     pub on_maximize_restore: Callback<()>,
     pub on_close: Callback<()>,
@@ -146,6 +160,7 @@ pub fn compute_drag_layout(
     toolbar: &ToolbarConfig,
     sidebar_open: bool,
     total_tabs: usize,
+    downloads_visible: bool,
 ) -> TopBarDragLayout {
     let sidebar_width = if sidebar_open {
         crate::ui::sidebar::SIDEBAR_WIDTH_DIPS
@@ -162,8 +177,14 @@ pub fn compute_drag_layout(
     let left_controls_width =
         brand_width + 2.0 + (left_btn_count as f64) * (TOOLBAR_BTN_W + 2.0) + shield_w + 4.0;
 
-    let mut right_btn_count = 1usize; // More / Navi Settings
+    let mut right_btn_count = 1usize; // More / Browser Menu
+    if downloads_visible {
+        right_btn_count += 1;
+    }
     if toolbar.is_visible(ToolbarItemId::Share) {
+        right_btn_count += 1;
+    }
+    if toolbar.is_visible(ToolbarItemId::SplitView) {
         right_btn_count += 1;
     }
     if toolbar.is_visible(ToolbarItemId::TabOverview) {
@@ -261,6 +282,8 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         callbacks.on_begin_address_edit,
         callbacks.on_submit,
         callbacks.on_reload,
+        callbacks.on_suggest_up,
+        callbacks.on_suggest_down,
     );
 
     let center_region: View = if model.tab_bar_mode == TabBarMode::Compact {
@@ -296,13 +319,33 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     };
 
     let mut right_items: Vec<View> = Vec::new();
+    if model.downloads_visible {
+        right_items.push(downloads_progress_button(
+            model.downloads_active,
+            model.downloads_progress,
+            model.downloads_bounce,
+            model.active_popover == PopoverKind::Downloads,
+            callbacks.on_downloads,
+        ));
+    }
     if model.toolbar.is_visible(ToolbarItemId::Share) {
-        right_items.push(path_button(
+        right_items.push(accent_path_button(
             ICON_SHARE,
             TOOLBAR_BTN_W,
             TOOLBAR_BTN_H,
             true,
+            model.active_popover == PopoverKind::ShareHandoff,
             callbacks.on_share,
+        ));
+    }
+    if model.toolbar.is_visible(ToolbarItemId::SplitView) {
+        right_items.push(accent_path_button(
+            ICON_SPLIT_VIEW,
+            TOOLBAR_BTN_W,
+            TOOLBAR_BTN_H,
+            true,
+            model.split_active,
+            callbacks.on_split_view,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::TabOverview) {
@@ -311,7 +354,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             TOOLBAR_BTN_W,
             TOOLBAR_BTN_H,
             true,
-            model.active_popover == PopoverKind::TabOverview || model.split_active,
+            model.active_popover == PopoverKind::TabOverview,
             callbacks.on_tab_overview,
         ));
     }
@@ -426,6 +469,8 @@ fn build_address_pill(
     on_begin_address_edit: Callback<()>,
     on_submit: Callback<()>,
     on_reload: Callback<()>,
+    on_suggest_up: Callback<()>,
+    on_suggest_down: Callback<()>,
 ) -> View {
     let placeholder = if model.is_private {
         "Private Browsing — Search or enter website"
@@ -525,11 +570,23 @@ fn build_address_pill(
     let address_grid = Grid::new()
         .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
         .column_spacing(4.0)
-        .key_accelerators(KeyAccelerators::new([KeyAccelerator::new(
-            AcceleratorKey::Enter,
-            AcceleratorModifiers::None,
-            on_submit,
-        )]))
+        .key_accelerators(KeyAccelerators::new([
+            KeyAccelerator::new(
+                AcceleratorKey::Enter,
+                AcceleratorModifiers::None,
+                on_submit,
+            ),
+            KeyAccelerator::new(
+                AcceleratorKey::Up,
+                AcceleratorModifiers::None,
+                on_suggest_up,
+            ),
+            KeyAccelerator::new(
+                AcceleratorKey::Down,
+                AcceleratorModifiers::None,
+                on_suggest_down,
+            ),
+        ]))
         .children((leading, address_center, trailing));
 
     let pill_bg = if model.is_private {
@@ -872,4 +929,75 @@ mod tests {
         assert!(tree.find(SETTINGS_BUTTON_ID).is_some());
         assert!(tree.find(SIDEBAR_BUTTON_ID).is_some());
     }
+}
+
+fn downloads_progress_button(
+    is_active: bool,
+    progress: f64,
+    bounce: f64,
+    popover_open: bool,
+    on_click: Callback<()>,
+) -> View {
+    let pct = progress.clamp(0.0, 1.0);
+    let ring_alpha = if is_active { 0xFF } else { 0x66 };
+    let ring_color = if is_active || popover_open {
+        Color::argb(ring_alpha, 0x0A, 0x84, 0xFF)
+    } else {
+        Color::argb(0x66, 0xFF, 0xFF, 0xFF)
+    };
+
+    let progress_bar_w = (22.0 * pct).clamp(2.0, 22.0);
+    let inner: View = if is_active {
+        StackPanel::new()
+            .orientation(Orientation::Vertical)
+            .spacing(1.0)
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                PathIcon::new()
+                    .data(ICON_DOWNLOAD_ARROW)
+                    .width(14.0)
+                    .height(14.0)
+                    .horizontal_alignment(HorizontalAlignment::Center),
+                Border::new()
+                    .width(22.0)
+                    .height(3.0)
+                    .corner_radius(CornerRadius::uniform(1.5))
+                    .background(Brush::from(Color::argb(0x38, 0xFF, 0xFF, 0xFF)))
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .content(
+                        Border::new()
+                            .width(progress_bar_w)
+                            .height(3.0)
+                            .corner_radius(CornerRadius::uniform(1.5))
+                            .background(Brush::from(Color::rgb(0x0A, 0x84, 0xFF)))
+                            .horizontal_alignment(HorizontalAlignment::Left),
+                    ),
+            ))
+            .into()
+    } else {
+        vector_icon(ICON_DOWNLOAD_ARROW).into()
+    };
+
+    let bounce_pad = (bounce.clamp(0.0, 1.0) * 3.0).round();
+    let ring_thickness = if is_active || bounce > 0.05 { 1.8 } else { 1.0 };
+    let bg = if popover_open || bounce > 0.05 {
+        Color::argb(0x3A, 0x0A, 0x84, 0xFF)
+    } else if is_active {
+        Color::argb(0x22, 0x0A, 0x84, 0xFF)
+    } else {
+        Color::argb(0x14, 0xFF, 0xFF, 0xFF)
+    };
+
+    Border::new()
+        .width(TOOLBAR_BTN_W)
+        .height(TOOLBAR_BTN_H)
+        .corner_radius(CornerRadius::uniform(15.0))
+        .background(Brush::from(bg))
+        .border_thickness(Thickness::uniform(ring_thickness))
+        .border_brush(Brush::from(ring_color))
+        .margin(Thickness::new(0.0, 0.0, 0.0, bounce_pad))
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(compact_button(TOOLBAR_BTN_W, TOOLBAR_BTN_H, true, on_click).content(inner))
+        .into()
 }

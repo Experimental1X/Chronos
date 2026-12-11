@@ -40,6 +40,44 @@ pub enum EngineEvent {
     AppleCloudBlocked { tab_id: TabId, url: String },
     /// A global Safari keyboard shortcut was pressed while CEF held focus.
     Shortcut { action: ShortcutAction },
+    /// A CEF file download started, progressed, paused, completed, or canceled.
+    DownloadUpdated(DownloadRecord),
+}
+
+/// Live state of a file download managed by CEF's `DownloadHandler`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadRecord {
+    pub id: u32,
+    pub filename: String,
+    pub full_path: String,
+    pub url: String,
+    pub received_bytes: i64,
+    pub total_bytes: i64,
+    pub percent: i32,
+    pub is_complete: bool,
+    pub is_canceled: bool,
+    pub is_paused: bool,
+    pub is_in_progress: bool,
+}
+
+impl DownloadRecord {
+    pub fn progress_fraction(&self) -> Option<f64> {
+        if self.total_bytes > 0 {
+            Some(((self.received_bytes as f64) / (self.total_bytes as f64)).clamp(0.0, 1.0))
+        } else if self.percent >= 0 {
+            Some(((self.percent as f64) / 100.0).clamp(0.0, 1.0))
+        } else {
+            None
+        }
+    }
+}
+
+/// User control actions for an active CEF download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadControl {
+    Pause,
+    Resume,
+    Cancel,
 }
 
 /// Physical pixel bounds for an embedded browser child `HWND`.
@@ -117,6 +155,16 @@ impl CefController {
     /// Reloads `tab_id`, or cancels load if `stop` is true.
     pub fn reload_or_stop(&self, tab_id: TabId, stop: bool) {
         self.inner.reload_or_stop(tab_id, stop);
+    }
+
+    /// Updates the target download directory used by CEF's `DownloadHandler`.
+    pub fn set_download_dir(&self, dir: &str) {
+        self.inner.set_download_dir(dir);
+    }
+
+    /// Pauses, resumes, or cancels an active CEF download by `id`.
+    pub fn control_download(&self, id: u32, action: DownloadControl) {
+        self.inner.control_download(id, action);
     }
 
     /// Toggles Safari-style Reader Mode typography overlay on `tab_id`.
@@ -524,6 +572,9 @@ mod imp {
         next_window_id: AtomicU64,
         blocker: Arc<PrivacyBlocker>,
         ledger: Arc<PrivacyLedger>,
+        download_dir: Mutex<String>,
+        download_callbacks: Mutex<HashMap<u32, DownloadItemCallback>>,
+        download_paused: Mutex<HashMap<u32, bool>>,
     }
 
     impl CefShared {
@@ -541,6 +592,9 @@ mod imp {
                 next_window_id: AtomicU64::new(1),
                 blocker,
                 ledger,
+                download_dir: Mutex::new(crate::state::default_downloads_dir()),
+                download_callbacks: Mutex::new(HashMap::new()),
+                download_paused: Mutex::new(HashMap::new()),
             })
         }
 
@@ -893,6 +947,32 @@ mod imp {
             }
         }
 
+        pub(super) fn set_download_dir(&self, dir: &str) {
+            if let Ok(mut guard) = self.download_dir.lock()
+                && !dir.trim().is_empty()
+            {
+                *guard = dir.trim().to_owned();
+            }
+        }
+
+        pub(super) fn control_download(self: &Arc<Self>, id: u32, action: DownloadControl) {
+            if let Ok(mut paused) = self.download_paused.lock() {
+                match action {
+                    DownloadControl::Pause => {
+                        paused.insert(id, true);
+                    }
+                    DownloadControl::Resume => {
+                        paused.insert(id, false);
+                    }
+                    DownloadControl::Cancel => {
+                        paused.remove(&id);
+                    }
+                }
+            }
+            let mut task = DownloadControlTask::new(Arc::clone(self), id, action);
+            post_task(ThreadId::UI, Some(&mut task));
+        }
+
         fn close_all_and_wait(self: &Arc<Self>) {
             let browsers: Vec<Browser> = {
                 let guard = self.state.lock().expect("cef state lock");
@@ -1042,6 +1122,13 @@ mod imp {
                 ))
             }
 
+            fn download_handler(&self) -> Option<DownloadHandler> {
+                Some(ChronosDownloadHandler::new(
+                    Arc::clone(&self.shared),
+                    self.window_id,
+                ))
+            }
+
             fn keyboard_handler(&self) -> Option<KeyboardHandler> {
                 Some(ChronosKeyboardHandler::new(
                     Arc::clone(&self.shared),
@@ -1150,13 +1237,17 @@ mod imp {
             ) -> ::std::os::raw::c_int {
                 if let Some(url) = target_url {
                     let s = url.to_string();
-                    if !s.is_empty() {
+                    let lower = s.to_ascii_lowercase();
+                    if !s.is_empty()
+                        && lower != "about:blank"
+                        && !lower.starts_with("chrome-extension://")
+                    {
                         self.shared
                             .emit(self.window_id, EngineEvent::OpenTabRequested { url: s });
-                        return 1;
                     }
                 }
-                0
+                // Always return 1 so CEF never spawns an unstyled raw Chromium popup window.
+                1
             }
 
             fn do_close(&self, browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
@@ -1401,6 +1492,199 @@ mod imp {
         }
     }
 
+    fn unique_download_path(dir: &std::path::Path, suggested: &str) -> std::path::PathBuf {
+        let safe: String = suggested
+            .chars()
+            .map(|c| match c {
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '_',
+                _ => c,
+            })
+            .collect();
+        let name = if safe.trim().is_empty() {
+            "download.bin".to_owned()
+        } else {
+            safe.trim().to_owned()
+        };
+        let candidate = dir.join(&name);
+        if !candidate.exists() {
+            return candidate;
+        }
+        let p = std::path::Path::new(&name);
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("download");
+        let ext = p.extension().and_then(|s| s.to_str());
+        for idx in 1u32..1000 {
+            let numbered = match ext {
+                Some(e) if !e.is_empty() => format!("{stem} ({idx}).{e}"),
+                _ => format!("{stem} ({idx})"),
+            };
+            let next = dir.join(numbered);
+            if !next.exists() {
+                return next;
+            }
+        }
+        candidate
+    }
+
+    wrap_download_handler! {
+        struct ChronosDownloadHandler {
+            shared: Arc<CefShared>,
+            window_id: WindowId,
+        }
+
+        impl DownloadHandler {
+            fn can_download(
+                &self,
+                _browser: Option<&mut Browser>,
+                _url: Option<&CefString>,
+                _request_method: Option<&CefString>,
+            ) -> ::std::os::raw::c_int {
+                1
+            }
+
+            fn on_before_download(
+                &self,
+                _browser: Option<&mut Browser>,
+                download_item: Option<&mut DownloadItem>,
+                suggested_name: Option<&CefString>,
+                callback: Option<&mut BeforeDownloadCallback>,
+            ) -> ::std::os::raw::c_int {
+                let Some(callback) = callback else {
+                    return 0;
+                };
+                let dir_str = self
+                    .shared
+                    .download_dir
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| crate::state::default_downloads_dir());
+                let dir = std::path::PathBuf::from(&dir_str);
+                let _ = std::fs::create_dir_all(&dir);
+
+                let suggested = suggested_name
+                    .map(ToString::to_string)
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        download_item
+                            .as_ref()
+                            .map(|d| CefString::from(&d.suggested_file_name()).to_string())
+                            .filter(|s| !s.trim().is_empty())
+                    })
+                    .unwrap_or_else(|| "download.bin".to_owned());
+
+                let target = unique_download_path(&dir, &suggested);
+                let target_str = target.to_string_lossy().into_owned();
+                let cef_path = CefString::from(target_str.as_str());
+                callback.cont(Some(&cef_path), 0);
+                1
+            }
+
+            fn on_download_updated(
+                &self,
+                _browser: Option<&mut Browser>,
+                download_item: Option<&mut DownloadItem>,
+                callback: Option<&mut DownloadItemCallback>,
+            ) {
+                let Some(item) = download_item else {
+                    return;
+                };
+                let id = item.id();
+                let is_complete = item.is_complete() != 0;
+                let is_canceled = item.is_canceled() != 0;
+                let is_in_progress = item.is_in_progress() != 0;
+                let full_path = CefString::from(&item.full_path()).to_string();
+                let suggested = CefString::from(&item.suggested_file_name()).to_string();
+                let filename = std::path::Path::new(&full_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(ToOwned::to_owned)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        if suggested.is_empty() {
+                            format!("download-{id}")
+                        } else {
+                            suggested
+                        }
+                    });
+                let url = CefString::from(&item.url()).to_string();
+                let received_bytes = item.received_bytes();
+                let total_bytes = item.total_bytes();
+                let percent = item.percent_complete();
+
+                if let Ok(mut cbs) = self.shared.download_callbacks.lock() {
+                    if is_complete || is_canceled {
+                        cbs.remove(&id);
+                    } else if let Some(cb) = callback {
+                        cbs.insert(id, cb.clone());
+                    }
+                }
+                let is_paused = if is_complete || is_canceled {
+                    if let Ok(mut p) = self.shared.download_paused.lock() {
+                        p.remove(&id);
+                    }
+                    false
+                } else {
+                    self.shared
+                        .download_paused
+                        .lock()
+                        .ok()
+                        .and_then(|p| p.get(&id).copied())
+                        .unwrap_or(false)
+                };
+
+                // If a .crx extension finished downloading, register a copy in Extensions/
+                if is_complete && filename.to_ascii_lowercase().ends_with(".crx") {
+                    let ext_dir = crate::state::default_user_data_dir().join("Extensions");
+                    let _ = std::fs::create_dir_all(&ext_dir);
+                    let dest = ext_dir.join(&filename);
+                    let _ = std::fs::copy(&full_path, dest);
+                }
+
+                self.shared.emit(
+                    self.window_id,
+                    EngineEvent::DownloadUpdated(DownloadRecord {
+                        id,
+                        filename,
+                        full_path,
+                        url,
+                        received_bytes,
+                        total_bytes,
+                        percent,
+                        is_complete,
+                        is_canceled,
+                        is_paused,
+                        is_in_progress,
+                    }),
+                );
+            }
+        }
+    }
+
+    wrap_task! {
+        struct DownloadControlTask {
+            shared: Arc<CefShared>,
+            download_id: u32,
+            action: DownloadControl,
+        }
+
+        impl Task {
+            fn execute(&self) {
+                let cb = self
+                    .shared
+                    .download_callbacks
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.get(&self.download_id).cloned());
+                if let Some(cb) = cb {
+                    match self.action {
+                        DownloadControl::Pause => cb.pause(),
+                        DownloadControl::Resume => cb.resume(),
+                        DownloadControl::Cancel => cb.cancel(),
+                    }
+                }
+            }
+        }
+    }
+
     /// Initializes the CEF API hash and executes a CEF subprocess if this
     /// invocation is a Chromium helper process (`--type=...`).
     pub fn execute_subprocess_if_needed() -> Option<i32> {
@@ -1533,6 +1817,8 @@ mod imp {
         pub(super) fn set_zoom_level(&self, _tab_id: TabId, _level: f64) {}
         pub(super) fn execute_script(&self, _tab_id: TabId, _code: &str) {}
         pub(super) fn show_dev_tools(&self, _tab_id: TabId) {}
+        pub(super) fn set_download_dir(&self, _dir: &str) {}
+        pub(super) fn control_download(&self, _id: u32, _action: DownloadControl) {}
     }
 
     /// No-op when compiled without `engine-chromium`.

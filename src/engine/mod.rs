@@ -13,6 +13,8 @@ pub mod viewport;
 #[allow(unused_imports)]
 pub use bindings::NativeSurface;
 #[allow(unused_imports)]
-pub use cef_runtime::{CefController, CefRuntime, ChildBounds, EngineEvent, WindowId};
+pub use cef_runtime::{
+    CefController, CefRuntime, ChildBounds, DownloadControl, DownloadRecord, EngineEvent, WindowId,
+};
 #[allow(unused_imports)]
 pub use viewport::{ViewportState, placeholder_view};

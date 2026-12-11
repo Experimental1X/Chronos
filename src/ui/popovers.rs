@@ -18,6 +18,9 @@ use crate::vault::VaultStatus;
 /// Width reserved on the left/right of the CEF viewport when a toolbar popover is open.
 pub const POPOVER_DRAWER_WIDTH_DIPS: f64 = 380.0;
 
+/// Vertical inset reserved below the toolbar when the Smart Search Suggestions dropdown is open.
+pub const SEARCH_SUGGESTIONS_INSET_DIPS: f64 = 340.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PopoverKind {
     #[default]
@@ -28,23 +31,27 @@ pub enum PopoverKind {
     TabOverview,
     ShareHandoff,
     ActionsAndCustomize,
+    Downloads,
+    SearchSuggestions,
 }
 
 impl PopoverKind {
     /// Horizontal viewport inset in DIPs reserved beside the CEF surface when open.
     pub fn drawer_width(self) -> f64 {
         match self {
-            Self::None | Self::TabOverview => 0.0,
+            Self::None | Self::TabOverview | Self::SearchSuggestions => 0.0,
             Self::PrivacyReport
             | Self::PageMenu
             | Self::VaultQuick
             | Self::ShareHandoff
-            | Self::ActionsAndCustomize => POPOVER_DRAWER_WIDTH_DIPS,
+            | Self::ActionsAndCustomize
+            | Self::Downloads => POPOVER_DRAWER_WIDTH_DIPS,
         }
     }
 }
 
 pub struct PageMenuPopoverModel {
+    pub anim_progress: f64,
     pub site_host: String,
     pub reader_active: bool,
     pub zoom_percent: u32,
@@ -67,12 +74,14 @@ pub struct TabOverviewCard {
     pub domain: String,
     pub is_active: bool,
     pub is_private: bool,
+    pub favicon_path: Option<std::path::PathBuf>,
     pub thumbnail_path: Option<std::path::PathBuf>,
     pub on_select: Callback<()>,
     pub on_close: Callback<()>,
 }
 
 pub struct TabOverviewPopoverModel {
+    pub anim_progress: f64,
     pub tabs: Vec<TabOverviewCard>,
     pub total_tabs: usize,
     pub search_query: String,
@@ -85,6 +94,7 @@ pub struct TabOverviewPopoverModel {
 }
 
 pub struct PrivacyPopoverModel {
+    pub anim_progress: f64,
     pub site_host: String,
     pub is_private: bool,
     pub blocker_enabled: bool,
@@ -98,6 +108,7 @@ pub struct PrivacyPopoverModel {
 }
 
 pub struct ShareHandoffPopoverModel {
+    pub anim_progress: f64,
     pub title: String,
     pub url: String,
     pub status_notice: Option<String>,
@@ -121,6 +132,7 @@ pub struct VaultQuickCard {
 }
 
 pub struct VaultPopoverModel {
+    pub anim_progress: f64,
     pub status: VaultStatus,
     pub current_origin: String,
     pub password_draft: String,
@@ -144,6 +156,7 @@ pub struct VaultPopoverModel {
 }
 
 pub struct ActionsPopoverModel {
+    pub anim_progress: f64,
     pub engine_connected: bool,
     pub tab_bar_mode: TabBarMode,
     pub toolbar: ToolbarConfig,
@@ -163,6 +176,43 @@ pub struct ActionsPopoverModel {
     pub on_reset_toolbar: Callback<()>,
     pub on_close: Callback<()>,
 }
+
+pub struct DownloadEntryView {
+    pub file_name: String,
+    pub status_line: String,
+    pub progress_fraction: f64,
+    pub in_progress: bool,
+    pub is_paused: bool,
+    pub is_complete: bool,
+    pub has_path: bool,
+    pub on_pause_resume: Callback<()>,
+    pub on_cancel: Callback<()>,
+    pub on_reveal: Callback<()>,
+}
+
+pub struct DownloadsPopoverModel {
+    pub anim_progress: f64,
+    pub items: Vec<DownloadEntryView>,
+    pub on_clear: Callback<()>,
+    pub on_close: Callback<()>,
+}
+
+pub struct SearchSuggestionRow {
+    pub section: &'static str,
+    pub title: String,
+    pub subtitle: String,
+    pub is_selected: bool,
+    pub favicon_path: Option<std::path::PathBuf>,
+    pub on_activate: Callback<()>,
+}
+
+pub struct SearchSuggestionsPopoverModel {
+    pub anim_progress: f64,
+    pub query: String,
+    pub items: Vec<SearchSuggestionRow>,
+    pub on_close: Callback<()>,
+}
+
 
 pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
     let mut rows: Vec<View> = vec![
@@ -247,7 +297,7 @@ pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
     }
 
     rows.push(action_btn("Clear Privacy Statistics", model.on_clear_stats));
-    wrap_popover_card(rows, HorizontalAlignment::Left)
+    wrap_popover_card(rows, HorizontalAlignment::Left, model.anim_progress)
 }
 
 pub fn build_vault_quick(model: VaultPopoverModel) -> View {
@@ -456,7 +506,7 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
         "Manage All Passwords in Navi Settings...",
         model.on_open_passwords_settings,
     ));
-    wrap_popover_card(rows, HorizontalAlignment::Right)
+    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress)
 }
 
 pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
@@ -551,7 +601,7 @@ pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
         action_btn("Website Settings...", model.on_website_settings),
     ];
 
-    wrap_popover_card_with_width(rows, HorizontalAlignment::Right, 340.0)
+    wrap_popover_card_with_width(rows, HorizontalAlignment::Right, 340.0, model.anim_progress)
 }
 
 pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
@@ -706,11 +756,14 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .row_spacing(18.0)
         .children((top_bar, scroll));
 
+    let anim = model.anim_progress.clamp(0.0, 1.0);
+    let settle = (1.0 - anim) * 14.0;
     Border::new()
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
+        .opacity(anim)
         .background(Brush::from(Color::argb(0xD9, 0x16, 0x18, 0x1E)))
-        .padding(Thickness::new(28.0, 20.0, 28.0, 20.0))
+        .padding(Thickness::new(28.0 + settle, 20.0 + settle, 28.0 + settle, 20.0))
         .content(layout)
         .into()
 }
@@ -742,12 +795,25 @@ fn tab_overview_card(tab: TabOverviewCard) -> View {
         "M 8,1.5 A 6.5,6.5 0 1 0 8,14.5 A 6.5,6.5 0 1 0 8,1.5 Z M 2,8 L 14,8 M 8,1.8 C 9.8,4 9.8,12 8,14.2 M 8,1.8 C 6.2,4 6.2,12 8,14.2"
     };
 
-    let favicon = PathIcon::new()
-        .data(favicon_glyph)
-        .width(13.0)
-        .height(13.0)
-        .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(0);
+    let favicon: View = if let Some(path) = tab.favicon_path.as_ref()
+        && let Ok(img) = Image::new().source_file(path)
+    {
+        Border::new()
+            .width(14.0)
+            .height(14.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .grid_column(0)
+            .content(img.width(14.0).height(14.0))
+            .into()
+    } else {
+        PathIcon::new()
+            .data(favicon_glyph)
+            .width(13.0)
+            .height(13.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .grid_column(0)
+            .into()
+    };
 
     let title_label = TextBlock::new()
         .text(tab.title)
@@ -941,7 +1007,7 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
     }
 
     let _ = model.title;
-    wrap_popover_card(rows, HorizontalAlignment::Right)
+    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress)
 }
 
 /// Renders an offline QR code for `payload` using merged horizontal module runs inside a
@@ -1060,14 +1126,338 @@ pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
     }
     rows.push(action_btn("Reset Default Toolbar", model.on_reset_toolbar));
 
-    wrap_popover_card(rows, HorizontalAlignment::Right)
+    wrap_popover_card(rows, HorizontalAlignment::Right, model.anim_progress)
 }
 
-fn wrap_popover_card(rows: Vec<View>, align: HorizontalAlignment) -> View {
-    wrap_popover_card_with_width(rows, align, 356.0)
+pub fn build_downloads_popover(model: DownloadsPopoverModel) -> View {
+    let subtitle = if model.items.is_empty() {
+        "No active or recent downloads".to_owned()
+    } else if model.items.len() == 1 {
+        "1 download".to_owned()
+    } else {
+        format!("{} downloads", model.items.len())
+    };
+
+    let mut rows: Vec<View> = vec![popover_header("Downloads", &subtitle, model.on_close)];
+
+    if model.items.is_empty() {
+        rows.push(
+            TextBlock::new()
+                .text("Files you download will appear here with real-time progress.")
+                .font_size(12.0)
+                .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                .text_wrapping(TextWrapping::Wrap)
+                .into(),
+        );
+    } else {
+        for item in model.items {
+            let file_badge = Border::new()
+                .width(30.0)
+                .height(30.0)
+                .corner_radius(CornerRadius::uniform(8.0))
+                .background(Brush::from(if item.is_complete {
+                    Color::argb(0x33, 0x30, 0xD1, 0x58)
+                } else {
+                    Color::argb(0x33, 0x0A, 0x84, 0xFF)
+                }))
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(0)
+                .content(
+                    PathIcon::new()
+                        .data("M 4,2 H 9.5 L 12.5,5 V 13.5 A 1,1 0 0 1 11.5,14.5 H 4 A 1,1 0 0 1 3,13.5 V 3 A 1,1 0 0 1 4,2 Z M 4.3,3.3 V 13.2 H 11.2 V 5.8 H 8.7 V 3.3 Z")
+                        .width(15.0)
+                        .height(15.0)
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .vertical_alignment(VerticalAlignment::Center),
+                );
+
+            let mut details: Vec<(Key, View)> = vec![
+                (
+                    Key::from("name"),
+                    TextBlock::new()
+                        .text(item.file_name)
+                        .font_size(12.0)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .max_lines(1)
+                        .text_trimming(TextTrimming::CharacterEllipsis)
+                        .into(),
+                ),
+                (
+                    Key::from("status"),
+                    TextBlock::new()
+                        .text(item.status_line)
+                        .font_size(10.5)
+                        .foreground(Brush::from(Color::argb(0xAA, 0xFF, 0xFF, 0xFF)))
+                        .max_lines(1)
+                        .text_trimming(TextTrimming::CharacterEllipsis)
+                        .into(),
+                ),
+            ];
+
+            if item.in_progress {
+                let frac = item.progress_fraction.clamp(0.04, 1.0);
+                let fill_w = (204.0 * frac).clamp(6.0, 204.0);
+                let track = Border::new()
+                    .width(204.0)
+                    .height(5.0)
+                    .corner_radius(CornerRadius::uniform(2.5))
+                    .background(Brush::from(Color::argb(0x2A, 0xFF, 0xFF, 0xFF)))
+                    .horizontal_alignment(HorizontalAlignment::Left)
+                    .content(
+                        Border::new()
+                            .width(fill_w)
+                            .height(5.0)
+                            .corner_radius(CornerRadius::uniform(2.5))
+                            .background(Brush::from(Color::rgb(0x0A, 0x84, 0xFF)))
+                            .horizontal_alignment(HorizontalAlignment::Left),
+                    );
+                details.push((Key::from("bar"), track.into()));
+            }
+
+            let info_col = StackPanel::new()
+                .spacing(3.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(1)
+                .keyed_children(details);
+
+            let mut actions: Vec<(Key, View)> = Vec::new();
+            if item.in_progress {
+                let pause_label = if item.is_paused { "▶" } else { "❚❚" };
+                actions.push((
+                    Key::from("pause"),
+                    Button::new()
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .width(26.0)
+                        .height(26.0)
+                        .style(ButtonStyle::Subtle)
+                        .resource_overrides(zero_padding_overrides())
+                        .on_click(item.on_pause_resume)
+                        .content(TextBlock::new().text(pause_label).font_size(10.0))
+                        .into(),
+                ));
+                actions.push((
+                    Key::from("cancel"),
+                    Button::new()
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .width(26.0)
+                        .height(26.0)
+                        .style(ButtonStyle::Subtle)
+                        .resource_overrides(zero_padding_overrides())
+                        .on_click(item.on_cancel)
+                        .content(
+                            PathIcon::new()
+                                .data("M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z")
+                                .width(11.0)
+                                .height(11.0),
+                        )
+                        .into(),
+                ));
+            } else if item.has_path {
+                // Safari magnifying-glass icon -> Show in File Explorer
+                actions.push((
+                    Key::from("reveal"),
+                    Button::new()
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .width(28.0)
+                        .height(28.0)
+                        .style(ButtonStyle::Subtle)
+                        .resource_overrides(zero_padding_overrides())
+                        .on_click(item.on_reveal)
+                        .content(
+                            PathIcon::new()
+                                .data("M 7,2.2 A 4.8,4.8 0 1 0 7,11.8 A 4.8,4.8 0 1 0 7,2.2 Z M 7,3.5 A 3.5,3.5 0 1 1 7,10.5 A 3.5,3.5 0 1 1 7,3.5 Z M 10.6,9.7 L 14,13.1 L 13.1,14 L 9.7,10.6 Z")
+                                .width(14.0)
+                                .height(14.0),
+                        )
+                        .into(),
+                ));
+            }
+
+            let action_row = StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(2.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(2)
+                .keyed_children(actions);
+
+            rows.push(
+                Border::new()
+                    .corner_radius(CornerRadius::uniform(10.0))
+                    .background(Brush::from(Color::argb(0x16, 0xFF, 0xFF, 0xFF)))
+                    .border_thickness(Thickness::uniform(1.0))
+                    .border_brush(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
+                    .padding(Thickness::new(10.0, 8.0, 8.0, 8.0))
+                    .content(
+                        Grid::new()
+                            .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
+                            .column_spacing(10.0)
+                            .children((file_badge, info_col, action_row)),
+                    )
+                    .into(),
+            );
+        }
+
+        rows.push(action_btn("Clear Completed Downloads", model.on_clear));
+    }
+
+    wrap_popover_card_with_width(rows, HorizontalAlignment::Right, 360.0, model.anim_progress)
 }
 
-fn wrap_popover_card_with_width(rows: Vec<View>, align: HorizontalAlignment, width: f64) -> View {
+pub fn build_search_suggestions(model: SearchSuggestionsPopoverModel) -> View {
+    if model.items.is_empty() {
+        return View::empty();
+    }
+
+    let mut rows: Vec<(Key, View)> = Vec::new();
+    let mut last_section: &str = "";
+    let mut idx = 0usize;
+
+    for item in model.items {
+        if item.section != last_section {
+            last_section = item.section;
+            rows.push((
+                Key::from(format!("sec-{idx}")),
+                TextBlock::new()
+                    .text(item.section)
+                    .font_size(10.5)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                    .margin(Thickness::new(8.0, if idx == 0 { 2.0 } else { 6.0 }, 8.0, 2.0))
+                    .into(),
+            ));
+        }
+
+        let leading: View = if let Some(path) = item.favicon_path.as_ref()
+            && let Ok(img) = Image::new().source_file(path)
+        {
+            Border::new()
+                .width(16.0)
+                .height(16.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(0)
+                .content(img.width(15.0).height(15.0))
+                .into()
+        } else {
+            let glyph = if item.section == "Search Suggestions" {
+                "M 7,2.2 A 4.8,4.8 0 1 0 7,11.8 A 4.8,4.8 0 1 0 7,2.2 Z M 7,3.5 A 3.5,3.5 0 1 1 7,10.5 A 3.5,3.5 0 1 1 7,3.5 Z M 10.6,9.7 L 14,13.1 L 13.1,14 L 9.7,10.6 Z"
+            } else {
+                "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z"
+            };
+            PathIcon::new()
+                .data(glyph)
+                .width(14.0)
+                .height(14.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(0)
+                .into()
+        };
+
+        let text_col: View = if item.subtitle.is_empty() {
+            TextBlock::new()
+                .text(item.title)
+                .font_size(12.5)
+                .max_lines(1)
+                .text_trimming(TextTrimming::CharacterEllipsis)
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(1)
+                .into()
+        } else {
+            StackPanel::new()
+                .spacing(1.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(1)
+                .children((
+                    TextBlock::new()
+                        .text(item.title)
+                        .font_size(12.5)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .max_lines(1)
+                        .text_trimming(TextTrimming::CharacterEllipsis),
+                    TextBlock::new()
+                        .text(item.subtitle)
+                        .font_size(10.5)
+                        .foreground(Brush::from(Color::argb(0x99, 0xFF, 0xFF, 0xFF)))
+                        .max_lines(1)
+                        .text_trimming(TextTrimming::CharacterEllipsis),
+                ))
+                .into()
+        };
+
+        let row_bg = if item.is_selected {
+            Color::argb(0x48, 0x0A, 0x84, 0xFF)
+        } else {
+            Color::argb(0x00, 0x00, 0x00, 0x00)
+        };
+
+        rows.push((
+            Key::from(format!("row-{idx}")),
+            Border::new()
+                .corner_radius(CornerRadius::uniform(8.0))
+                .background(Brush::from(row_bg))
+                .content(
+                    Button::new()
+                        .min_height(32.0)
+                        .horizontal_alignment(HorizontalAlignment::Stretch)
+                        .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                        .style(ButtonStyle::Subtle)
+                        .resource_overrides(zero_padding_overrides())
+                        .on_click(item.on_activate)
+                        .content(
+                            Border::new()
+                                .padding(Thickness::new(10.0, 5.0, 10.0, 5.0))
+                                .content(
+                                    Grid::new()
+                                        .columns([GridLength::Auto, GridLength::Star(1.0)])
+                                        .column_spacing(10.0)
+                                        .children((leading, text_col)),
+                                ),
+                        ),
+                )
+                .into(),
+        ));
+        idx += 1;
+    }
+
+    let _ = (model.query, model.on_close);
+    let anim = model.anim_progress.clamp(0.0, 1.0);
+    let top_margin = 6.0 + (1.0 - anim) * 8.0;
+
+    Border::new()
+        .width(540.0)
+        .max_height(320.0)
+        .opacity(anim)
+        .corner_radius(CornerRadius::uniform(14.0))
+        .background(Brush::from(Color::argb(0xF2, 0x1E, 0x20, 0x26)))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(Color::argb(0x3C, 0xFF, 0xFF, 0xFF)))
+        .margin(Thickness::new(0.0, top_margin, 0.0, 0.0))
+        .padding(Thickness::new(8.0, 8.0, 8.0, 8.0))
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Top)
+        .content(
+            ScrollViewer::new()
+                .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+                .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+                .content(StackPanel::new().spacing(2.0).keyed_children(rows)),
+        )
+        .into()
+}
+
+fn wrap_popover_card(rows: Vec<View>, align: HorizontalAlignment, anim_progress: f64) -> View {
+    wrap_popover_card_with_width(rows, align, 356.0, anim_progress)
+}
+
+fn wrap_popover_card_with_width(
+    rows: Vec<View>,
+    align: HorizontalAlignment,
+    width: f64,
+    anim_progress: f64,
+) -> View {
+    let anim = anim_progress.clamp(0.0, 1.0);
+    let top_margin = 12.0 + (1.0 - anim) * 10.0;
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
@@ -1085,11 +1475,12 @@ fn wrap_popover_card_with_width(rows: Vec<View>, align: HorizontalAlignment, wid
 
     Border::new()
         .width(width)
+        .opacity(anim)
         .corner_radius(CornerRadius::uniform(14.0))
         .background(Brush::from(Color::argb(0xF0, 0x22, 0x22, 0x27)))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(Color::argb(0x36, 0xFF, 0xFF, 0xFF)))
-        .margin(Thickness::uniform(12.0))
+        .margin(Thickness::new(12.0, top_margin, 12.0, 12.0))
         .padding(Thickness::uniform(16.0))
         .horizontal_alignment(align)
         .vertical_alignment(VerticalAlignment::Top)
