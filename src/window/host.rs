@@ -1953,7 +1953,7 @@ pub fn set_window_dark_titlebar(window: NativeWindow, dark: bool) {
         // SAFETY: valid HWND and 4-byte BOOL attribute payload.
         unsafe {
             let _ = DwmSetWindowAttribute(
-                window.raw(),
+                window.as_raw(),
                 DWMWA_USE_IMMERSIVE_DARK_MODE,
                 (&val as *const i32).cast(),
                 std::mem::size_of::<i32>() as u32,
@@ -2012,7 +2012,7 @@ fn find_window_by_title(required_title: &str) -> Option<NativeWindow> {
         if len > 0 {
             let title = String::from_utf16_lossy(&buf[..len as usize]);
             if title.contains(state.needle) {
-                state.found = Some(NativeWindow(hwnd as isize));
+                state.found = Some(NativeWindow { handle: hwnd });
                 return 0;
             }
         }
@@ -2042,6 +2042,7 @@ pub fn focus_window_by_title(required_title: &str) -> bool {
         #[link(name = "user32")]
         unsafe extern "system" {
             fn IsIconic(hwnd: *mut core::ffi::c_void) -> i32;
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
             fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
             fn BringWindowToTop(hwnd: *mut core::ffi::c_void) -> i32;
         }
@@ -2078,12 +2079,12 @@ pub fn focus_window_by_title(required_title: &str) -> bool {
         }
 
         let mut ctx = FindCtx {
-            pid: unsafe { GetCurrentProcessId() },
+            pid: std::process::id(),
             needle: required_title,
             found: core::ptr::null_mut(),
         };
         unsafe {
-            EnumWindows(enum_proc, (&mut ctx as *mut FindCtx<'_>) as isize);
+            EnumWindows(Some(enum_proc), (&mut ctx as *mut FindCtx<'_>) as isize);
         }
         if ctx.found.is_null() {
             return false;

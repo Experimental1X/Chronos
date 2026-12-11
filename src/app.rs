@@ -363,8 +363,8 @@ impl ChronosNaviApp {
         self.thumb_seq = self.thumb_seq.wrapping_add(1);
         let path = dir.join(format!("trans-{}-{}.bmp", tab_id, self.thumb_seq));
         let (vw, vh) = self.viewport_size_dips.unwrap_or((1280.0, 760.0));
-        let cap_w = (vw.round() as i32).clamp(480, 1280);
-        let cap_h = (vh.round() as i32).clamp(320, 800);
+        let cap_w = (vw.round() as u32).clamp(480, 1280);
+        let cap_h = (vh.round() as u32).clamp(320, 800);
         if window::host::capture_window_thumbnail_bmp(hwnd, &path, cap_w, cap_h) {
             Some(path)
         } else {
