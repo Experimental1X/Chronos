@@ -373,9 +373,7 @@ impl ChronosNaviApp {
             .collect();
         let fav_dir = self.services.user_data_dir.join("Favicons");
         let file_path = fav_dir.join(format!("{safe_name}.png"));
-        if file_path.is_file()
-            && std::fs::metadata(&file_path).is_ok_and(|m| m.len() > 64)
-        {
+        if file_path.is_file() && std::fs::metadata(&file_path).is_ok_and(|m| m.len() > 64) {
             self.favicon_cache.insert(host.clone(), file_path.clone());
             self.attach_favicon_to_matching_tabs(&host, &file_path);
             return;
@@ -481,14 +479,25 @@ impl ChronosNaviApp {
     fn build_suggestion_items(
         &self,
         cfg: &crate::state::BrowserConfigData,
-    ) -> Vec<(&'static str, String, String, Option<PathBuf>, SuggestionTarget)> {
+    ) -> Vec<(
+        &'static str,
+        String,
+        String,
+        Option<PathBuf>,
+        SuggestionTarget,
+    )> {
         let query = self.address_draft.trim();
         if query.is_empty() {
             return Vec::new();
         }
         let needle = query.to_ascii_lowercase();
-        let mut out: Vec<(&'static str, String, String, Option<PathBuf>, SuggestionTarget)> =
-            Vec::new();
+        let mut out: Vec<(
+            &'static str,
+            String,
+            String,
+            Option<PathBuf>,
+            SuggestionTarget,
+        )> = Vec::new();
 
         // 1. Top Hit
         let favorites: [(&str, &str); 4] = [
@@ -550,7 +559,9 @@ impl ChronosNaviApp {
                     "Switch to Tab",
                     tab.display_title().to_owned(),
                     extract_clean_domain(&tab.url),
-                    tab.favicon_path.clone().or_else(|| self.favicon_for_url(&tab.url)),
+                    tab.favicon_path
+                        .clone()
+                        .or_else(|| self.favicon_for_url(&tab.url)),
                     SuggestionTarget::SwitchTab(tab.id),
                 ));
                 tab_hits += 1;
@@ -613,7 +624,6 @@ impl ChronosNaviApp {
 
         out
     }
-
 
     fn compute_pane_bounds(&self, parent: NativeWindow) -> Vec<(TabId, ChildBounds)> {
         let cfg = self.services.snapshot_config();
@@ -1249,7 +1259,10 @@ impl Component for ChronosNaviApp {
             address_editing: self.address_editing,
             has_active_url: !active_url.is_empty() && active_url != START_PAGE_TOKEN,
             downloads_visible: !self.downloads.is_empty(),
-            downloads_active: self.downloads.iter().any(|d| d.is_in_progress && !d.is_canceled),
+            downloads_active: self
+                .downloads
+                .iter()
+                .any(|d| d.is_in_progress && !d.is_canceled),
             downloads_progress: {
                 let active_dls: Vec<&DownloadRecord> = self
                     .downloads
@@ -1783,7 +1796,8 @@ impl Component for ChronosNaviApp {
                 window::host::reveal_in_file_explorer(&path);
             }
             Message::DownloadClearCompleted => {
-                self.downloads.retain(|d| d.is_in_progress && !d.is_canceled);
+                self.downloads
+                    .retain(|d| d.is_in_progress && !d.is_canceled);
                 if self.downloads.is_empty() && self.active_popover == PopoverKind::Downloads {
                     self.set_popover(PopoverKind::None, context);
                 } else {
@@ -2460,25 +2474,25 @@ impl ChronosNaviApp {
                 let items: Vec<ui::popovers::SearchSuggestionRow> = raw_items
                     .into_iter()
                     .enumerate()
-                    .map(
-                        |(i, (section, title, subtitle, favicon_path, target))| {
-                            ui::popovers::SearchSuggestionRow {
-                                section,
-                                title,
-                                subtitle,
-                                is_selected: self.suggestion_selected == Some(i),
-                                favicon_path,
-                                on_activate: context.message(Message::ActivateSuggestion(target)),
-                            }
-                        },
-                    )
+                    .map(|(i, (section, title, subtitle, favicon_path, target))| {
+                        ui::popovers::SearchSuggestionRow {
+                            section,
+                            title,
+                            subtitle,
+                            is_selected: self.suggestion_selected == Some(i),
+                            favicon_path,
+                            on_activate: context.message(Message::ActivateSuggestion(target)),
+                        }
+                    })
                     .collect();
-                ui::popovers::build_search_suggestions(ui::popovers::SearchSuggestionsPopoverModel {
-                    anim_progress: self.popover_anim,
-                    query: self.address_draft.clone(),
-                    items,
-                    on_close: context.message(Message::DismissOverlay),
-                })
+                ui::popovers::build_search_suggestions(
+                    ui::popovers::SearchSuggestionsPopoverModel {
+                        anim_progress: self.popover_anim,
+                        query: self.address_draft.clone(),
+                        items,
+                        on_close: context.message(Message::DismissOverlay),
+                    },
+                )
             }
         }
     }
@@ -2859,7 +2873,6 @@ mod tests {
         assert_eq!(opts.vault_path(), opts.data_dir.join("vault.sqlite"));
     }
 }
-
 
 fn format_bytes(bytes: i64) -> String {
     let b = bytes.max(0) as f64;

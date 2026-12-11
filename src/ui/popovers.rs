@@ -213,7 +213,6 @@ pub struct SearchSuggestionsPopoverModel {
     pub on_close: Callback<()>,
 }
 
-
 pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
     let mut rows: Vec<View> = vec![
         popover_header(

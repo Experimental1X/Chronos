@@ -1053,7 +1053,13 @@ pub fn discover_rich_extensions(user_data_dir: &Path) -> Vec<DiscoveredExtension
 
     // Also enumerate CEF/Chromium installed extensions under Default/Extensions
     scan_chromium_extensions_dir(&user_data_dir.join("Default").join("Extensions"), &mut found);
-    scan_chromium_extensions_dir(&user_data_dir.join("CefCache").join("Default").join("Extensions"), &mut found);
+    scan_chromium_extensions_dir(
+        &user_data_dir
+            .join("CefCache")
+            .join("Default")
+            .join("Extensions"),
+        &mut found,
+    );
 
     found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     found.dedup_by(|a, b| a.id == b.id);
