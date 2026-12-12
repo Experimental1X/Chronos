@@ -1479,16 +1479,16 @@ impl ChronosNaviApp {
         let items: Vec<FloatingSuggestionItem> = raw_items
             .into_iter()
             .enumerate()
-            .map(|(i, (section, title, subtitle, favicon_path, target))| {
-                FloatingSuggestionItem {
+            .map(
+                |(i, (section, title, subtitle, favicon_path, target))| FloatingSuggestionItem {
                     section,
                     title,
                     subtitle,
                     is_selected: self.suggestion_selected == Some(i),
                     favicon_path,
                     target,
-                }
-            })
+                },
+            )
             .collect();
         let anchor = self.compute_suggestions_anchor(items.len());
         let is_light = cfg.theme.is_light();

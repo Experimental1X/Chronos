@@ -783,9 +783,10 @@ impl Component for FloatingSuggestionsWindow {
                             .horizontal_content_alignment(HorizontalAlignment::Stretch)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding())
-                            .on_click(context.message(FloatingSuggestionsMsg::Activate(
-                                item.target.clone(),
-                            )))
+                            .on_click(
+                                context
+                                    .message(FloatingSuggestionsMsg::Activate(item.target.clone())),
+                            )
                             .content(
                                 Border::new()
                                     .padding(Thickness::new(10.0, 5.0, 10.0, 5.0))
@@ -873,8 +874,8 @@ impl Component for FloatingSuggestionsWindow {
                     if self.opened_at.elapsed() >= Duration::from_millis(220)
                         && let Some(owner) = self.snapshot.owner_window
                     {
-                        let owner_lost_focus = !host::is_window_foreground(owner)
-                            && !host::is_window_foreground(win);
+                        let owner_lost_focus =
+                            !host::is_window_foreground(owner) && !host::is_window_foreground(win);
                         let clicked_outside = host::is_click_outside_popup_and_topbar(
                             win,
                             owner,

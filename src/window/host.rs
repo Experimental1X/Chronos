@@ -2125,11 +2125,7 @@ pub fn client_to_screen_point(window: NativeWindow, x: i32, y: i32) -> Option<(i
         let mut pt = WinPoint { x, y };
         // SAFETY: valid HWND and writable WinPoint on stack.
         let ok = unsafe { ClientToScreen(window.as_raw(), &mut pt) };
-        if ok != 0 {
-            Some((pt.x, pt.y))
-        } else {
-            None
-        }
+        if ok != 0 { Some((pt.x, pt.y)) } else { None }
     }
 }
 
@@ -2188,11 +2184,7 @@ pub fn configure_floating_popup_window(
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
             let stripped = style
-                & !(WS_CAPTION
-                    | WS_THICKFRAME
-                    | WS_SYSMENU
-                    | WS_MINIMIZEBOX
-                    | WS_MAXIMIZEBOX);
+                & !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
             let next_style = stripped | WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
             SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
 
