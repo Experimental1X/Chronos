@@ -3330,7 +3330,7 @@ pub fn start_page_data_url(
     let title = if is_private {
         "Private Browsing"
     } else {
-        "Start Page"
+        "Chronos Navi Start Page"
     };
     let light = is_light && !is_private;
     let scheme = if light { "light" } else { "dark" };
@@ -3561,8 +3561,8 @@ pub fn start_page_data_url(
             </svg>
           </div>
           <div>
-            <div class="privacy-count">{blocked_total}</div>
-            <div class="privacy-desc">Trackers prevented from profiling you by EasyList &amp; EasyPrivacy.</div>
+            <div class="privacy-count">{blocked_total} trackers prevented</div>
+            <div class="privacy-desc">From profiling you by EasyList &amp; EasyPrivacy.</div>
           </div>
         </div>
         <button id="privacy-more-btn" class="link-btn" type="button">Show More</button>
