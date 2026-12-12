@@ -600,8 +600,8 @@ fn build_address_pill(
             Button::new()
                 .min_width(0.0)
                 .min_height(0.0)
-                .width(26.0)
-                .height(24.0)
+                .width(28.0)
+                .height(26.0)
                 .style(ButtonStyle::Subtle)
                 .resource_overrides(zero_padding_overrides())
                 .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -610,8 +610,8 @@ fn build_address_pill(
                 .content(
                     PathIcon::new()
                         .data(ICON_PLUS)
-                        .width(12.0)
-                        .height(12.0)
+                        .width(13.0)
+                        .height(13.0)
                         .horizontal_alignment(HorizontalAlignment::Center)
                         .vertical_alignment(VerticalAlignment::Center),
                 )

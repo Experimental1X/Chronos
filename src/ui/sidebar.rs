@@ -13,6 +13,7 @@ use crate::tabs::{GroupId, TabId};
 
 pub const SIDEBAR_WIDTH_DIPS: f64 = 240.0;
 
+const ICON_SMALL_PLUS: &str = "M 7.3,2.5 H 8.7 V 7.3 H 13.5 V 8.7 H 8.7 V 13.5 H 7.3 V 8.7 H 2.5 V 7.3 H 7.3 Z";
 const ICON_SMALL_CLOSE: &str = "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z";
 const ICON_GLOBE: &str = "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
 const ICON_BOOKMARK: &str = "M 4,2.2 H 12 A 1,1 0 0 1 13,3.2 V 14 L 8,11.2 L 3,14 V 3.2 A 1,1 0 0 1 4,2.2 Z M 4.4,3.6 V 11.6 L 8,9.6 L 11.6,11.6 V 3.6 Z";
@@ -40,6 +41,8 @@ pub struct SidebarFavorite {
     pub url: String,
     pub favicon_path: Option<std::path::PathBuf>,
     pub on_open: Callback<()>,
+    pub on_open_new_tab: Option<Callback<()>>,
+    pub on_delete: Option<Callback<()>>,
 }
 
 #[derive(Debug, Clone)]
@@ -284,6 +287,8 @@ pub fn build(model: SidebarModel) -> View {
             fav.favicon_path.as_deref(),
             primary_fg,
             fav.on_open,
+            fav.on_open_new_tab,
+            fav.on_delete,
         ));
     }
 
@@ -473,6 +478,8 @@ fn sidebar_bookmark_button(
     favicon_path: Option<&std::path::Path>,
     fg: Color,
     on_click: Callback<()>,
+    on_open_new_tab: Option<Callback<()>>,
+    on_delete: Option<Callback<()>>,
 ) -> View {
     let leading: View = if let Some(path) = favicon_path
         && let Ok(img) = Image::new().source_file(path)
@@ -482,11 +489,12 @@ fn sidebar_bookmark_button(
         vector_icon(ICON_BOOKMARK).into()
     };
 
-    Button::new()
+    let open_btn = Button::new()
         .height(28.0)
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .horizontal_content_alignment(HorizontalAlignment::Left)
         .style(ButtonStyle::Subtle)
+        .grid_column(0)
         .on_click(on_click)
         .content(
             StackPanel::new()
@@ -502,7 +510,63 @@ fn sidebar_bookmark_button(
                         .max_lines(1)
                         .text_trimming(TextTrimming::CharacterEllipsis),
                 )),
-        )
+        );
+
+    let new_tab_btn: View = if let Some(cb) = on_open_new_tab {
+        Button::new()
+            .min_width(0.0)
+            .min_height(0.0)
+            .width(24.0)
+            .height(24.0)
+            .style(ButtonStyle::Subtle)
+            .resource_overrides(zero_padding())
+            .horizontal_content_alignment(HorizontalAlignment::Center)
+            .vertical_content_alignment(VerticalAlignment::Center)
+            .grid_column(1)
+            .on_click(cb)
+            .content(
+                PathIcon::new()
+                    .data(ICON_SMALL_PLUS)
+                    .width(10.0)
+                    .height(10.0)
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center),
+            )
+            .into()
+    } else {
+        View::empty()
+    };
+
+    let delete_btn: View = if let Some(cb) = on_delete {
+        Button::new()
+            .min_width(0.0)
+            .min_height(0.0)
+            .width(24.0)
+            .height(24.0)
+            .style(ButtonStyle::Subtle)
+            .resource_overrides(zero_padding())
+            .horizontal_content_alignment(HorizontalAlignment::Center)
+            .vertical_content_alignment(VerticalAlignment::Center)
+            .grid_column(2)
+            .on_click(cb)
+            .content(
+                PathIcon::new()
+                    .data(ICON_SMALL_CLOSE)
+                    .width(10.0)
+                    .height(10.0)
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center),
+            )
+            .into()
+    } else {
+        View::empty()
+    };
+
+    Grid::new()
+        .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
+        .column_spacing(1.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .children((open_btn, new_tab_btn, delete_btn))
         .into()
 }
 

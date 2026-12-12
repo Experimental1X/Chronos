@@ -15,6 +15,7 @@ pub const START_PAGE_TOKEN: &str = "chronos://start";
 
 /// Filename of the persisted JSON preferences inside `%LOCALAPPDATA%\Chronos Navi\UserData`.
 pub const SETTINGS_FILENAME: &str = "settings.json";
+pub const HISTORY_FILENAME: &str = "history.json";
 
 /// Search engine options matching macOS 27 Safari's General & Search Settings panes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -697,26 +698,75 @@ pub struct BookmarkEntry {
     pub folder: BookmarkFolder,
 }
 
+/// Normalizes a bookmark URL for deduplication (trimmed, lowercase scheme/host, no trailing `/`).
+pub fn normalize_bookmark_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if trimmed.eq_ignore_ascii_case(START_PAGE_TOKEN) {
+        return START_PAGE_TOKEN.to_owned();
+    }
+    let without_slash = trimmed.trim_end_matches('/');
+    if let Some((scheme, rest)) = without_slash.split_once("://") {
+        let mut parts = rest.splitn(2, '/');
+        let host = parts.next().unwrap_or("").to_ascii_lowercase();
+        let path = parts.next().unwrap_or("");
+        if path.is_empty() {
+            format!("{}://{host}", scheme.to_ascii_lowercase())
+        } else {
+            format!("{}://{host}/{path}", scheme.to_ascii_lowercase())
+        }
+    } else {
+        without_slash.to_ascii_lowercase()
+    }
+}
+
+/// Removes duplicate bookmarks by normalized URL (keeping the first occurrence)
+/// and strips redundant `chronos://start` entries since Start Page is pinned.
+pub fn deduplicate_bookmarks(bookmarks: &mut Vec<BookmarkEntry>) {
+    let mut seen = std::collections::HashSet::new();
+    bookmarks.retain(|b| {
+        let norm = normalize_bookmark_url(&b.url);
+        if norm.is_empty() || norm == START_PAGE_TOKEN {
+            return false;
+        }
+        seen.insert(norm)
+    });
+}
+
+/// Persisted browsing history entry stored in `%LOCALAPPDATA%\Chronos Navi\UserData\history.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub url: String,
+    pub title: String,
+    pub timestamp: u64,
+    #[serde(default)]
+    pub favicon_url: String,
+}
+
 pub fn default_bookmarks() -> Vec<BookmarkEntry> {
     vec![
         BookmarkEntry {
-            title: "Start Page".to_owned(),
-            url: START_PAGE_TOKEN.to_owned(),
-            folder: BookmarkFolder::Favorites,
-        },
-        BookmarkEntry {
-            title: "DuckDuckGo Search".to_owned(),
-            url: "https://duckduckgo.com".to_owned(),
-            folder: BookmarkFolder::Favorites,
-        },
-        BookmarkEntry {
-            title: "YouTube (4K/8K Codecs)".to_owned(),
+            title: "YouTube".to_owned(),
             url: "https://www.youtube.com".to_owned(),
+            folder: BookmarkFolder::Favorites,
+        },
+        BookmarkEntry {
+            title: "DuckDuckGo".to_owned(),
+            url: "https://duckduckgo.com".to_owned(),
             folder: BookmarkFolder::Favorites,
         },
         BookmarkEntry {
             title: "GitHub".to_owned(),
             url: "https://github.com".to_owned(),
+            folder: BookmarkFolder::Favorites,
+        },
+        BookmarkEntry {
+            title: "Wikipedia".to_owned(),
+            url: "https://en.wikipedia.org".to_owned(),
+            folder: BookmarkFolder::Favorites,
+        },
+        BookmarkEntry {
+            title: "Apple".to_owned(),
+            url: "https://www.apple.com".to_owned(),
             folder: BookmarkFolder::Favorites,
         },
     ]
@@ -855,6 +905,7 @@ impl BrowserConfigData {
             return Self::default();
         };
         let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+        deduplicate_bookmarks(&mut cfg.bookmarks);
         cfg.glass_tint = cfg.glass_tint.clamp(0.0, 1.0);
         cfg.version = 1;
         cfg
@@ -894,6 +945,7 @@ pub enum CrossWindowCommand {
 #[derive(Clone)]
 pub struct AppServices {
     pub config: Arc<Mutex<BrowserConfigData>>,
+    pub history: Arc<Mutex<Vec<HistoryEntry>>>,
     pub blocker: Arc<PrivacyBlocker>,
     pub ledger: Arc<PrivacyLedger>,
     pub vault: VaultManager,
@@ -913,6 +965,7 @@ impl std::fmt::Debug for AppServices {
 impl AppServices {
     pub fn new(user_data_dir: PathBuf) -> Self {
         let loaded_cfg = BrowserConfigData::load_from_dir(&user_data_dir);
+        let loaded_history = load_history_from_dir(&user_data_dir);
         let custom_rules = user_data_dir.join("filters.txt");
         let blocker = Arc::new(PrivacyBlocker::load_with_user_file(&custom_rules));
         let ledger = Arc::new(PrivacyLedger::default());
@@ -921,6 +974,7 @@ impl AppServices {
         let vault = VaultManager::new(&user_data_dir);
         Self {
             config: Arc::new(Mutex::new(loaded_cfg)),
+            history: Arc::new(Mutex::new(loaded_history)),
             blocker,
             ledger,
             vault,
@@ -936,7 +990,8 @@ impl AppServices {
 
     pub fn add_bookmark(&self, title: String, url: String, folder: BookmarkFolder) {
         let clean_url = url.trim().to_owned();
-        if clean_url.is_empty() {
+        let norm = normalize_bookmark_url(&clean_url);
+        if norm.is_empty() || norm == START_PAGE_TOKEN {
             return;
         }
         let clean_title = if title.trim().is_empty() {
@@ -945,12 +1000,14 @@ impl AppServices {
             title.trim().to_owned()
         };
         let _ = self.update_config(|cfg| {
+            deduplicate_bookmarks(&mut cfg.bookmarks);
             if let Some(existing) = cfg
                 .bookmarks
                 .iter_mut()
-                .find(|b| b.url.eq_ignore_ascii_case(&clean_url) && b.folder == folder)
+                .find(|b| normalize_bookmark_url(&b.url) == norm)
             {
                 existing.title = clean_title;
+                existing.folder = folder;
             } else {
                 cfg.bookmarks.push(BookmarkEntry {
                     title: clean_title,
@@ -959,6 +1016,81 @@ impl AppServices {
                 });
             }
         });
+    }
+
+    pub fn remove_bookmark(&self, url: &str) {
+        let norm = normalize_bookmark_url(url);
+        if norm.is_empty() {
+            return;
+        }
+        let _ = self.update_config(|cfg| {
+            cfg.bookmarks
+                .retain(|b| normalize_bookmark_url(&b.url) != norm);
+        });
+    }
+
+    pub fn snapshot_history(&self) -> Vec<HistoryEntry> {
+        self.history.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    pub fn record_history(&self, title: &str, url: &str) -> Vec<HistoryEntry> {
+        let trimmed = url.trim();
+        if trimmed.is_empty()
+            || trimmed == START_PAGE_TOKEN
+            || trimmed.starts_with("data:")
+            || trimmed.starts_with("about:")
+            || trimmed.starts_with("chrome:")
+            || trimmed.starts_with("chronos-action:")
+        {
+            return self.snapshot_history();
+        }
+        let host = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"))
+            .and_then(|r| r.split(['/', '?', '#']).next())
+            .unwrap_or("")
+            .trim_start_matches("www.")
+            .to_ascii_lowercase();
+        let clean_title = if title.trim().is_empty() {
+            if host.is_empty() {
+                trimmed.to_owned()
+            } else {
+                host.clone()
+            }
+        } else {
+            title.trim().to_owned()
+        };
+        let favicon_url = if host.contains('.') {
+            format!("https://www.google.com/s2/favicons?domain={host}&sz=128")
+        } else {
+            String::new()
+        };
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Ok(mut guard) = self.history.lock() {
+            if let Some(pos) = guard.iter().position(|e| e.url == trimmed) {
+                guard.remove(pos);
+            }
+            guard.insert(
+                0,
+                HistoryEntry {
+                    url: trimmed.to_owned(),
+                    title: clean_title,
+                    timestamp,
+                    favicon_url,
+                },
+            );
+            if guard.len() > 500 {
+                guard.truncate(500);
+            }
+            let snap = guard.clone();
+            drop(guard);
+            save_history_to_dir(&snap, &self.user_data_dir);
+            return snap;
+        }
+        Vec::new()
     }
 
     pub fn update_config<F: FnOnce(&mut BrowserConfigData)>(&self, edit: F) -> BrowserConfigData {
@@ -981,6 +1113,24 @@ impl AppServices {
 
     pub fn take_command(&self) -> Option<CrossWindowCommand> {
         self.pending_command.lock().ok().and_then(|mut g| g.take())
+    }
+}
+
+fn load_history_from_dir(user_data_dir: &Path) -> Vec<HistoryEntry> {
+    let path = user_data_dir.join(HISTORY_FILENAME);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_history_to_dir(entries: &[HistoryEntry], user_data_dir: &Path) {
+    if std::fs::create_dir_all(user_data_dir).is_err() {
+        return;
+    }
+    let path = user_data_dir.join(HISTORY_FILENAME);
+    if let Ok(json) = serde_json::to_string_pretty(entries) {
+        let _ = std::fs::write(&path, json);
     }
 }
 

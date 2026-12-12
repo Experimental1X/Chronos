@@ -36,6 +36,10 @@ pub enum EngineEvent {
         can_go_back: bool,
         can_go_forward: bool,
     },
+    /// A tab's main frame finished loading (`OnLoadEnd`).
+    LoadEnded { tab_id: TabId, url: String },
+    /// The Start Page right-click context menu requested deleting a bookmark.
+    DeleteBookmark { url: String },
     /// A link or popup requested a new tab inside the same window.
     OpenTabRequested { url: String },
     /// Apple-cloud authentication URL was blocked by offline vault policy.
@@ -1342,6 +1346,24 @@ mod imp {
                     },
                 );
             }
+
+            fn on_load_end(
+                &self,
+                _browser: Option<&mut Browser>,
+                frame: Option<&mut Frame>,
+                _http_status_code: ::std::os::raw::c_int,
+            ) {
+                if frame.is_some_and(|f| f.is_main() != 0) {
+                    let url = self.shared.tab_url(self.tab_id);
+                    self.shared.emit(
+                        self.window_id,
+                        EngineEvent::LoadEnded {
+                            tab_id: self.tab_id,
+                            url,
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -1394,6 +1416,25 @@ mod imp {
                 let res_type = req.resource_type();
 
                 if res_type == ResourceType::MAIN_FRAME {
+                    if let Some(encoded) = url.strip_prefix("chronos-action://delete-bookmark?url=")
+                    {
+                        self.shared.emit(
+                            self.window_id,
+                            EngineEvent::DeleteBookmark {
+                                url: percent_decode_url(encoded),
+                            },
+                        );
+                        return ReturnValue::CANCEL;
+                    }
+                    if let Some(encoded) = url.strip_prefix("chronos-action://open-new-tab?url=") {
+                        self.shared.emit(
+                            self.window_id,
+                            EngineEvent::OpenTabRequested {
+                                url: percent_decode_url(encoded),
+                            },
+                        );
+                        return ReturnValue::CANCEL;
+                    }
                     if let GuardDecision::Redirect { .. } = policy::evaluate(&url) {
                         self.shared.emit(
                             self.window_id,
@@ -1535,6 +1576,25 @@ mod imp {
                 }
             }
         }
+    }
+
+    fn percent_decode_url(input: &str) -> String {
+        let bytes = input.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                let hex = &input[i + 1..i + 3];
+                if let Ok(b) = u8::from_str_radix(hex, 16) {
+                    out.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
     }
 
     fn unique_download_path(dir: &std::path::Path, suggested: &str) -> std::path::PathBuf {

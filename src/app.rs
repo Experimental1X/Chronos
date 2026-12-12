@@ -182,6 +182,7 @@ pub enum Message {
     BookmarkTitleChanged(String),
     BookmarkFolderChanged(usize),
     BookmarkConfirm,
+    DeleteBookmark(String),
     TogglePip,
     GoBack,
     GoForward,
@@ -393,16 +394,7 @@ impl ChronosNaviApp {
     }
 
     fn tab_width_factor(&self, id: TabId) -> f64 {
-        if let Some((closing_id, started)) = self.closing_tab_anim
-            && closing_id == id
-        {
-            let t = started.elapsed().as_secs_f64() / 0.16;
-            return (1.0 - safari_ease_out(t)).clamp(0.05, 1.0);
-        }
-        if let Some(started) = self.tab_open_anims.get(&id) {
-            let t = started.elapsed().as_secs_f64() / 0.18;
-            return safari_ease_out(t).clamp(0.08, 1.0);
-        }
+        let _ = id;
         1.0
     }
 
@@ -464,7 +456,7 @@ impl ChronosNaviApp {
         self.anim_last_tick = Instant::now();
         let _task = context.spawn_background(move |token| {
             if !token.is_cancelled() {
-                std::thread::sleep(Duration::from_millis(16));
+                std::thread::sleep(Duration::from_millis(8));
             }
             Message::AnimTick
         });
@@ -601,11 +593,28 @@ impl ChronosNaviApp {
                 }
             })
             .collect();
-        let fav_dir = self.services.user_data_dir.join("Favicons");
+        let fav_dir = self.services.user_data_dir.join("favicons");
         let file_path = fav_dir.join(format!("{safe_name}.png"));
+        let legacy_path = self
+            .services
+            .user_data_dir
+            .join("Favicons")
+            .join(format!("{safe_name}.png"));
         if file_path.is_file() && std::fs::metadata(&file_path).is_ok_and(|m| m.len() > 64) {
             self.favicon_cache.insert(host.clone(), file_path.clone());
             self.attach_favicon_to_matching_tabs(&host, &file_path);
+            return;
+        }
+        if legacy_path.is_file() && std::fs::metadata(&legacy_path).is_ok_and(|m| m.len() > 64) {
+            let _ = std::fs::create_dir_all(&fav_dir);
+            let _ = std::fs::copy(&legacy_path, &file_path);
+            let resolved = if file_path.is_file() {
+                file_path
+            } else {
+                legacy_path
+            };
+            self.favicon_cache.insert(host.clone(), resolved.clone());
+            self.attach_favicon_to_matching_tabs(&host, &resolved);
             return;
         }
         if !self.favicon_inflight.insert(host.clone()) {
@@ -613,10 +622,15 @@ impl ChronosNaviApp {
         }
         let fetch_host = host.clone();
         let _task = context.spawn_background(move |_| {
-            let url = format!("https://www.google.com/s2/favicons?domain={fetch_host}&sz=32");
-            if let Some(bytes) = window::host::http_get_bytes(&url, 3500, 128 * 1024)
-                && bytes.len() > 64
-            {
+            let apple_url = format!("https://{fetch_host}/apple-touch-icon.png");
+            let s2_url = format!("https://www.google.com/s2/favicons?domain={fetch_host}&sz=128");
+            let fetched = window::host::http_get_bytes(&apple_url, 2500, 256 * 1024)
+                .filter(|b| is_supported_image_bytes(b))
+                .or_else(|| {
+                    window::host::http_get_bytes(&s2_url, 3500, 256 * 1024)
+                        .filter(|b| b.len() > 64)
+                });
+            if let Some(bytes) = fetched {
                 let _ = std::fs::create_dir_all(&fav_dir);
                 if std::fs::write(&file_path, &bytes).is_ok() {
                     return Message::FaviconLoaded {
@@ -659,20 +673,38 @@ impl ChronosNaviApp {
             || url == START_PAGE_TOKEN
             || url.starts_with("data:")
             || url.starts_with("about:")
+            || url.starts_with("chrome:")
+            || url.starts_with("chronos-action:")
         {
             return;
         }
-        let clean_title = if title.trim().is_empty() {
-            extract_clean_domain(url)
-        } else {
-            title.trim().to_owned()
-        };
-        if let Some(pos) = self.history.iter().position(|(_, u)| u == url) {
-            self.history.remove(pos);
-        }
-        self.history.insert(0, (clean_title, url.to_owned()));
-        if self.history.len() > 200 {
-            self.history.truncate(200);
+        let updated = self.services.record_history(title, url);
+        self.history = updated
+            .into_iter()
+            .map(|entry| (entry.title, entry.url))
+            .collect();
+    }
+
+    fn reload_start_page_if_active(&mut self) {
+        let cfg = self.services.snapshot_config();
+        let total_blocked = self.services.ledger.total_blocked();
+        let is_priv = self.tabs.is_private_window();
+        let start_tabs: Vec<TabId> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|t| t.url == START_PAGE_TOKEN)
+            .map(|t| t.id)
+            .collect();
+        for tid in start_tabs {
+            let url = engine_url_for(
+                START_PAGE_TOKEN,
+                total_blocked,
+                is_priv,
+                &cfg,
+                Some(&self.services.user_data_dir),
+            );
+            self.cef.navigate(tid, &url);
         }
     }
 
@@ -1000,7 +1032,13 @@ impl ChronosNaviApp {
                 .tab_by_id(*tab_id)
                 .map(|t| t.url.clone())
                 .unwrap_or_else(|| START_PAGE_TOKEN.to_owned());
-            let engine_url = engine_url_for(&url, total_blocked, is_private, &cfg);
+            let engine_url = engine_url_for(
+                &url,
+                total_blocked,
+                is_private,
+                &cfg,
+                Some(&self.services.user_data_dir),
+            );
             self.cef.ensure_tab(
                 self.window_id,
                 *tab_id,
@@ -1057,6 +1095,7 @@ impl ChronosNaviApp {
                     self.services.ledger.total_blocked(),
                     self.tabs.is_private_window(),
                     &cfg,
+                    Some(&self.services.user_data_dir),
                 );
                 self.cef.navigate(tab_id, &engine_url);
                 self.sync_viewports(context);
@@ -1201,6 +1240,24 @@ impl ChronosNaviApp {
                         self.load_bar_fade_started = None;
                     }
                 }
+            }
+            EngineEvent::LoadEnded { tab_id, url } => {
+                let normalized = if url.starts_with("data:text/html") {
+                    START_PAGE_TOKEN.to_owned()
+                } else {
+                    url
+                };
+                let title_for_hist = self
+                    .tabs
+                    .tab_by_id(tab_id)
+                    .map(|t| t.title.clone())
+                    .unwrap_or_default();
+                self.record_history(&title_for_hist, &normalized);
+                self.request_favicon(&normalized, context);
+            }
+            EngineEvent::DeleteBookmark { url } => {
+                self.services.remove_bookmark(&url);
+                self.reload_start_page_if_active();
             }
             EngineEvent::OpenTabRequested { url } => {
                 self.open_new_tab(Some(&url), context);
@@ -1754,7 +1811,7 @@ impl ChronosNaviApp {
         let (width_dips, height_dips) = match kind {
             PopoverKind::PageMenu => (336.0, 410.0),
             PopoverKind::ActionsAndCustomize => (360.0, 560.0),
-            PopoverKind::ShareHandoff => (348.0, 445.0),
+            PopoverKind::ShareHandoff => (348.0, 535.0),
             PopoverKind::VaultQuick => (368.0, 455.0),
             PopoverKind::PrivacyReport => (360.0, 450.0),
             PopoverKind::AddBookmark => (340.0, 260.0),
@@ -2053,7 +2110,18 @@ impl Component for ChronosNaviApp {
             cfg.version,
         );
 
-        Self {
+        let initial_history: Vec<(String, String)> = if input.is_private {
+            Vec::new()
+        } else {
+            input
+                .services
+                .snapshot_history()
+                .into_iter()
+                .map(|entry| (entry.title, entry.url))
+                .collect()
+        };
+
+        let mut app = Self {
             window_id,
             options: input.options.clone(),
             tabs: TabManager::new(initial_tab_id, initial_url, input.is_private),
@@ -2066,7 +2134,7 @@ impl Component for ChronosNaviApp {
             downloads: Vec::new(),
             favicon_cache: HashMap::new(),
             favicon_inflight: HashSet::new(),
-            history: Vec::new(),
+            history: initial_history,
             remote_suggestions: Vec::new(),
             suggestion_selected: None,
             suggestion_seq: 0,
@@ -2132,7 +2200,11 @@ impl Component for ChronosNaviApp {
             events_rx,
             composition: Arc::new(Mutex::new(None)),
             devtools_pending: input.options.dev_tools && !input.is_private,
+        };
+        for bm in &cfg.bookmarks {
+            app.request_favicon(&bm.url, context);
         }
+        app
     }
 
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
@@ -2773,8 +2845,13 @@ impl Component for ChronosNaviApp {
                     let folder = BookmarkFolder::from_index(self.bookmark_folder_index);
                     self.services.add_bookmark(title, url.clone(), folder);
                     self.request_favicon(&url, context);
+                    self.reload_start_page_if_active();
                 }
                 self.set_popover(PopoverKind::None, context);
+            }
+            Message::DeleteBookmark(url) => {
+                self.services.remove_bookmark(&url);
+                self.reload_start_page_if_active();
             }
             Message::TogglePip => {
                 let id = self.tabs.active_tab_id();
@@ -2913,6 +2990,14 @@ impl Component for ChronosNaviApp {
                 if !path.as_os_str().is_empty() && path.is_file() {
                     self.favicon_cache.insert(host.clone(), path.clone());
                     self.attach_favicon_to_matching_tabs(&host, &path);
+                    let cfg = self.services.snapshot_config();
+                    if cfg
+                        .bookmarks
+                        .iter()
+                        .any(|bm| extract_clean_domain(&bm.url) == host)
+                    {
+                        self.reload_start_page_if_active();
+                    }
                 }
             }
             Message::DownloadPauseResume(id) => {
@@ -3104,7 +3189,7 @@ impl Component for ChronosNaviApp {
                 if self.is_animating() {
                     let _task = context.spawn_background(move |token| {
                         if !token.is_cancelled() {
-                            std::thread::sleep(Duration::from_millis(16));
+                            std::thread::sleep(Duration::from_millis(8));
                         }
                         Message::AnimTick
                     });
@@ -3423,8 +3508,13 @@ impl Component for ChronosNaviApp {
                         let total_blocked = self.services.ledger.total_blocked();
                         let is_priv = self.tabs.is_private_window();
                         for tid in start_tabs {
-                            let url =
-                                engine_url_for(START_PAGE_TOKEN, total_blocked, is_priv, &cfg);
+                            let url = engine_url_for(
+                                START_PAGE_TOKEN,
+                                total_blocked,
+                                is_priv,
+                                &cfg,
+                                Some(&self.services.user_data_dir),
+                            );
                             self.cef.navigate(tid, &url);
                         }
                     }
@@ -3531,8 +3621,13 @@ impl ChronosNaviApp {
             url: START_PAGE_TOKEN.to_owned(),
             favicon_path: None,
             on_open: context.message(Message::NavigateActive(START_PAGE_TOKEN.into())),
+            on_open_new_tab: None,
+            on_delete: None,
         }];
         for bm in &cfg.bookmarks {
+            if bm.url.trim().eq_ignore_ascii_case(START_PAGE_TOKEN) {
+                continue;
+            }
             let label = if bm.folder == BookmarkFolder::ReadingList {
                 format!("Reading List: {}", bm.title)
             } else {
@@ -3543,6 +3638,8 @@ impl ChronosNaviApp {
                 url: bm.url.clone(),
                 favicon_path: self.favicon_for_url(&bm.url),
                 on_open: context.message(Message::NavigateActive(bm.url.clone())),
+                on_open_new_tab: Some(context.message(Message::NewTab(Some(bm.url.clone())))),
+                on_delete: Some(context.message(Message::DeleteBookmark(bm.url.clone()))),
             });
         }
 
@@ -3732,6 +3829,7 @@ fn engine_url_for(
     blocked_total: u64,
     is_private: bool,
     cfg: &crate::state::BrowserConfigData,
+    user_data_dir: Option<&std::path::Path>,
 ) -> String {
     if normalized == START_PAGE_TOKEN || normalized.is_empty() {
         return start_page_data_url_with_bookmarks(
@@ -3741,6 +3839,7 @@ fn engine_url_for(
             cfg.show_privacy_on_start,
             cfg.theme.is_light(),
             &cfg.bookmarks,
+            user_data_dir,
         );
     }
     normalized.to_owned()
@@ -3813,6 +3912,7 @@ pub fn start_page_data_url(
         show_privacy,
         is_light,
         &defaults,
+        None,
     )
 }
 
@@ -3823,6 +3923,82 @@ fn escape_html_attr(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+fn is_supported_image_bytes(bytes: &[u8]) -> bool {
+    if bytes.len() < 128 {
+        return false;
+    }
+    let is_png = bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    let is_jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+    let is_ico = bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]);
+    let is_webp = bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP";
+    is_png || is_jpeg || is_ico || is_webp
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn load_cached_favicon_data_uri(
+    user_data_dir: Option<&std::path::Path>,
+    domain: &str,
+) -> Option<String> {
+    let dir = user_data_dir?;
+    if domain.is_empty() || domain == "localhost" || !domain.contains('.') {
+        return None;
+    }
+    let safe_name: String = domain
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let candidates = [
+        dir.join("favicons").join(format!("{safe_name}.png")),
+        dir.join("Favicons").join(format!("{safe_name}.png")),
+    ];
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(&path)
+            && bytes.len() > 64
+        {
+            let mime = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+                "image/jpeg"
+            } else if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+                "image/x-icon"
+            } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+                "image/webp"
+            } else {
+                "image/png"
+            };
+            return Some(format!("data:{mime};base64,{}", base64_encode(&bytes)));
+        }
+    }
+    None
+}
+
 fn start_page_data_url_with_bookmarks(
     blocked_total: u64,
     is_private: bool,
@@ -3830,6 +4006,7 @@ fn start_page_data_url_with_bookmarks(
     show_privacy: bool,
     is_light: bool,
     bookmarks: &[BookmarkEntry],
+    user_data_dir: Option<&std::path::Path>,
 ) -> String {
     let fav_palette = [
         "linear-gradient(145deg,#ff2d20,#cc0000)",
@@ -3839,6 +4016,11 @@ fn start_page_data_url_with_bookmarks(
         "linear-gradient(145deg,#007aff,#0051d5)",
         "linear-gradient(145deg,#34c759,#1f9d45)",
     ];
+    let tile_bg = if is_light && !is_private {
+        "rgba(255,255,255,0.92)"
+    } else {
+        "rgba(58,58,64,0.88)"
+    };
     let mut fav_html = String::new();
     for (idx, bm) in bookmarks
         .iter()
@@ -3860,9 +4042,26 @@ fn start_page_data_url_with_bookmarks(
         };
         let href = escape_html_attr(&bm.url);
         let label = escape_html_attr(&bm.title);
-        fav_html.push_str(&format!(
-            r#"<a class="fav-item" href="{href}"><div class="squircle" style="background:{bg}">{badge}</div><span class="fav-label">{label}</span></a>"#
-        ));
+        let domain = extract_clean_domain(&bm.url);
+        let is_internal = bm.url.starts_with("chronos://")
+            || bm.url == START_PAGE_TOKEN
+            || domain.is_empty()
+            || !domain.contains('.');
+        if is_internal {
+            let compass_svg = r#"<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" fill="currentColor" stroke="none"/></svg>"#;
+            fav_html.push_str(&format!(
+                r#"<a class="fav-item" href="{href}" data-url="{href}" data-title="{label}"><div class="squircle" style="background:{bg}">{compass_svg}</div><span class="fav-label">{label}</span></a>"#
+            ));
+        } else {
+            let cached = load_cached_favicon_data_uri(user_data_dir, &domain);
+            let icon_src = cached.unwrap_or_else(|| {
+                let dom_esc = escape_html_attr(&domain);
+                format!("https://www.google.com/s2/favicons?domain={dom_esc}&sz=128")
+            });
+            fav_html.push_str(&format!(
+                r#"<a class="fav-item" href="{href}" data-url="{href}" data-title="{label}"><div class="squircle has-icon" style="background:{tile_bg}" data-fallback-bg="{bg}"><img class="fav-img" src="{icon_src}" alt="" loading="eager" onerror="var p=this.parentElement;this.remove();p.classList.remove('has-icon');p.style.background=p.dataset.fallbackBg;var f=p.querySelector('.fav-fallback');if(f)f.style.display='flex';" /><span class="fav-fallback" style="display:none">{badge}</span></div><span class="fav-label">{label}</span></a>"#
+            ));
+        }
         fav_html.push('\n');
     }
     let title = if is_private {
@@ -3980,12 +4179,32 @@ fn start_page_data_url_with_bookmarks(
     text-decoration: none; color: {primary_fg};
   }}
   .squircle {{
-    width: 62px; height: 62px; border-radius: 15px;
+    width: 62px; height: 62px; border-radius: 15px; overflow: hidden;
     display: flex; align-items: center; justify-content: center;
     color: #ffffff; font-size: 24px; font-weight: 700; letter-spacing: -0.03em;
     box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14);
     transition: transform 0.16s ease, box-shadow 0.16s ease;
   }}
+  .squircle.has-icon {{ border: 1px solid {card_border}; }}
+  .fav-img {{ width: 38px; height: 38px; border-radius: 9px; object-fit: contain; }}
+  .fav-fallback {{
+    width: 100%; height: 100%; align-items: center; justify-content: center;
+    color: #ffffff; font-size: 22px; font-weight: 700;
+  }}
+  .fav-ctx-menu {{
+    display: none; position: fixed; z-index: 60; min-width: 184px; padding: 6px;
+    border-radius: 12px; background: {popover_bg}; border: 1px solid {card_border};
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28); backdrop-filter: blur(24px);
+  }}
+  .fav-ctx-menu.open {{ display: block; }}
+  .fav-ctx-btn {{
+    display: block; width: 100%; text-align: left; background: none; border: none;
+    padding: 8px 12px; border-radius: 8px; cursor: pointer; font-family: inherit;
+    font-size: 13px; font-weight: 500; color: {primary_fg};
+  }}
+  .fav-ctx-btn:hover {{ background: rgba(0, 122, 255, 0.18); }}
+  .fav-ctx-btn.danger {{ color: #ff453a; }}
+  .fav-ctx-btn.danger:hover {{ background: rgba(255, 69, 58, 0.16); }}
   a.fav-item:hover .squircle {{ transform: translateY(-2px) scale(1.03); box-shadow: 0 10px 22px rgba(0,0,0,0.18); }}
   .fav-label {{
     font-size: 12px; font-weight: 500; text-align: center;
@@ -4110,6 +4329,11 @@ fn start_page_data_url_with_bookmarks(
     </section>
   </div>
 
+  <div id="fav-ctx-menu" class="fav-ctx-menu" role="menu">
+    <button id="fav-ctx-open" class="fav-ctx-btn" type="button">Open in New Tab</button>
+    <button id="fav-ctx-delete" class="fav-ctx-btn danger" type="button">Delete Bookmark</button>
+  </div>
+
   <button id="edit-btn" class="edit-btn" type="button">Edit</button>
   <div id="edit-popover" class="edit-popover" role="dialog" aria-label="Customize Start Page">
     <div class="pop-title">Drag to Reorder</div>
@@ -4163,6 +4387,31 @@ fn start_page_data_url_with_bookmarks(
           sw.classList.add('active');
           document.body.style.background = sw.dataset.bg || '';
         }});
+      }});
+      const ctxMenu = document.getElementById('fav-ctx-menu');
+      const ctxOpen = document.getElementById('fav-ctx-open');
+      const ctxDelete = document.getElementById('fav-ctx-delete');
+      let ctxUrl = '';
+      document.querySelectorAll('a.fav-item').forEach(function(tile) {{
+        tile.addEventListener('contextmenu', function(e) {{
+          e.preventDefault();
+          ctxUrl = tile.dataset.url || tile.getAttribute('href') || '';
+          if (!ctxUrl) return;
+          ctxMenu.style.left = Math.min(e.clientX, window.innerWidth - 200) + 'px';
+          ctxMenu.style.top = Math.min(e.clientY, window.innerHeight - 96) + 'px';
+          ctxMenu.classList.add('open');
+        }});
+      }});
+      document.addEventListener('click', function(e) {{
+        if (!ctxMenu.contains(e.target)) ctxMenu.classList.remove('open');
+      }});
+      ctxOpen.addEventListener('click', function() {{
+        ctxMenu.classList.remove('open');
+        if (ctxUrl) window.location.href = 'chronos-action://open-new-tab?url=' + encodeURIComponent(ctxUrl);
+      }});
+      ctxDelete.addEventListener('click', function() {{
+        ctxMenu.classList.remove('open');
+        if (ctxUrl) window.location.href = 'chronos-action://delete-bookmark?url=' + encodeURIComponent(ctxUrl);
       }});
     }})();
   </script>

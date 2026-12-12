@@ -324,7 +324,7 @@ pub fn build_viewport_transition_overlay(model: &ViewportTransitionModel) -> Vie
                 Border::new().background(Brush::from(backdrop)).into()
             };
             let opacity = if model.kind == ViewportTransitionKind::SidebarSlide {
-                (1.0 - t * 0.12).clamp(0.85, 1.0)
+                1.0
             } else {
                 (1.0 - t).clamp(0.0, 1.0)
             };
@@ -336,19 +336,10 @@ pub fn build_viewport_transition_overlay(model: &ViewportTransitionModel) -> Vie
                 .content(inner)
                 .into()
         }
-        ViewportTransitionKind::BackSlide | ViewportTransitionKind::ForwardSlide => {
-            let shift = (t * vw * 0.45).min(vw * 0.55);
-            let (margin, border_thick) = if model.kind == ViewportTransitionKind::BackSlide {
-                (
-                    Thickness::new(shift, 0.0, 0.0, 0.0),
-                    Thickness::new(4.0, 0.0, 0.0, 0.0),
-                )
-            } else {
-                (
-                    Thickness::new(0.0, 0.0, shift, 0.0),
-                    Thickness::new(0.0, 0.0, 4.0, 0.0),
-                )
-            };
+        ViewportTransitionKind::BackSlide
+        | ViewportTransitionKind::ForwardSlide
+        | ViewportTransitionKind::TabSwitch => {
+            let _ = (vw, edge_shadow);
             let inner: View = if let Some(path) = model.snapshot_path.as_ref()
                 && let Ok(img) = Image::new().source_file(path)
             {
@@ -361,30 +352,7 @@ pub fn build_viewport_transition_overlay(model: &ViewportTransitionModel) -> Vie
             Border::new()
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .vertical_alignment(VerticalAlignment::Stretch)
-                .margin(margin)
-                .opacity((1.0 - t * 0.88).clamp(0.0, 1.0))
-                .background(Brush::from(backdrop))
-                .border_thickness(border_thick)
-                .border_brush(Brush::from(edge_shadow))
-                .content(inner)
-                .into()
-        }
-        ViewportTransitionKind::TabSwitch => {
-            let slide = t * 14.0;
-            let inner: View = if let Some(path) = model.snapshot_path.as_ref()
-                && let Ok(img) = Image::new().source_file(path)
-            {
-                img.horizontal_alignment(HorizontalAlignment::Stretch)
-                    .vertical_alignment(VerticalAlignment::Stretch)
-                    .into()
-            } else {
-                Border::new().background(Brush::from(backdrop)).into()
-            };
-            Border::new()
-                .horizontal_alignment(HorizontalAlignment::Stretch)
-                .vertical_alignment(VerticalAlignment::Stretch)
-                .margin(Thickness::new(slide, 0.0, 0.0, 0.0))
-                .opacity((1.0 - t).powf(1.25).clamp(0.0, 1.0))
+                .opacity((1.0 - t).clamp(0.0, 1.0))
                 .background(Brush::from(backdrop))
                 .content(inner)
                 .into()
