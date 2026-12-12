@@ -2377,3 +2377,17 @@ pub fn close_window_by_title(required_title: &str) {
         let _ = required_title;
     }
 }
+
+#[cfg(windows)]
+pub fn is_escape_key_down() -> bool {
+    const VK_ESCAPE: i32 = 0x1B;
+    unsafe extern "system" {
+        fn GetAsyncKeyState(vkey: i32) -> i16;
+    }
+    unsafe { (GetAsyncKeyState(VK_ESCAPE) as u16 & 0x8000) != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn is_escape_key_down() -> bool {
+    false
+}

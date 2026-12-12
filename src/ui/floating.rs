@@ -15,10 +15,16 @@ use windows_reactor::{
 };
 
 use crate::app::SuggestionTarget;
+use crate::privacy::blocker::SitePrivacyReport;
+use crate::state::SettingsPane;
+use crate::tabs::{TabBarMode, ToolbarConfig, ToolbarItemId};
+use crate::ui::popovers;
+use crate::vault::VaultStatus;
 use crate::window::{NativeWindow, host};
 
 pub const DOWNLOADS_POPUP_TITLE_PREFIX: &str = "ChronosNaviDownloadsPopup";
 pub const SUGGESTIONS_POPUP_TITLE_PREFIX: &str = "ChronosNaviSuggestionsPopup";
+pub const TOOLBAR_POPOVER_TITLE_PREFIX: &str = "ChronosNaviToolbarPopover";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FloatingAnchor {
@@ -206,8 +212,8 @@ impl Component for FloatingDownloadsWindow {
                 Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(30.0)
-                    .height(26.0)
+                    .width(38.0)
+                    .height(30.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(zero_padding())
                     .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -219,8 +225,10 @@ impl Component for FloatingDownloadsWindow {
                     .content(
                         PathIcon::new()
                             .data("M 3.9,2.8 L 8,6.9 L 12.1,2.8 L 13.2,3.9 L 9.1,8 L 13.2,12.1 L 12.1,13.2 L 8,9.1 L 3.9,13.2 L 2.8,12.1 L 6.9,8 L 2.8,3.9 Z")
-                            .width(12.0)
-                            .height(12.0),
+                            .width(14.0)
+                            .height(14.0)
+                            .horizontal_alignment(HorizontalAlignment::Center)
+                            .vertical_alignment(VerticalAlignment::Center),
                     ),
             ));
 
@@ -267,11 +275,11 @@ impl Component for FloatingDownloadsWindow {
                 ];
 
                 if item.in_progress {
-                    let bar_w = (item.progress_fraction.clamp(0.05, 1.0) * 192.0).round();
+                    let bar_w = (item.progress_fraction.clamp(0.05, 1.0) * 168.0).round();
                     detail_children.push((
                         Key::from("bar"),
                         Border::new()
-                            .width(192.0)
+                            .width(168.0)
                             .height(4.0)
                             .corner_radius(CornerRadius::uniform(2.0))
                             .background(Brush::from(track_bg))
@@ -301,8 +309,8 @@ impl Component for FloatingDownloadsWindow {
                         Button::new()
                             .min_width(0.0)
                             .min_height(0.0)
-                            .width(28.0)
-                            .height(26.0)
+                            .width(36.0)
+                            .height(30.0)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding())
                             .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -310,7 +318,14 @@ impl Component for FloatingDownloadsWindow {
                             .on_click(context.message(FloatingDownloadsMsg::Action(
                                 FloatingDownloadsAction::PauseResume(item.id),
                             )))
-                            .content(PathIcon::new().data(pause_glyph).width(12.0).height(12.0))
+                            .content(
+                                PathIcon::new()
+                                    .data(pause_glyph)
+                                    .width(14.0)
+                                    .height(14.0)
+                                    .horizontal_alignment(HorizontalAlignment::Center)
+                                    .vertical_alignment(VerticalAlignment::Center),
+                            )
                             .into(),
                     ));
                     action_btns.push((
@@ -318,8 +333,8 @@ impl Component for FloatingDownloadsWindow {
                         Button::new()
                             .min_width(0.0)
                             .min_height(0.0)
-                            .width(28.0)
-                            .height(26.0)
+                            .width(36.0)
+                            .height(30.0)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding())
                             .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -330,8 +345,10 @@ impl Component for FloatingDownloadsWindow {
                             .content(
                                 PathIcon::new()
                                     .data("M 3.9,2.8 L 8,6.9 L 12.1,2.8 L 13.2,3.9 L 9.1,8 L 13.2,12.1 L 12.1,13.2 L 8,9.1 L 3.9,13.2 L 2.8,12.1 L 6.9,8 L 2.8,3.9 Z")
-                                    .width(11.0)
-                                    .height(11.0),
+                                    .width(14.0)
+                                    .height(14.0)
+                                    .horizontal_alignment(HorizontalAlignment::Center)
+                                    .vertical_alignment(VerticalAlignment::Center),
                             )
                             .into(),
                     ));
@@ -342,8 +359,8 @@ impl Component for FloatingDownloadsWindow {
                         Button::new()
                             .min_width(0.0)
                             .min_height(0.0)
-                            .width(28.0)
-                            .height(26.0)
+                            .width(36.0)
+                            .height(30.0)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding())
                             .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -354,8 +371,10 @@ impl Component for FloatingDownloadsWindow {
                             .content(
                                 PathIcon::new()
                                     .data("M 2,4 A 1,1 0 0 1 3,3 H 6.6 L 8,4.6 H 13 A 1,1 0 0 1 14,5.6 V 12 A 1,1 0 0 1 13,13 H 3 A 1,1 0 0 1 2,12 Z M 3.2,5.8 V 11.8 H 12.8 V 5.8 Z")
-                                    .width(13.0)
-                                    .height(13.0),
+                                    .width(14.0)
+                                    .height(14.0)
+                                    .horizontal_alignment(HorizontalAlignment::Center)
+                                    .vertical_alignment(VerticalAlignment::Center),
                             )
                             .into(),
                     ));
@@ -523,7 +542,7 @@ impl Component for FloatingDownloadsWindow {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
                     }
                     if self.opened_at.elapsed() >= Duration::from_millis(280)
-                        && !host::is_window_foreground(win)
+                        && (!host::is_window_foreground(win) || host::is_escape_key_down())
                     {
                         self.closed = true;
                         (self.on_action)(FloatingDownloadsAction::Dismiss);
@@ -882,7 +901,7 @@ impl Component for FloatingSuggestionsWindow {
                             owner,
                             self.snapshot.top_bar_px,
                         );
-                        if owner_lost_focus || clicked_outside {
+                        if owner_lost_focus || clicked_outside || host::is_escape_key_down() {
                             self.closed = true;
                             (self.on_action)(FloatingSuggestionsAction::Dismiss);
                             let _ = context.window().request_close();
@@ -911,4 +930,614 @@ fn zero_padding() -> ResourceOverrides {
         "ButtonPadding",
         ResourceValue::Thickness(Thickness::uniform(0.0)),
     )
+}
+
+// =============================================================================
+// Unified Floating Toolbar Popover (Page Menu, Browser Menu, Share, Vault, Privacy)
+// =============================================================================
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FloatingVaultCred {
+    pub origin: String,
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FloatingVaultCard {
+    pub label: String,
+    pub masked: String,
+    pub expiry: String,
+    pub cardholder: String,
+    pub number: String,
+    pub exp_month: String,
+    pub exp_year: String,
+    pub cvc: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FloatingToolbarContent {
+    PageMenu {
+        site_host: String,
+        reader_active: bool,
+        zoom_percent: u32,
+        zapper_active: bool,
+        translation_target_label: String,
+    },
+    BrowserMenu {
+        engine_connected: bool,
+        tab_bar_mode: TabBarMode,
+        toolbar: ToolbarConfig,
+        policy_notice: Option<String>,
+    },
+    ShareHandoff {
+        title: String,
+        url: String,
+        status_notice: Option<String>,
+    },
+    VaultQuick {
+        status: VaultStatus,
+        current_origin: String,
+        password_draft: String,
+        new_username_draft: String,
+        new_password_draft: String,
+        setup_enroll_hello: bool,
+        hello_busy: bool,
+        error_banner: Option<String>,
+        matches: Vec<FloatingVaultCred>,
+        cards: Vec<FloatingVaultCard>,
+    },
+    PrivacyReport {
+        site_host: String,
+        is_private: bool,
+        blocker_enabled: bool,
+        https_only_enabled: bool,
+        rule_count: usize,
+        report: SitePrivacyReport,
+    },
+}
+
+impl Default for FloatingToolbarContent {
+    fn default() -> Self {
+        Self::PageMenu {
+            site_host: String::new(),
+            reader_active: false,
+            zoom_percent: 100,
+            zapper_active: false,
+            translation_target_label: "English (en)".to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FloatingToolbarPopoverState {
+    pub version: u64,
+    pub should_close: bool,
+    pub is_light: bool,
+    pub anchor: FloatingAnchor,
+    pub content: FloatingToolbarContent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FloatingToolbarAction {
+    ToggleReader,
+    ZoomOut,
+    ZoomReset,
+    ZoomIn,
+    ToggleZapper,
+    TranslatePage,
+    FindOnPage,
+    RestoreHidden,
+    OpenSettings(SettingsPane),
+    NewTab,
+    DuplicateTab,
+    NewPrivateWindow,
+    OpenHistory,
+    OpenBookmarks,
+    OpenDownloads,
+    ToggleTabMode,
+    ToggleSplitView,
+    OpenDevTools,
+    OpenStartPage,
+    ToggleToolbarItem(ToolbarItemId, bool),
+    ResetToolbar,
+    ShareNative,
+    ShareCopyLink,
+    ShareSaveShortcut,
+    VaultMasterPasswordDraft(String),
+    VaultToggleSetupHello(bool),
+    VaultSetup,
+    VaultUnlockPassword,
+    VaultUnlockHello,
+    VaultNewUserDraft(String),
+    VaultNewPassDraft(String),
+    VaultSaveCredential,
+    VaultLock,
+    AutofillCredential {
+        username: String,
+        password: String,
+    },
+    AutofillPaymentCard {
+        cardholder: String,
+        number: String,
+        exp_month: String,
+        exp_year: String,
+        cvc: String,
+    },
+    TogglePrivacyBlocker(bool),
+    ToggleHttpsOnly(bool),
+    ClearPrivacyStats,
+    Dismiss,
+}
+
+#[derive(Clone)]
+pub struct FloatingToolbarPopoverInput {
+    pub window_title: String,
+    pub state: Arc<Mutex<FloatingToolbarPopoverState>>,
+    pub on_action: Arc<dyn Fn(FloatingToolbarAction) + Send + Sync>,
+}
+
+impl PartialEq for FloatingToolbarPopoverInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.window_title == other.window_title && Arc::ptr_eq(&self.state, &other.state)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FloatingToolbarPopoverMsg {
+    Poll,
+    Action(FloatingToolbarAction),
+}
+
+pub struct FloatingToolbarPopoverWindow {
+    window_title: String,
+    state: Arc<Mutex<FloatingToolbarPopoverState>>,
+    on_action: Arc<dyn Fn(FloatingToolbarAction) + Send + Sync>,
+    snapshot: FloatingToolbarPopoverState,
+    popup_hwnd: Option<NativeWindow>,
+    opened_at: Instant,
+    closed: bool,
+}
+
+impl Component for FloatingToolbarPopoverWindow {
+    type Input = FloatingToolbarPopoverInput;
+    type Message = FloatingToolbarPopoverMsg;
+
+    fn create(input: &Self::Input, context: &ComponentContext<Self>) -> Self {
+        let snapshot = input.state.lock().map(|g| g.clone()).unwrap_or_default();
+        schedule_toolbar_popover_poll(context);
+        Self {
+            window_title: input.window_title.clone(),
+            state: Arc::clone(&input.state),
+            on_action: Arc::clone(&input.on_action),
+            snapshot,
+            popup_hwnd: None,
+            opened_at: Instant::now(),
+            closed: false,
+        }
+    }
+
+    fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
+        let is_light = self.snapshot.is_light;
+        context.window_title(self.window_title.clone());
+        context.window_visuals(
+            WindowVisuals::new()
+                .backdrop(WindowBackdrop::Acrylic)
+                .client_size(
+                    self.snapshot.anchor.width_dips,
+                    self.snapshot.anchor.height_dips,
+                )
+                .theme(if is_light {
+                    WindowTheme::Light
+                } else {
+                    WindowTheme::Dark
+                }),
+        );
+
+        let caret = Border::new()
+            .horizontal_alignment(HorizontalAlignment::Right)
+            .margin(Thickness::new(
+                0.0,
+                0.0,
+                self.snapshot.anchor.caret_right_margin_dips,
+                0.0,
+            ))
+            .grid_row(0)
+            .content(
+                PathIcon::new()
+                    .data("M 0,7 L 7,0 L 14,7 Z")
+                    .width(14.0)
+                    .height(7.0),
+            );
+
+        let body_view: View = match &self.snapshot.content {
+            FloatingToolbarContent::PageMenu {
+                site_host,
+                reader_active,
+                zoom_percent,
+                zapper_active,
+                translation_target_label,
+            } => popovers::build_page_menu(popovers::PageMenuPopoverModel {
+                anim_progress: 1.0,
+                is_light,
+                site_host: site_host.clone(),
+                reader_active: *reader_active,
+                zoom_percent: *zoom_percent,
+                zapper_active: *zapper_active,
+                on_toggle_reader: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ToggleReader,
+                )),
+                on_zoom_out: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ZoomOut,
+                )),
+                on_zoom_reset: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ZoomReset,
+                )),
+                on_zoom_in: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ZoomIn,
+                )),
+                on_toggle_zapper: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ToggleZapper,
+                )),
+                translation_target_label: translation_target_label.clone(),
+                on_translate_page: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::TranslatePage,
+                )),
+                on_find_on_page: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::FindOnPage,
+                )),
+                on_restore_hidden: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::RestoreHidden,
+                )),
+                on_website_settings: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::OpenSettings(SettingsPane::Websites),
+                )),
+                on_close: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::Dismiss,
+                )),
+            }),
+            FloatingToolbarContent::BrowserMenu {
+                engine_connected,
+                tab_bar_mode,
+                toolbar,
+                policy_notice,
+            } => {
+                let toolbar_toggles = [
+                    (ToolbarItemId::Sidebar, "Show Sidebar Button"),
+                    (ToolbarItemId::PrivacyShield, "Show Privacy Shield"),
+                    (ToolbarItemId::Share, "Show Share Button"),
+                    (ToolbarItemId::SplitView, "Show Split View Button"),
+                    (ToolbarItemId::TabOverview, "Show Tab Overview Button"),
+                    (ToolbarItemId::ReaderMode, "Show Reader Mode Button"),
+                    (ToolbarItemId::Pip, "Show Picture-in-Picture Button"),
+                    (ToolbarItemId::PasswordVault, "Show Passwords Vault Button"),
+                ]
+                .into_iter()
+                .map(|(id, label)| {
+                    (
+                        id,
+                        label,
+                        context.callback(move |v| {
+                            FloatingToolbarPopoverMsg::Action(
+                                FloatingToolbarAction::ToggleToolbarItem(id, v),
+                            )
+                        }),
+                    )
+                })
+                .collect();
+                popovers::build_actions_customize(popovers::ActionsPopoverModel {
+                    anim_progress: 1.0,
+                    is_light,
+                    engine_connected: *engine_connected,
+                    tab_bar_mode: *tab_bar_mode,
+                    toolbar: *toolbar,
+                    policy_notice: policy_notice.clone(),
+                    on_new_tab: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::NewTab,
+                    )),
+                    on_duplicate_tab: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::DuplicateTab,
+                    )),
+                    on_new_private_window: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::NewPrivateWindow,
+                    )),
+                    on_open_history: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::OpenHistory,
+                    )),
+                    on_open_bookmarks: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::OpenBookmarks,
+                    )),
+                    on_open_downloads: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::OpenDownloads,
+                    )),
+                    on_toggle_tab_mode: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::ToggleTabMode,
+                    )),
+                    on_toggle_split_view: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::ToggleSplitView,
+                    )),
+                    on_open_settings: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::OpenSettings(SettingsPane::General),
+                    )),
+                    on_open_devtools: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::OpenDevTools,
+                    )),
+                    on_open_start_page: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::OpenStartPage,
+                    )),
+                    toolbar_toggles,
+                    on_reset_toolbar: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::ResetToolbar,
+                    )),
+                    on_close: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::Dismiss,
+                    )),
+                })
+            }
+            FloatingToolbarContent::ShareHandoff {
+                title,
+                url,
+                status_notice,
+            } => popovers::build_share_handoff(popovers::ShareHandoffPopoverModel {
+                anim_progress: 1.0,
+                is_light,
+                title: title.clone(),
+                url: url.clone(),
+                status_notice: status_notice.clone(),
+                on_native_share: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ShareNative,
+                )),
+                on_copy_link: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ShareCopyLink,
+                )),
+                on_save_shortcut: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ShareSaveShortcut,
+                )),
+                on_close: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::Dismiss,
+                )),
+            }),
+            FloatingToolbarContent::VaultQuick {
+                status,
+                current_origin,
+                password_draft,
+                new_username_draft,
+                new_password_draft,
+                setup_enroll_hello,
+                error_banner,
+                matches,
+                cards,
+                ..
+            } => {
+                let cred_views = matches
+                    .iter()
+                    .map(|c| popovers::VaultQuickCredential {
+                        origin: c.origin.clone(),
+                        username: c.username.clone(),
+                        on_autofill: context.message(FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::AutofillCredential {
+                                username: c.username.clone(),
+                                password: c.password.clone(),
+                            },
+                        )),
+                    })
+                    .collect();
+                let card_views = cards
+                    .iter()
+                    .map(|c| popovers::VaultQuickCard {
+                        label: c.label.clone(),
+                        masked: c.masked.clone(),
+                        expiry: c.expiry.clone(),
+                        on_autofill: context.message(FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::AutofillPaymentCard {
+                                cardholder: c.cardholder.clone(),
+                                number: c.number.clone(),
+                                exp_month: c.exp_month.clone(),
+                                exp_year: c.exp_year.clone(),
+                                cvc: c.cvc.clone(),
+                            },
+                        )),
+                    })
+                    .collect();
+                popovers::build_vault_quick(popovers::VaultPopoverModel {
+                    anim_progress: 1.0,
+                    is_light,
+                    status: status.clone(),
+                    current_origin: current_origin.clone(),
+                    password_draft: password_draft.clone(),
+                    new_username_draft: new_username_draft.clone(),
+                    new_password_draft: new_password_draft.clone(),
+                    setup_enroll_hello: *setup_enroll_hello,
+                    error_banner: error_banner.clone(),
+                    matches: cred_views,
+                    cards: card_views,
+                    on_password_changed: context.callback(|v| {
+                        FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::VaultMasterPasswordDraft(v),
+                        )
+                    }),
+                    on_toggle_setup_hello: context.callback(|v| {
+                        FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::VaultToggleSetupHello(v),
+                        )
+                    }),
+                    on_setup_vault: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::VaultSetup,
+                    )),
+                    on_unlock_password: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::VaultUnlockPassword,
+                    )),
+                    on_unlock_hello: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::VaultUnlockHello,
+                    )),
+                    on_new_username_changed: context.callback(|v| {
+                        FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::VaultNewUserDraft(v),
+                        )
+                    }),
+                    on_new_password_changed: context.callback(|v| {
+                        FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::VaultNewPassDraft(v),
+                        )
+                    }),
+                    on_save_credential: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::VaultSaveCredential,
+                    )),
+                    on_lock: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::VaultLock,
+                    )),
+                    on_open_passwords_settings: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::OpenSettings(SettingsPane::Passwords),
+                    )),
+                    on_close: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::Dismiss,
+                    )),
+                })
+            }
+            FloatingToolbarContent::PrivacyReport {
+                site_host,
+                is_private,
+                blocker_enabled,
+                https_only_enabled,
+                rule_count,
+                report,
+            } => popovers::build_privacy_report(popovers::PrivacyPopoverModel {
+                anim_progress: 1.0,
+                is_light,
+                site_host: site_host.clone(),
+                is_private: *is_private,
+                blocker_enabled: *blocker_enabled,
+                https_only_enabled: *https_only_enabled,
+                rule_count: *rule_count,
+                report: report.clone(),
+                on_toggle_blocker: context.callback(|v| {
+                    FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::TogglePrivacyBlocker(
+                        v,
+                    ))
+                }),
+                on_toggle_https_only: context.callback(|v| {
+                    FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::ToggleHttpsOnly(v))
+                }),
+                on_clear_stats: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ClearPrivacyStats,
+                )),
+                on_close: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::Dismiss,
+                )),
+            }),
+        };
+
+        let body_slot = Border::new().grid_row(1).content(body_view);
+
+        Grid::new()
+            .rows([GridLength::Auto, GridLength::Star(1.0)])
+            .children((caret, body_slot))
+            .into()
+    }
+
+    fn update(&mut self, message: Self::Message, context: &ComponentContext<Self>) {
+        match message {
+            FloatingToolbarPopoverMsg::Action(action) => {
+                let closes_immediately = matches!(
+                    action,
+                    FloatingToolbarAction::Dismiss
+                        | FloatingToolbarAction::OpenSettings(_)
+                        | FloatingToolbarAction::NewTab
+                        | FloatingToolbarAction::DuplicateTab
+                        | FloatingToolbarAction::NewPrivateWindow
+                        | FloatingToolbarAction::OpenHistory
+                        | FloatingToolbarAction::OpenBookmarks
+                        | FloatingToolbarAction::OpenDownloads
+                        | FloatingToolbarAction::OpenDevTools
+                        | FloatingToolbarAction::OpenStartPage
+                        | FloatingToolbarAction::FindOnPage
+                        | FloatingToolbarAction::AutofillCredential { .. }
+                        | FloatingToolbarAction::AutofillPaymentCard { .. }
+                );
+                if matches!(action, FloatingToolbarAction::VaultUnlockHello) {
+                    self.opened_at = Instant::now();
+                }
+                (self.on_action)(action);
+                if closes_immediately && !self.closed {
+                    self.closed = true;
+                    let _ = context.window().request_close();
+                }
+            }
+            FloatingToolbarPopoverMsg::Poll => {
+                if self.closed {
+                    return;
+                }
+                let latest = self
+                    .state
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| self.snapshot.clone());
+                if latest.should_close {
+                    self.closed = true;
+                    let _ = context.window().request_close();
+                    return;
+                }
+
+                let anchor_changed = latest.anchor != self.snapshot.anchor;
+                let theme_changed = latest.is_light != self.snapshot.is_light;
+                if latest.version != self.snapshot.version {
+                    self.snapshot = latest;
+                }
+
+                let hello_busy = matches!(
+                    self.snapshot.content,
+                    FloatingToolbarContent::VaultQuick {
+                        hello_busy: true,
+                        ..
+                    }
+                );
+
+                if self.popup_hwnd.is_none()
+                    && let Some(win) = host::find_window_by_title(&self.window_title)
+                {
+                    let a = self.snapshot.anchor;
+                    host::configure_floating_popup_window(
+                        win,
+                        a.x,
+                        a.y,
+                        a.width,
+                        a.height,
+                        false,
+                        !self.snapshot.is_light,
+                    );
+                    self.popup_hwnd = Some(win);
+                } else if let Some(win) = self.popup_hwnd {
+                    if anchor_changed {
+                        let a = self.snapshot.anchor;
+                        host::reposition_floating_popup_window(
+                            win, a.x, a.y, a.width, a.height, false,
+                        );
+                    }
+                    if theme_changed {
+                        host::set_window_dark_titlebar(win, !self.snapshot.is_light);
+                    }
+                    if !hello_busy
+                        && self.opened_at.elapsed() >= Duration::from_millis(280)
+                        && (!host::is_window_foreground(win) || host::is_escape_key_down())
+                    {
+                        self.closed = true;
+                        (self.on_action)(FloatingToolbarAction::Dismiss);
+                        let _ = context.window().request_close();
+                        return;
+                    }
+                }
+
+                schedule_toolbar_popover_poll(context);
+            }
+        }
+    }
+}
+
+fn schedule_toolbar_popover_poll(context: &ComponentContext<FloatingToolbarPopoverWindow>) {
+    let _task = context.spawn_background(move |token| {
+        if !token.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        FloatingToolbarPopoverMsg::Poll
+    });
 }

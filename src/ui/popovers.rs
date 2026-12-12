@@ -1738,14 +1738,13 @@ fn wrap_popover_card(
 
 fn wrap_popover_card_with_width(
     rows: Vec<View>,
-    align: HorizontalAlignment,
-    width: f64,
+    _align: HorizontalAlignment,
+    _width: f64,
     anim_progress: f64,
     is_light: bool,
 ) -> View {
     let pal = PopoverPalette::for_theme(is_light);
     let anim = anim_progress.clamp(0.0, 1.0);
-    let top_margin = 12.0 + (1.0 - anim) * 10.0;
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
@@ -1754,24 +1753,21 @@ fn wrap_popover_card_with_width(
     let scroll = ScrollViewer::new()
         .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-        .max_height(580.0)
         .content(
             Border::new()
-                .padding(Thickness::new(0.0, 0.0, 4.0, 14.0))
+                .padding(Thickness::new(0.0, 0.0, 4.0, 8.0))
                 .content(StackPanel::new().spacing(8.0).keyed_children(keyed)),
         );
 
     Border::new()
-        .width(width)
         .opacity(anim)
         .corner_radius(CornerRadius::uniform(14.0))
         .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(pal.card_border))
-        .margin(Thickness::new(12.0, top_margin, 12.0, 12.0))
-        .padding(Thickness::uniform(16.0))
-        .horizontal_alignment(align)
-        .vertical_alignment(VerticalAlignment::Top)
+        .padding(Thickness::uniform(14.0))
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .vertical_alignment(VerticalAlignment::Stretch)
         .content(scroll)
         .into()
 }

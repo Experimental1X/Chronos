@@ -64,7 +64,7 @@ const ICON_KEY: &str = "M 5.2,4.8 A 3.2,3.2 0 1 0 8.2,8.7 H 11.0 V 10.5 H 12.3 V
 // Clean Safari borderless `⋯` (three horizontal dots, no outer circle).
 const ICON_MORE: &str = "M 2.6,8 A 1.15,1.15 0 1 1 4.9,8 A 1.15,1.15 0 1 1 2.6,8 Z M 6.85,8 A 1.15,1.15 0 1 1 9.15,8 A 1.15,1.15 0 1 1 6.85,8 Z M 11.1,8 A 1.15,1.15 0 1 1 13.4,8 A 1.15,1.15 0 1 1 11.1,8 Z";
 // `rectangle.split.2x1`: two side-by-side rounded rectangles for Safari Split View.
-const ICON_SPLIT_VIEW: &str = "M 2.6,2.6 H 6.6 A 1.2,1.2 0 0 1 7.8,3.8 V 12.2 A 1.2,1.2 0 0 1 6.6,13.4 H 2.6 A 1.2,1.2 0 0 1 1.4,12.2 V 3.8 A 1.2,1.2 0 0 1 2.6,2.6 Z M 2.7,3.9 V 12.1 H 6.5 V 3.9 Z M 9.4,2.6 H 13.4 A 1.2,1.2 0 0 1 14.6,3.8 V 12.2 A 1.2,1.2 0 0 1 13.4,13.4 H 9.4 A 1.2,1.2 0 0 1 8.2,12.2 V 3.8 A 1.2,1.2 0 0 1 9.4,2.6 Z M 9.5,3.9 V 12.1 H 13.3 V 3.9 Z";
+const ICON_SPLIT_VIEW: &str = "M 2.4,2.4 H 6.1 A 1.3,1.3 0 0 1 7.4,3.7 V 12.3 A 1.3,1.3 0 0 1 6.1,13.6 H 2.4 A 1.3,1.3 0 0 1 1.1,12.3 V 3.7 A 1.3,1.3 0 0 1 2.4,2.4 Z M 2.5,3.7 V 12.3 H 6.0 V 3.7 Z M 9.9,2.4 H 13.6 A 1.3,1.3 0 0 1 14.9,3.7 V 12.3 A 1.3,1.3 0 0 1 13.6,13.6 H 9.9 A 1.3,1.3 0 0 1 8.6,12.3 V 3.7 A 1.3,1.3 0 0 1 9.9,2.4 Z M 10.0,3.7 V 12.3 H 13.5 V 3.7 Z";
 // `arrow.down.circle`: clean downward arrow for Safari Downloads button.
 const ICON_DOWNLOAD_ARROW: &str =
     "M 7.3,3.2 H 8.7 V 9.8 L 10.7,7.8 L 11.7,8.8 L 8.0,12.5 L 4.3,8.8 L 5.3,7.8 L 7.3,9.8 Z";
@@ -367,7 +367,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         right_items.push(floating_glass_pill(
             accent_path_button(
                 ICON_SPLIT_VIEW,
-                34.0,
+                40.0,
                 TOOLBAR_BTN_H,
                 true,
                 model.split_active,
