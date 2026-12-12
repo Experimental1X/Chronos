@@ -1282,9 +1282,9 @@ impl ChronosNaviApp {
             ToolbarItemId::Share,
             ToolbarItemId::SplitView,
             ToolbarItemId::TabOverview,
-            ToolbarItemId::Vault,
+            ToolbarItemId::PasswordVault,
         ] {
-            if cfg.toolbar.is_enabled(item) {
+            if cfg.toolbar.is_visible(item) {
                 right_of_dl_dips += 34.0;
             }
         }
