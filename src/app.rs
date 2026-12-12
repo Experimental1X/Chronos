@@ -627,8 +627,7 @@ impl ChronosNaviApp {
             let fetched = window::host::http_get_bytes(&apple_url, 2500, 256 * 1024)
                 .filter(|b| is_supported_image_bytes(b))
                 .or_else(|| {
-                    window::host::http_get_bytes(&s2_url, 3500, 256 * 1024)
-                        .filter(|b| b.len() > 64)
+                    window::host::http_get_bytes(&s2_url, 3500, 256 * 1024).filter(|b| b.len() > 64)
                 });
             if let Some(bytes) = fetched {
                 let _ = std::fs::create_dir_all(&fav_dir);
