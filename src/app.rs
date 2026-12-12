@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -123,6 +123,17 @@ pub enum SuggestionTarget {
     SwitchTab(TabId),
 }
 
+/// Commands sent from floating WinUI 3 overlay popups back to their owner window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FloatingCommand {
+    DownloadPauseResume(u32),
+    DownloadCancel(u32),
+    DownloadReveal(String),
+    DownloadClearCompleted,
+    ActivateSuggestion(SuggestionTarget),
+    DismissOverlay,
+}
+
 /// Messages dispatched through [`ChronosNaviApp`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
@@ -218,6 +229,7 @@ pub enum Message {
         height: f64,
         scale: f64,
     },
+    FloatingCommand(FloatingCommand),
     EngineEvents(Vec<EngineEvent>),
     ExternalSync,
 }
@@ -257,6 +269,8 @@ pub struct ChronosNaviApp {
     suggestion_seq_counter: Arc<AtomicU64>,
     downloads_popup_state: Option<Arc<Mutex<FloatingDownloadsState>>>,
     suggestions_popup_state: Option<Arc<Mutex<FloatingSuggestionsState>>>,
+    floating_tx: Sender<FloatingCommand>,
+    floating_rx: Arc<Mutex<Receiver<FloatingCommand>>>,
     sidebar_anim: f64,
     popover_anim: f64,
     download_bounce: f64,
@@ -1390,17 +1404,23 @@ impl ChronosNaviApp {
             items,
         }));
         self.downloads_popup_state = Some(Arc::clone(&shared));
-        let sender = context.sender();
+        let tx = Mutex::new(self.floating_tx.clone());
         let on_action: Arc<dyn Fn(FloatingDownloadsAction) + Send + Sync> =
             Arc::new(move |action| {
-                let msg = match action {
-                    FloatingDownloadsAction::PauseResume(id) => Message::DownloadPauseResume(id),
-                    FloatingDownloadsAction::Cancel(id) => Message::DownloadCancel(id),
-                    FloatingDownloadsAction::Reveal(path) => Message::DownloadReveal(path),
-                    FloatingDownloadsAction::ClearCompleted => Message::DownloadClearCompleted,
-                    FloatingDownloadsAction::Dismiss => Message::DismissOverlay,
+                let cmd = match action {
+                    FloatingDownloadsAction::PauseResume(id) => {
+                        FloatingCommand::DownloadPauseResume(id)
+                    }
+                    FloatingDownloadsAction::Cancel(id) => FloatingCommand::DownloadCancel(id),
+                    FloatingDownloadsAction::Reveal(path) => FloatingCommand::DownloadReveal(path),
+                    FloatingDownloadsAction::ClearCompleted => {
+                        FloatingCommand::DownloadClearCompleted
+                    }
+                    FloatingDownloadsAction::Dismiss => FloatingCommand::DismissOverlay,
                 };
-                let _ = sender.send(msg);
+                if let Ok(guard) = tx.lock() {
+                    let _ = guard.send(cmd);
+                }
             });
         let input = FloatingDownloadsInput {
             window_title: self.downloads_popup_title(),
@@ -1524,16 +1544,18 @@ impl ChronosNaviApp {
             items,
         }));
         self.suggestions_popup_state = Some(Arc::clone(&shared));
-        let sender = context.sender();
+        let tx = Mutex::new(self.floating_tx.clone());
         let on_action: Arc<dyn Fn(FloatingSuggestionsAction) + Send + Sync> =
             Arc::new(move |action| {
-                let msg = match action {
+                let cmd = match action {
                     FloatingSuggestionsAction::Activate(target) => {
-                        Message::ActivateSuggestion(target)
+                        FloatingCommand::ActivateSuggestion(target)
                     }
-                    FloatingSuggestionsAction::Dismiss => Message::DismissOverlay,
+                    FloatingSuggestionsAction::Dismiss => FloatingCommand::DismissOverlay,
                 };
-                let _ = sender.send(msg);
+                if let Ok(guard) = tx.lock() {
+                    let _ = guard.send(cmd);
+                }
             });
         let input = FloatingSuggestionsInput {
             window_title: self.suggestions_popup_title(),
@@ -1575,6 +1597,10 @@ impl Component for ChronosNaviApp {
         let initial_url = normalize_input_url(start_src, cfg.search_engine);
         let address_draft = display_url_for(&initial_url, cfg.show_full_url, false);
 
+        let (floating_tx, floating_rx_raw) = mpsc::channel();
+        let floating_rx = Arc::new(Mutex::new(floating_rx_raw));
+        spawn_floating_listener(context, Arc::clone(&floating_rx));
+
         spawn_listener(
             context,
             Arc::clone(&events_rx),
@@ -1602,6 +1628,8 @@ impl Component for ChronosNaviApp {
             suggestion_seq_counter: Arc::new(AtomicU64::new(0)),
             downloads_popup_state: None,
             suggestions_popup_state: None,
+            floating_tx,
+            floating_rx,
             sidebar_anim: if cfg.tab_bar_mode == TabBarMode::Vertical {
                 1.0
             } else {
@@ -2514,6 +2542,29 @@ impl Component for ChronosNaviApp {
                 self.suggestion_selected = None;
                 self.set_popover(PopoverKind::None, context);
             }
+            Message::FloatingCommand(cmd) => {
+                spawn_floating_listener(context, Arc::clone(&self.floating_rx));
+                match cmd {
+                    FloatingCommand::DownloadPauseResume(id) => {
+                        self.update(Message::DownloadPauseResume(id), context);
+                    }
+                    FloatingCommand::DownloadCancel(id) => {
+                        self.update(Message::DownloadCancel(id), context);
+                    }
+                    FloatingCommand::DownloadReveal(path) => {
+                        self.update(Message::DownloadReveal(path), context);
+                    }
+                    FloatingCommand::DownloadClearCompleted => {
+                        self.update(Message::DownloadClearCompleted, context);
+                    }
+                    FloatingCommand::ActivateSuggestion(target) => {
+                        self.update(Message::ActivateSuggestion(target), context);
+                    }
+                    FloatingCommand::DismissOverlay => {
+                        self.update(Message::DismissOverlay, context);
+                    }
+                }
+            }
             Message::OpenSettings(pane) => {
                 self.active_popover = PopoverKind::None;
                 self.sync_viewports(context);
@@ -3111,6 +3162,26 @@ impl ChronosNaviApp {
             PopoverKind::Downloads | PopoverKind::SearchSuggestions => View::empty(),
         }
     }
+}
+
+fn spawn_floating_listener(
+    context: &ComponentContext<ChronosNaviApp>,
+    rx: Arc<Mutex<Receiver<FloatingCommand>>>,
+) {
+    let _task = context.spawn_background(move |token| {
+        while !token.is_cancelled() {
+            let recv_result = match rx.lock() {
+                Ok(guard) => guard.recv_timeout(Duration::from_millis(200)),
+                Err(_) => break,
+            };
+            match recv_result {
+                Ok(cmd) => return Message::FloatingCommand(cmd),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        Message::ExternalSync
+    });
 }
 
 fn spawn_listener(

@@ -190,6 +190,7 @@ impl Component for FloatingDownloadsWindow {
 
         let header = Grid::new()
             .columns([GridLength::Star(1.0), GridLength::Auto])
+            .grid_row(0)
             .children((
                 StackPanel::new().grid_column(0).children((
                     TextBlock::new()
@@ -457,7 +458,7 @@ impl Component for FloatingDownloadsWindow {
                 Grid::new()
                     .rows([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
                     .row_spacing(10.0)
-                    .children((header.grid_row(0), scroll, clear_btn)),
+                    .children((header, scroll, clear_btn)),
             );
 
         Grid::new()
