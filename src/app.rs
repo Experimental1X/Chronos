@@ -1561,7 +1561,7 @@ impl ChronosNaviApp {
     }
 
     fn toolbar_popover_title(&self) -> String {
-        format!("{TOOLBAR_POPOVER_TITLE_PREFIX}-{}", self.window_id.0)
+        format!("{TOOLBAR_POPOVER_TITLE_PREFIX}-{}", self.window_id)
     }
 
     fn close_floating_toolbar_popover(&mut self) {
