@@ -1,5 +1,6 @@
 //! Multi-pane macOS 27 Golden Gate Safari Navi Settings window (`General`,
-//! `Appearance`, `Tabs`, `AutoFill`, `Privacy`, `Websites`, `Search`, `Advanced`).
+//! `Tabs`, `AutoFill`, `Passwords`, `Search`, `Security`, `Privacy`,
+//! `Websites`, `Profiles`, `Extensions`, `Advanced`).
 
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
@@ -146,6 +147,9 @@ pub enum SettingsMessage {
     CustomProxyDraft(String),
     ApplyCustomProxy,
     ClearCustomProxy,
+    SelectWebsiteCategory(usize),
+    SelectExtension(usize),
+    ShowHelp,
     CloseWindow,
 }
 
@@ -176,6 +180,8 @@ pub struct SettingsWindow {
     custom_doh_draft: String,
     custom_proxy_draft: String,
     discovered_extensions: Vec<DiscoveredExtension>,
+    selected_website_category: usize,
+    selected_extension_idx: Option<usize>,
     revealed_ids: Vec<i64>,
     status_message: Option<String>,
     native_window: Option<NativeWindow>,
@@ -219,6 +225,12 @@ impl Component for SettingsWindow {
             alias_site_draft: String::new(),
             custom_doh_draft: cfg.custom_doh_url,
             custom_proxy_draft: cfg.custom_proxy_url,
+            selected_website_category: 0,
+            selected_extension_idx: if discovered_extensions.is_empty() {
+                None
+            } else {
+                Some(0)
+            },
             discovered_extensions,
             revealed_ids: Vec::new(),
             status_message: None,
@@ -250,77 +262,41 @@ impl Component for SettingsWindow {
                 let selected = self.active_pane == pane;
                 let bg = if selected {
                     if is_light {
-                        Color::argb(0x28, 0x00, 0x7A, 0xFF)
+                        Color::argb(0xFF, 0xFF, 0xFF, 0xFF)
                     } else {
-                        Color::argb(0x34, 0x0A, 0x84, 0xFF)
+                        Color::argb(0x2E, 0x0A, 0x84, 0xFF)
                     }
-                } else if is_light {
-                    Color::argb(0xB0, 0xFF, 0xFF, 0xFF)
                 } else {
-                    Color::argb(0x0D, 0xFF, 0xFF, 0xFF)
+                    Color::argb(0x00, 0x00, 0x00, 0x00)
                 };
                 let border = if selected {
-                    Color::argb(0x88, 0x0A, 0x84, 0xFF)
-                } else if is_light {
-                    Color::rgb(0xD2, 0xD2, 0xD7)
+                    Color::argb(0x99, 0x00, 0x7A, 0xFF)
                 } else {
-                    Color::argb(0x1E, 0xFF, 0xFF, 0xFF)
+                    Color::argb(0x00, 0x00, 0x00, 0x00)
+                };
+                let label_fg = if selected {
+                    Color::rgb(0x00, 0x7A, 0xFF)
+                } else {
+                    secondary_text_color()
                 };
 
-                let (badge_color, glyph_view): (Color, View) = match pane {
-                    SettingsPane::General => (
-                        Color::rgb(0x5E, 0x83, 0xA8),
-                        SymbolIcon::new().symbol(Symbol::Setting).into(),
-                    ),
-                    SettingsPane::Appearance => (
-                        Color::rgb(0xAF, 0x52, 0xDE),
-                        FontIcon::new().glyph("\u{E790}").into(),
-                    ),
-                    SettingsPane::Tabs => (
-                        Color::rgb(0x0A, 0x84, 0xFF),
-                        SymbolIcon::new().symbol(Symbol::TwoPage).into(),
-                    ),
-                    SettingsPane::AutoFill => (
-                        Color::rgb(0xFF, 0x9F, 0x0A),
-                        FontIcon::new().glyph("\u{E72E}").into(),
-                    ),
-                    SettingsPane::Privacy => (
-                        Color::rgb(0x00, 0x7A, 0xFF),
-                        FontIcon::new().glyph("\u{EA18}").into(),
-                    ),
-                    SettingsPane::Websites => (
-                        Color::rgb(0x5E, 0x5C, 0xE6),
-                        FontIcon::new().glyph("\u{E774}").into(),
-                    ),
-                    SettingsPane::Search => (
-                        Color::rgb(0x30, 0xB0, 0xC7),
-                        FontIcon::new().glyph("\u{E721}").into(),
-                    ),
-                    SettingsPane::Extensions => (
-                        Color::rgb(0x30, 0xD1, 0x58),
-                        FontIcon::new().glyph("\u{EA86}").into(),
-                    ),
-                    SettingsPane::Profiles => (
-                        Color::rgb(0xFF, 0x37, 0x5F),
-                        FontIcon::new().glyph("\u{E77B}").into(),
-                    ),
-                    SettingsPane::Notifications => (
-                        Color::rgb(0xFF, 0x45, 0x3A),
-                        FontIcon::new().glyph("\u{EA8F}").into(),
-                    ),
-                    SettingsPane::Advanced => (
-                        Color::rgb(0xE0, 0x7A, 0x38),
-                        SymbolIcon::new().symbol(Symbol::Repair).into(),
-                    ),
+                let glyph_view: View = match pane {
+                    SettingsPane::General => SymbolIcon::new().symbol(Symbol::Setting).into(),
+                    SettingsPane::Tabs => SymbolIcon::new().symbol(Symbol::TwoPage).into(),
+                    SettingsPane::AutoFill => FontIcon::new().glyph("\u{E70F}").into(),
+                    SettingsPane::Passwords => FontIcon::new().glyph("\u{E8D7}").into(),
+                    SettingsPane::Search => FontIcon::new().glyph("\u{E721}").into(),
+                    SettingsPane::Security => FontIcon::new().glyph("\u{E72E}").into(),
+                    SettingsPane::Privacy => FontIcon::new().glyph("\u{EA18}").into(),
+                    SettingsPane::Websites => FontIcon::new().glyph("\u{E774}").into(),
+                    SettingsPane::Profiles => FontIcon::new().glyph("\u{E77B}").into(),
+                    SettingsPane::Extensions => FontIcon::new().glyph("\u{EA86}").into(),
+                    SettingsPane::Advanced => SymbolIcon::new().symbol(Symbol::Repair).into(),
                 };
 
-                let squircle_badge = Border::new()
-                    .width(28.0)
-                    .height(28.0)
-                    .corner_radius(CornerRadius::uniform(8.0))
-                    .background(Brush::from(badge_color))
-                    .border_thickness(Thickness::uniform(1.0))
-                    .border_brush(Brush::from(Color::argb(0x40, 0xFF, 0xFF, 0xFF)))
+                let icon_slot = Border::new()
+                    .width(24.0)
+                    .height(24.0)
                     .horizontal_alignment(HorizontalAlignment::Center)
                     .vertical_alignment(VerticalAlignment::Center)
                     .content(glyph_view);
@@ -328,8 +304,8 @@ impl Component for SettingsWindow {
                 let btn = Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(88.0)
-                    .height(60.0)
+                    .width(86.0)
+                    .height(54.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(zero_padding_overrides())
                     .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -337,22 +313,27 @@ impl Component for SettingsWindow {
                     .on_click(context.message(SettingsMessage::SelectPane(pane)))
                     .content(
                         StackPanel::new()
-                            .spacing(5.0)
+                            .spacing(4.0)
                             .horizontal_alignment(HorizontalAlignment::Center)
                             .vertical_alignment(VerticalAlignment::Center)
                             .children((
-                                squircle_badge,
+                                icon_slot,
                                 TextBlock::new()
                                     .text(pane.label())
                                     .font_size(11.0)
-                                    .foreground(Brush::from(primary_text_color())),
+                                    .font_weight(if selected {
+                                        FontWeight::SEMI_BOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .foreground(Brush::from(label_fg)),
                             )),
                     );
 
                 let card: View = Border::new()
                     .corner_radius(CornerRadius::uniform(10.0))
                     .background(Brush::from(bg))
-                    .border_thickness(Thickness::uniform(1.0))
+                    .border_thickness(Thickness::uniform(if selected { 1.2 } else { 0.0 }))
                     .border_brush(Brush::from(border))
                     .content(btn)
                     .into();
@@ -362,17 +343,17 @@ impl Component for SettingsWindow {
 
         let (nav_bg, nav_border) = if is_light {
             (
-                Color::argb(0xF2, 0xF5, 0xF5, 0xF7),
+                Color::argb(0xF6, 0xF5, 0xF5, 0xF7),
                 Color::rgb(0xD2, 0xD2, 0xD7),
             )
         } else {
             (
-                Color::argb(0x22, 0xFF, 0xFF, 0xFF),
-                Color::argb(0x20, 0xFF, 0xFF, 0xFF),
+                Color::argb(0x1E, 0xFF, 0xFF, 0xFF),
+                Color::argb(0x1E, 0xFF, 0xFF, 0xFF),
             )
         };
         let top_nav = Border::new()
-            .padding(Thickness::new(14.0, 12.0, 14.0, 12.0))
+            .padding(Thickness::new(12.0, 10.0, 12.0, 10.0))
             .background(Brush::from(nav_bg))
             .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
             .border_brush(Brush::from(nav_border))
@@ -380,22 +361,22 @@ impl Component for SettingsWindow {
             .content(
                 StackPanel::new()
                     .orientation(Orientation::Horizontal)
-                    .spacing(6.0)
+                    .spacing(4.0)
                     .horizontal_alignment(HorizontalAlignment::Center)
                     .keyed_children(pane_tabs),
             );
 
         let body_content = match self.active_pane {
             SettingsPane::General => self.render_general(&cfg, context),
-            SettingsPane::Appearance => self.render_appearance(&cfg, context),
             SettingsPane::Tabs => self.render_tabs(&cfg, context),
             SettingsPane::AutoFill => self.render_autofill(&cfg, context),
+            SettingsPane::Passwords => self.render_passwords(&cfg, context),
+            SettingsPane::Search => self.render_search(&cfg, context),
+            SettingsPane::Security => self.render_security(&cfg, context),
             SettingsPane::Privacy => self.render_privacy(&cfg, context),
             SettingsPane::Websites => self.render_websites(&cfg, context),
-            SettingsPane::Search => self.render_search(&cfg, context),
-            SettingsPane::Extensions => self.render_extensions(&cfg, context),
             SettingsPane::Profiles => self.render_profiles(&cfg, context),
-            SettingsPane::Notifications => self.render_notifications(&cfg, context),
+            SettingsPane::Extensions => self.render_extensions(&cfg, context),
             SettingsPane::Advanced => self.render_advanced(&cfg, context),
         };
 
@@ -409,9 +390,49 @@ impl Component for SettingsWindow {
                     .content(body_content),
             );
 
+        let help_bg = if is_light {
+            Color::rgb(0xFF, 0xFF, 0xFF)
+        } else {
+            Color::argb(0x1A, 0xFF, 0xFF, 0xFF)
+        };
+        let help_border = if is_light {
+            Color::rgb(0xD2, 0xD2, 0xD7)
+        } else {
+            Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
+        };
+        let help_btn = Border::new()
+            .width(28.0)
+            .height(28.0)
+            .corner_radius(CornerRadius::uniform(14.0))
+            .background(Brush::from(help_bg))
+            .border_thickness(Thickness::uniform(1.0))
+            .border_brush(Brush::from(help_border))
+            .vertical_alignment(VerticalAlignment::Center)
+            .grid_column(1)
+            .content(
+                Button::new()
+                    .min_width(0.0)
+                    .min_height(0.0)
+                    .width(26.0)
+                    .height(26.0)
+                    .style(ButtonStyle::Subtle)
+                    .resource_overrides(zero_padding_overrides())
+                    .horizontal_content_alignment(HorizontalAlignment::Center)
+                    .vertical_content_alignment(VerticalAlignment::Center)
+                    .on_click(context.message(SettingsMessage::ShowHelp))
+                    .content(
+                        TextBlock::new()
+                            .text("?")
+                            .font_size(12.5)
+                            .font_weight(FontWeight::SEMI_BOLD)
+                            .foreground(Brush::from(primary_text_color())),
+                    ),
+            );
+
         let footer = Grid::new()
             .margin(Thickness::new(20.0, 10.0, 20.0, 12.0))
-            .columns([GridLength::Star(1.0), GridLength::Auto])
+            .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
+            .column_spacing(10.0)
             .grid_row(2)
             .children((
                 TextBlock::new()
@@ -424,11 +445,12 @@ impl Component for SettingsWindow {
                     .foreground(Brush::from(secondary_text_color()))
                     .vertical_alignment(VerticalAlignment::Center)
                     .grid_column(0),
+                help_btn,
                 Button::new()
-                    .width(96.0)
+                    .width(88.0)
                     .height(30.0)
                     .style(ButtonStyle::Accent)
-                    .grid_column(1)
+                    .grid_column(2)
                     .on_click(context.message(SettingsMessage::CloseWindow))
                     .content(TextBlock::new().text("Done").font_size(12.0)),
             ));
@@ -754,6 +776,7 @@ impl Component for SettingsWindow {
             SettingsMessage::ReloadExtensions => {
                 self.discovered_extensions = discover_rich_extensions(&self.services.user_data_dir);
                 let count = self.discovered_extensions.len();
+                self.selected_extension_idx = if count == 0 { None } else { Some(0) };
                 self.status_message = Some(format!(
                     "Scanned Chrome & local Extensions folders ({count} found)."
                 ));
@@ -778,6 +801,11 @@ impl Component for SettingsWindow {
                         });
                         self.discovered_extensions =
                             discover_rich_extensions(&self.services.user_data_dir);
+                        self.selected_extension_idx = if self.discovered_extensions.is_empty() {
+                            None
+                        } else {
+                            Some(0)
+                        };
                         self.status_message = Some(format!("Uninstalled extension '{id}'."));
                     }
                     Err(err) => {
@@ -1176,6 +1204,52 @@ impl Component for SettingsWindow {
                 self.status_message =
                     Some("Cleared custom proxy (direct connection on next launch).".to_owned());
             }
+            SettingsMessage::SelectWebsiteCategory(idx) => {
+                self.selected_website_category = idx.min(10);
+            }
+            SettingsMessage::SelectExtension(idx) => {
+                if idx < self.discovered_extensions.len() {
+                    self.selected_extension_idx = Some(idx);
+                }
+            }
+            SettingsMessage::ShowHelp => {
+                let tip = match self.active_pane {
+                    SettingsPane::General => {
+                        "General: configure startup pages, downloads, theme, and Liquid Glass."
+                    }
+                    SettingsPane::Tabs => {
+                        "Tabs: pick Separate, Compact, or Vertical Tabs and customize your toolbar."
+                    }
+                    SettingsPane::AutoFill => {
+                        "AutoFill: manage offline encrypted payment cards and local email aliases."
+                    }
+                    SettingsPane::Passwords => {
+                        "Passwords: Argon2id + AES-256-GCM vault with Windows Hello and passkeys."
+                    }
+                    SettingsPane::Search => {
+                        "Search: select your default search engine and Smart Search suggestions."
+                    }
+                    SettingsPane::Security => {
+                        "Security: enable HTTPS-Only, DoH, anti-fingerprinting, or a custom proxy."
+                    }
+                    SettingsPane::Privacy => {
+                        "Privacy: control EasyList tracker blocking, cookies, and website data."
+                    }
+                    SettingsPane::Websites => {
+                        "Websites: pick a category on the left to set default site permissions."
+                    }
+                    SettingsPane::Profiles => {
+                        "Profiles: isolate cookies, history, and storage per browsing profile."
+                    }
+                    SettingsPane::Extensions => {
+                        "Extensions: select an extension on the left to toggle or uninstall it."
+                    }
+                    SettingsPane::Advanced => {
+                        "Advanced: full URLs, minimum font size, and Chromium Web Inspector."
+                    }
+                };
+                self.status_message = Some(tip.to_owned());
+            }
             SettingsMessage::CloseWindow => {
                 if !self.hello_busy {
                     let _ = context.window().request_close();
@@ -1208,77 +1282,92 @@ impl SettingsWindow {
             .map(|p| p.display_name())
             .collect();
 
-        let search_card = setting_card(vec![
-            section_title("Search"),
+        let startup_card = setting_card(vec![
+            section_title("Startup & New Pages"),
             combo_setting(
-                "Default Search Engine",
+                "Chronos Navi opens with:",
+                startups,
+                cfg.startup_behavior.to_index(),
+                context.callback(SettingsMessage::SetStartupBehavior),
+            ),
+            combo_setting(
+                "New windows open with:",
+                new_pages.clone(),
+                cfg.new_window_opens_with.to_index(),
+                context.callback(SettingsMessage::SetNewWindowBehavior),
+            ),
+            combo_setting(
+                "New tabs open with:",
+                new_pages,
+                cfg.new_tab_opens_with.to_index(),
+                context.callback(SettingsMessage::SetNewTabBehavior),
+            ),
+            combo_setting(
+                "Default search engine:",
                 engines,
                 cfg.search_engine.to_index(),
                 context.callback(SettingsMessage::SetSearchEngine),
             ),
         ]);
 
-        let startup_card = setting_card(vec![
-            section_title("Startup & New Pages"),
-            combo_setting(
-                "Chronos Navi opens with",
-                startups,
-                cfg.startup_behavior.to_index(),
-                context.callback(SettingsMessage::SetStartupBehavior),
-            ),
-            combo_setting(
-                "New windows open with",
-                new_pages.clone(),
-                cfg.new_window_opens_with.to_index(),
-                context.callback(SettingsMessage::SetNewWindowBehavior),
-            ),
-            combo_setting(
-                "New tabs open with",
-                new_pages,
-                cfg.new_tab_opens_with.to_index(),
-                context.callback(SettingsMessage::SetNewTabBehavior),
-            ),
-        ]);
-
         let home_card = setting_card(vec![
             section_title("Homepage"),
             Grid::new()
-                .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
-                .column_spacing(8.0)
+                .columns([
+                    GridLength::Pixel(230.0),
+                    GridLength::Star(1.0),
+                    GridLength::Auto,
+                    GridLength::Auto,
+                ])
+                .column_spacing(10.0)
                 .children((
+                    TextBlock::new()
+                        .text("Homepage:")
+                        .font_size(12.0)
+                        .foreground(Brush::from(primary_text_color()))
+                        .horizontal_alignment(HorizontalAlignment::Right)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .grid_column(0),
                     TextBox::new()
                         .text(self.home_draft.clone())
                         .placeholder_text(START_PAGE_TOKEN)
                         .on_text_changed(context.callback(SettingsMessage::HomeUrlDraft))
-                        .grid_column(0),
+                        .grid_column(1),
                     Button::new()
                         .height(32.0)
-                        .grid_column(1)
+                        .grid_column(2)
                         .on_click(context.message(SettingsMessage::ApplyHomeUrl))
                         .content(TextBlock::new().text("Apply").font_size(12.0)),
                     Button::new()
                         .height(32.0)
-                        .grid_column(2)
+                        .grid_column(3)
                         .on_click(context.message(SettingsMessage::ResetHomeUrl))
                         .content(TextBlock::new().text("Start Page").font_size(12.0)),
                 ))
                 .into(),
         ]);
 
+        let dl_bg = if settings_is_light() {
+            Color::rgb(0xF5, 0xF5, 0xF7)
+        } else {
+            Color::argb(0x14, 0xFF, 0xFF, 0xFF)
+        };
         let downloads_card = setting_card(vec![
             section_title("Downloads"),
             Grid::new()
-                .columns([GridLength::Auto, GridLength::Star(1.0)])
+                .columns([GridLength::Pixel(230.0), GridLength::Star(1.0)])
                 .column_spacing(12.0)
                 .children((
                     TextBlock::new()
-                        .text("File download location")
+                        .text("File download location:")
                         .font_size(12.0)
+                        .foreground(Brush::from(primary_text_color()))
+                        .horizontal_alignment(HorizontalAlignment::Right)
                         .vertical_alignment(VerticalAlignment::Center)
                         .grid_column(0),
                     Border::new()
                         .corner_radius(CornerRadius::uniform(8.0))
-                        .background(Brush::from(Color::argb(0x14, 0xFF, 0xFF, 0xFF)))
+                        .background(Brush::from(dl_bg))
                         .padding(Thickness::new(10.0, 6.0, 10.0, 6.0))
                         .grid_column(1)
                         .content(
@@ -1290,65 +1379,12 @@ impl SettingsWindow {
                 ))
                 .into(),
             toggle_setting(
-                "Ask for each download",
+                "Ask for each download:",
                 cfg.ask_for_each_download,
                 context.callback(SettingsMessage::ToggleAskForEachDownload),
             ),
         ]);
 
-        let lang_opts: Vec<&str> = TranslationLanguage::ALL
-            .iter()
-            .map(|l| l.display_name())
-            .collect();
-        let translation_card = setting_card(vec![
-            section_title("Page Translation (Local / Custom Endpoint)"),
-            TextBlock::new()
-                .text("Triggers from the aA Page Menu using your local LibreTranslate server (default http://127.0.0.1:5000) or any custom endpoint — zero heavy ML models bundled.")
-                .font_size(11.0)
-                .foreground(Brush::from(secondary_text_color()))
-                .text_wrapping(TextWrapping::Wrap)
-                .into(),
-            Grid::new()
-                .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
-                .column_spacing(8.0)
-                .children((
-                    TextBox::new()
-                        .text(self.translation_endpoint_draft.clone())
-                        .placeholder_text("http://127.0.0.1:5000")
-                        .on_text_changed(
-                            context.callback(SettingsMessage::TranslationEndpointDraft),
-                        )
-                        .grid_column(0),
-                    Button::new()
-                        .height(32.0)
-                        .grid_column(1)
-                        .on_click(context.message(SettingsMessage::ApplyTranslationEndpoint))
-                        .content(TextBlock::new().text("Save").font_size(12.0)),
-                    Button::new()
-                        .height(32.0)
-                        .grid_column(2)
-                        .on_click(context.message(SettingsMessage::ResetTranslationEndpoint))
-                        .content(TextBlock::new().text("Local Default").font_size(12.0)),
-                ))
-                .into(),
-            combo_setting(
-                "Target translation language",
-                lang_opts,
-                cfg.translation_target_lang.to_index(),
-                context.callback(SettingsMessage::SetTranslationLanguage),
-            ),
-        ]);
-
-        stack_cards(vec![
-            search_card,
-            startup_card,
-            home_card,
-            downloads_card,
-            translation_card,
-        ])
-    }
-
-    fn render_appearance(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let pct = (cfg.glass_tint.clamp(0.0, 1.0) * 100.0).round() as u32;
         let stops: [(f64, &str); 5] = [
             (0.0, "Clear"),
@@ -1363,12 +1399,16 @@ impl SettingsWindow {
             .map(|(i, (val, label))| {
                 let active = (cfg.glass_tint - val).abs() < 0.12;
                 let bg = if active {
-                    Color::argb(0x40, 0x0A, 0x84, 0xFF)
+                    Color::argb(0x36, 0x00, 0x7A, 0xFF)
+                } else if settings_is_light() {
+                    Color::rgb(0xF5, 0xF5, 0xF7)
                 } else {
                     Color::argb(0x16, 0xFF, 0xFF, 0xFF)
                 };
                 let border = if active {
-                    Color::argb(0x99, 0x5A, 0xAD, 0xFF)
+                    Color::rgb(0x00, 0x7A, 0xFF)
+                } else if settings_is_light() {
+                    Color::rgb(0xD2, 0xD2, 0xD7)
                 } else {
                     Color::argb(0x28, 0xFF, 0xFF, 0xFF)
                 };
@@ -1385,21 +1425,27 @@ impl SettingsWindow {
                             .horizontal_content_alignment(HorizontalAlignment::Center)
                             .style(ButtonStyle::Subtle)
                             .on_click(context.message(SettingsMessage::SetGlassTint(val)))
-                            .content(TextBlock::new().text(label).font_size(11.0)),
+                            .content(
+                                TextBlock::new()
+                                    .text(label)
+                                    .font_size(11.0)
+                                    .foreground(Brush::from(primary_text_color())),
+                            ),
                     )
                     .into();
                 (Key::from(label), pill)
             })
             .collect();
 
-        let glass_card = setting_card(vec![
+        let appearance_card = setting_card(vec![
             Grid::new()
                 .columns([GridLength::Star(1.0), GridLength::Auto])
                 .children((
                     TextBlock::new()
-                        .text("Liquid Glass Transparency (Clear <-> Tinted)")
+                        .text("Appearance & Liquid Glass")
                         .font_size(13.0)
                         .font_weight(FontWeight::SEMI_BOLD)
+                        .foreground(Brush::from(primary_text_color()))
                         .grid_column(0),
                     TextBlock::new()
                         .text(format!("{pct}% Tinted"))
@@ -1408,26 +1454,6 @@ impl SettingsWindow {
                         .grid_column(1),
                 ))
                 .into(),
-            TextBlock::new()
-                .text("Adjusts toolbar and edge-to-edge sidebar frosted glass opacity live.")
-                .font_size(11.0)
-                .foreground(Brush::from(secondary_text_color()))
-                .into(),
-            Grid::new()
-                .columns([
-                    GridLength::Star(1.0),
-                    GridLength::Star(1.0),
-                    GridLength::Star(1.0),
-                    GridLength::Star(1.0),
-                    GridLength::Star(1.0),
-                ])
-                .column_spacing(8.0)
-                .keyed_children(stop_views)
-                .into(),
-        ]);
-
-        let theme_card = setting_card(vec![
-            section_title("Theme"),
             Grid::new()
                 .columns([
                     GridLength::Star(1.0),
@@ -1459,23 +1485,75 @@ impl SettingsWindow {
                     ),
                 ))
                 .into(),
+            Grid::new()
+                .columns([
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                    GridLength::Star(1.0),
+                ])
+                .column_spacing(8.0)
+                .keyed_children(stop_views)
+                .into(),
         ]);
 
-        let tab_bar_style_card = setting_card(vec![
-            section_title("Tab Bar & Website Titles"),
-            toggle_setting(
-                "Show Color in Compact Tab Bar",
-                cfg.show_color_in_compact_tab_bar,
-                context.callback(SettingsMessage::ToggleShowColorInCompact),
-            ),
-            toggle_setting(
-                "Always Show Website Titles in Tabs",
-                cfg.always_show_website_titles,
-                context.callback(SettingsMessage::ToggleAlwaysShowTitles),
+        let lang_opts: Vec<&str> = TranslationLanguage::ALL
+            .iter()
+            .map(|l| l.display_name())
+            .collect();
+        let translation_card = setting_card(vec![
+            section_title("Page Translation (Local / Custom Endpoint)"),
+            Grid::new()
+                .columns([
+                    GridLength::Pixel(230.0),
+                    GridLength::Star(1.0),
+                    GridLength::Auto,
+                    GridLength::Auto,
+                ])
+                .column_spacing(10.0)
+                .children((
+                    TextBlock::new()
+                        .text("LibreTranslate URL:")
+                        .font_size(12.0)
+                        .foreground(Brush::from(primary_text_color()))
+                        .horizontal_alignment(HorizontalAlignment::Right)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .grid_column(0),
+                    TextBox::new()
+                        .text(self.translation_endpoint_draft.clone())
+                        .placeholder_text("http://127.0.0.1:5000")
+                        .on_text_changed(
+                            context.callback(SettingsMessage::TranslationEndpointDraft),
+                        )
+                        .grid_column(1),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(2)
+                        .on_click(context.message(SettingsMessage::ApplyTranslationEndpoint))
+                        .content(TextBlock::new().text("Save").font_size(12.0)),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(3)
+                        .on_click(context.message(SettingsMessage::ResetTranslationEndpoint))
+                        .content(TextBlock::new().text("Local Default").font_size(12.0)),
+                ))
+                .into(),
+            combo_setting(
+                "Target language:",
+                lang_opts,
+                cfg.translation_target_lang.to_index(),
+                context.callback(SettingsMessage::SetTranslationLanguage),
             ),
         ]);
 
-        stack_cards(vec![glass_card, theme_card, tab_bar_style_card])
+        stack_cards(vec![
+            startup_card,
+            home_card,
+            downloads_card,
+            appearance_card,
+            translation_card,
+        ])
     }
 
     fn render_tab_layout_card(
@@ -1488,38 +1566,51 @@ impl SettingsWindow {
         let vert_selected = cfg.tab_bar_mode == TabBarMode::Vertical;
 
         setting_card(vec![
-            section_title("Tab Bar Layout"),
+            section_title("Tab layout"),
             Grid::new()
                 .columns([
                     GridLength::Star(1.0),
                     GridLength::Star(1.0),
                     GridLength::Star(1.0),
                 ])
-                .column_spacing(10.0)
+                .column_spacing(14.0)
                 .children((
-                    layout_choice_card(
-                        "Compact",
-                        "Single-row Golden Gate glass strip",
-                        cmp_selected,
-                        context.message(SettingsMessage::SetTabBarMode(TabBarMode::Compact)),
-                        0,
-                    ),
-                    layout_choice_card(
+                    tab_layout_preview_card(
                         "Separate",
-                        "Floating tab pills below toolbar",
+                        "Tabs sit below the floating toolbar",
+                        TabBarMode::Separate,
                         sep_selected,
                         context.message(SettingsMessage::SetTabBarMode(TabBarMode::Separate)),
+                        0,
+                    ),
+                    tab_layout_preview_card(
+                        "Compact",
+                        "Single-row Liquid Glass strip",
+                        TabBarMode::Compact,
+                        cmp_selected,
+                        context.message(SettingsMessage::SetTabBarMode(TabBarMode::Compact)),
                         1,
                     ),
-                    layout_choice_card(
+                    tab_layout_preview_card(
                         "Vertical Tabs",
-                        "Edge-to-edge full-height sidebar",
+                        "Edge-to-edge sidebar rail",
+                        TabBarMode::Vertical,
                         vert_selected,
                         context.message(SettingsMessage::SetTabBarMode(TabBarMode::Vertical)),
                         2,
                     ),
                 ))
                 .into(),
+            toggle_setting(
+                "Show color in tab bar:",
+                cfg.show_color_in_compact_tab_bar,
+                context.callback(SettingsMessage::ToggleShowColorInCompact),
+            ),
+            toggle_setting(
+                "Always show website titles in tabs:",
+                cfg.always_show_website_titles,
+                context.callback(SettingsMessage::ToggleAlwaysShowTitles),
+            ),
         ])
     }
 
@@ -1535,20 +1626,20 @@ impl SettingsWindow {
             .collect();
 
         let behavior_card = setting_card(vec![
-            section_title("Tab Behavior"),
+            section_title("Tab Behavior & Shortcuts"),
             combo_setting(
-                "Open pages in tabs instead of windows",
+                "Open pages in tabs instead of windows:",
                 open_modes,
                 cfg.tab_open_behavior.to_index(),
                 context.callback(SettingsMessage::SetTabOpenBehavior),
             ),
             toggle_setting(
-                "Ctrl+Click opens a link in a new tab",
+                "Ctrl+Click opens a link in a new tab:",
                 cfg.ctrl_click_opens_new_tab,
                 context.callback(SettingsMessage::ToggleCtrlClickNewTab),
             ),
             combo_setting(
-                "Automatically close tabs",
+                "Automatically close tabs:",
                 close_modes,
                 cfg.auto_close_tabs.to_index(),
                 context.callback(SettingsMessage::SetAutoCloseTabs),
@@ -1558,41 +1649,41 @@ impl SettingsWindow {
         let toolbar_card = setting_card(vec![
             section_title("Customizable Toolbar Items"),
             toggle_setting(
-                "Sidebar Toggle",
+                "Sidebar Toggle:",
                 cfg.toolbar.is_visible(ToolbarItemId::Sidebar),
                 context.callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::Sidebar, v)),
             ),
             toggle_setting(
-                "Privacy Report Shield",
+                "Privacy Report Shield:",
                 cfg.toolbar.is_visible(ToolbarItemId::PrivacyShield),
                 context.callback(|v| {
                     SettingsMessage::ToggleToolbarItem(ToolbarItemId::PrivacyShield, v)
                 }),
             ),
             toggle_setting(
-                "Share Button",
+                "Share Button:",
                 cfg.toolbar.is_visible(ToolbarItemId::Share),
                 context.callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::Share, v)),
             ),
             toggle_setting(
-                "Split View Button",
+                "Split View Button:",
                 cfg.toolbar.is_visible(ToolbarItemId::SplitView),
                 context
                     .callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::SplitView, v)),
             ),
             toggle_setting(
-                "Reader Mode Button",
+                "Reader Mode Button:",
                 cfg.toolbar.is_visible(ToolbarItemId::ReaderMode),
                 context
                     .callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::ReaderMode, v)),
             ),
             toggle_setting(
-                "Picture-in-Picture Button",
+                "Picture-in-Picture Button:",
                 cfg.toolbar.is_visible(ToolbarItemId::Pip),
                 context.callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::Pip, v)),
             ),
             toggle_setting(
-                "Password Vault Button",
+                "Password Vault Button:",
                 cfg.toolbar.is_visible(ToolbarItemId::PasswordVault),
                 context.callback(|v| {
                     SettingsMessage::ToggleToolbarItem(ToolbarItemId::PasswordVault, v)
@@ -1612,7 +1703,7 @@ impl SettingsWindow {
         let tab_sync_card = setting_card(vec![
             section_title("Local Session & Tab Group Sync (.json)"),
             TextBlock::new()
-                .text("Export or import open tabs and Tahoe Tab Groups as local JSON. Point the folder to Syncthing or OneDrive for optional device sync without cloud lock-in.")
+                .text("Export or import open tabs and Tab Groups as local JSON for Syncthing or OneDrive sync.")
                 .font_size(11.0)
                 .foreground(Brush::from(secondary_text_color()))
                 .text_wrapping(TextWrapping::Wrap)
@@ -1673,298 +1764,47 @@ impl SettingsWindow {
     fn render_autofill(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let status = self.services.vault.status();
         let mut cards: Vec<View> = vec![setting_card(vec![
-            section_title("AutoFill"),
+            section_title("AutoFill web forms"),
             toggle_setting(
-                "AutoFill user names and passwords",
+                "User names and passwords:",
                 cfg.autofill_enabled,
                 context.callback(SettingsMessage::ToggleAutoFillEnabled),
             ),
         ])];
 
         match status {
-            VaultStatus::Uninitialized => {
+            VaultStatus::Uninitialized | VaultStatus::Locked { .. } => {
                 cards.push(setting_card(vec![
-                    section_title("Encrypted Password Vault — Not Initialized"),
+                    section_title("Credit Cards & Hide My Email Aliases"),
                     TextBlock::new()
-                        .text("Protected locally with Argon2id key derivation + AES-256-GCM.")
+                        .text("Unlock your encrypted Password Vault in the Passwords tab to view or edit stored payment cards and local email aliases.")
                         .font_size(12.0)
+                        .foreground(Brush::from(secondary_text_color()))
                         .text_wrapping(TextWrapping::Wrap)
-                        .into(),
-                    PasswordBox::new()
-                        .password(self.master_password_draft.clone())
-                        .placeholder_text("Create Master Password")
-                        .password_reveal_mode(PasswordRevealMode::Peek)
-                        .on_password_changed(context.callback(SettingsMessage::MasterPasswordDraft))
-                        .into(),
-                    toggle_setting(
-                        "Store DPAPI-protected key in Windows Credential Manager for Windows Hello",
-                        self.setup_hello_toggle,
-                        context.callback(SettingsMessage::ToggleSetupHello),
-                    ),
-                    Button::new()
-                        .height(32.0)
-                        .style(ButtonStyle::Accent)
-                        .on_click(context.message(SettingsMessage::SetupVault))
-                        .content(TextBlock::new().text("Initialize Vault").font_size(12.0))
-                        .into(),
-                ]));
-            }
-            VaultStatus::Locked {
-                hello_enrolled,
-                hello_available,
-            } => {
-                let mut rows = vec![
-                    section_title("Encrypted Password Vault — Locked"),
-                    PasswordBox::new()
-                        .password(self.master_password_draft.clone())
-                        .placeholder_text("Enter Master Password")
-                        .password_reveal_mode(PasswordRevealMode::Peek)
-                        .on_password_changed(context.callback(SettingsMessage::MasterPasswordDraft))
-                        .into(),
-                    Button::new()
-                        .height(32.0)
-                        .style(ButtonStyle::Accent)
-                        .on_click(context.message(SettingsMessage::UnlockWithPassword))
-                        .content(TextBlock::new().text("Unlock Vault").font_size(12.0))
-                        .into(),
-                ];
-                if hello_enrolled && hello_available {
-                    rows.push(
-                        Button::new()
-                            .height(32.0)
-                            .on_click(context.message(SettingsMessage::UnlockWithHello))
-                            .content(
-                                TextBlock::new()
-                                    .text("Unlock with Windows Hello Biometrics / PIN")
-                                    .font_size(12.0),
-                            )
-                            .into(),
-                    );
-                }
-                cards.push(setting_card(rows));
-            }
-            VaultStatus::Unlocked {
-                entry_count,
-                hello_enrolled,
-                hello_available,
-            } => {
-                cards.push(setting_card(vec![
-                    Grid::new()
-                        .columns([GridLength::Star(1.0), GridLength::Auto])
-                        .children((
-                            TextBlock::new()
-                                .text(format!(
-                                    "Encrypted Password Vault — Unlocked ({entry_count} saved)"
-                                ))
-                                .font_size(13.0)
-                                .font_weight(FontWeight::SEMI_BOLD)
-                                .grid_column(0),
-                            Button::new()
-                                .height(28.0)
-                                .grid_column(1)
-                                .on_click(context.message(SettingsMessage::LockVault))
-                                .content(TextBlock::new().text("Lock Vault").font_size(12.0)),
-                        ))
-                        .into(),
-                    toggle_setting(
-                        if hello_available {
-                            "Enable Windows Hello Quick Unlock"
-                        } else {
-                            "Enable Windows Hello Quick Unlock (Hello not configured on OS)"
-                        },
-                        hello_enrolled,
-                        context.callback(SettingsMessage::ToggleHelloEnabled),
-                    ),
-                ]));
-
-                cards.push(setting_card(vec![
-                    section_title("Add Password"),
-                    TextBox::new()
-                        .text(self.new_origin_draft.clone())
-                        .placeholder_text("Website (e.g. github.com)")
-                        .on_text_changed(context.callback(SettingsMessage::NewOriginDraft))
-                        .into(),
-                    TextBox::new()
-                        .text(self.new_user_draft.clone())
-                        .placeholder_text("Username or Email")
-                        .on_text_changed(context.callback(SettingsMessage::NewUserDraft))
-                        .into(),
-                    PasswordBox::new()
-                        .password(self.new_pass_draft.clone())
-                        .placeholder_text("Password")
-                        .password_reveal_mode(PasswordRevealMode::Peek)
-                        .on_password_changed(context.callback(SettingsMessage::NewPassDraft))
                         .into(),
                     Button::new()
                         .height(30.0)
                         .style(ButtonStyle::Accent)
-                        .on_click(context.message(SettingsMessage::SaveCredential))
-                        .content(TextBlock::new().text("Save Credential").font_size(12.0))
-                        .into(),
-                ]));
-
-                let entries = self.services.vault.list_entries().unwrap_or_default();
-                let entry_views: Vec<View> = entries
-                    .into_iter()
-                    .map(|cred| self.render_credential_row(cred, context))
-                    .collect();
-                let mut list_rows = vec![section_title("Saved Credentials")];
-                if entry_views.is_empty() {
-                    list_rows.push(
-                        TextBlock::new()
-                            .text("No passwords saved yet.")
-                            .font_size(12.0)
-                            .foreground(Brush::from(secondary_text_color()))
-                            .into(),
-                    );
-                } else {
-                    list_rows.extend(entry_views);
-                }
-                cards.push(setting_card(list_rows));
-
-                // Encrypted .navi-vault portable export / import
-                let backup_file = self
-                    .services
-                    .user_data_dir
-                    .join("chronos-navi-backup.navi-vault");
-                cards.push(setting_card(vec![
-                    section_title("Encrypted .navi-vault Export / Import"),
-                    TextBlock::new()
-                        .text(format!(
-                            "Portable Argon2id + AES-256-GCM archive: {}",
-                            backup_file.display()
-                        ))
-                        .font_size(11.0)
-                        .foreground(Brush::from(secondary_text_color()))
-                        .text_wrapping(TextWrapping::Wrap)
-                        .into(),
-                    PasswordBox::new()
-                        .password(self.vault_export_pass_draft.clone())
-                        .placeholder_text("Backup encryption passphrase (min 4 chars)")
-                        .password_reveal_mode(PasswordRevealMode::Peek)
-                        .on_password_changed(
-                            context.callback(SettingsMessage::VaultExportPassDraft),
+                        .on_click(context.message(SettingsMessage::SelectPane(
+                            SettingsPane::Passwords,
+                        )))
+                        .content(
+                            TextBlock::new()
+                                .text("Open Passwords Vault")
+                                .font_size(12.0),
                         )
                         .into(),
-                    Grid::new()
-                        .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
-                        .column_spacing(8.0)
-                        .children((
-                            Button::new()
-                                .height(30.0)
-                                .horizontal_alignment(HorizontalAlignment::Stretch)
-                                .style(ButtonStyle::Accent)
-                                .grid_column(0)
-                                .on_click(context.message(SettingsMessage::ExportEncryptedVault))
-                                .content(
-                                    TextBlock::new().text("Export .navi-vault").font_size(12.0),
-                                ),
-                            Button::new()
-                                .height(30.0)
-                                .horizontal_alignment(HorizontalAlignment::Stretch)
-                                .grid_column(1)
-                                .on_click(context.message(SettingsMessage::ImportEncryptedVault))
-                                .content(
-                                    TextBlock::new().text("Import .navi-vault").font_size(12.0),
-                                ),
-                        ))
-                        .into(),
                 ]));
-
-                // WebAuthn / Windows Hello Passkeys
-                let passkeys = self.services.vault.list_passkeys().unwrap_or_default();
-                let mut pk_rows: Vec<View> = vec![
-                    section_title("WebAuthn & Windows Hello Passkeys"),
-                    Grid::new()
-                        .columns([
-                            GridLength::Star(1.0),
-                            GridLength::Star(1.0),
-                            GridLength::Auto,
-                        ])
-                        .column_spacing(8.0)
-                        .children((
-                            TextBox::new()
-                                .text(self.passkey_rp_draft.clone())
-                                .placeholder_text("Site domain (e.g. github.com)")
-                                .on_text_changed(context.callback(SettingsMessage::PasskeyRpDraft))
-                                .grid_column(0),
-                            TextBox::new()
-                                .text(self.passkey_user_draft.clone())
-                                .placeholder_text("Account / username")
-                                .on_text_changed(
-                                    context.callback(SettingsMessage::PasskeyUserDraft),
-                                )
-                                .grid_column(1),
-                            Button::new()
-                                .height(32.0)
-                                .style(ButtonStyle::Accent)
-                                .grid_column(2)
-                                .on_click(context.message(SettingsMessage::EnrollPasskey))
-                                .content(TextBlock::new().text("Enroll Passkey").font_size(12.0)),
-                        ))
-                        .into(),
-                ];
-                if passkeys.is_empty() {
-                    pk_rows.push(
-                        TextBlock::new()
-                            .text("No local Windows Hello passkeys enrolled yet.")
-                            .font_size(11.5)
-                            .foreground(Brush::from(secondary_text_color()))
-                            .into(),
-                    );
+            }
+            VaultStatus::Unlocked { .. } => {
+                let row_bg = if settings_is_light() {
+                    Color::rgb(0xF5, 0xF5, 0xF7)
                 } else {
-                    for pk in passkeys {
-                        let pk_id = pk.id.clone();
-                        let badge = if pk.windows_hello_backed {
-                            "Windows Hello"
-                        } else {
-                            "Vault Passkey"
-                        };
-                        pk_rows.push(
-                            Border::new()
-                                .corner_radius(CornerRadius::uniform(8.0))
-                                .background(Brush::from(Color::argb(0x10, 0xFF, 0xFF, 0xFF)))
-                                .padding(Thickness::new(12.0, 8.0, 12.0, 8.0))
-                                .content(
-                                    Grid::new()
-                                        .columns([GridLength::Star(1.0), GridLength::Auto])
-                                        .column_spacing(8.0)
-                                        .children((
-                                            StackPanel::new().grid_column(0).children((
-                                                TextBlock::new()
-                                                    .text(format!("{}  ·  {}", pk.rp_id, badge))
-                                                    .font_size(12.0)
-                                                    .font_weight(FontWeight::SEMI_BOLD),
-                                                TextBlock::new()
-                                                    .text(pk.username)
-                                                    .font_size(11.0)
-                                                    .foreground(Brush::from(Color::argb(
-                                                        0xBB, 0xFF, 0xFF, 0xFF,
-                                                    ))),
-                                            )),
-                                            Button::new()
-                                                .height(26.0)
-                                                .grid_column(1)
-                                                .on_click(
-                                                    context.message(
-                                                        SettingsMessage::DeletePasskey(pk_id),
-                                                    ),
-                                                )
-                                                .content(
-                                                    TextBlock::new().text("Delete").font_size(11.0),
-                                                ),
-                                        )),
-                                )
-                                .into(),
-                        );
-                    }
-                }
-                cards.push(setting_card(pk_rows));
-
-                // Local Encrypted Payment Cards
+                    Color::argb(0x10, 0xFF, 0xFF, 0xFF)
+                };
                 let payment_cards = self.services.vault.list_payment_cards().unwrap_or_default();
                 let mut card_rows: Vec<View> = vec![
-                    section_title("Local Encrypted Payment Cards (Offline AutoFill)"),
+                    section_title("Credit Cards (Offline Encrypted AutoFill)"),
                     Grid::new()
                         .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
                         .column_spacing(8.0)
@@ -2043,7 +1883,7 @@ impl SettingsWindow {
                         card_rows.push(
                             Border::new()
                                 .corner_radius(CornerRadius::uniform(8.0))
-                                .background(Brush::from(Color::argb(0x10, 0xFF, 0xFF, 0xFF)))
+                                .background(Brush::from(row_bg))
                                 .padding(Thickness::new(12.0, 8.0, 12.0, 8.0))
                                 .content(
                                     Grid::new()
@@ -2058,7 +1898,8 @@ impl SettingsWindow {
                                                 TextBlock::new()
                                                     .text(format!("{}  ·  {masked}", card.label))
                                                     .font_size(12.0)
-                                                    .font_weight(FontWeight::SEMI_BOLD),
+                                                    .font_weight(FontWeight::SEMI_BOLD)
+                                                    .foreground(Brush::from(primary_text_color())),
                                                 TextBlock::new()
                                                     .text(format!(
                                                         "{}  ·  Exp {}/{}",
@@ -2067,9 +1908,9 @@ impl SettingsWindow {
                                                         card.exp_year
                                                     ))
                                                     .font_size(11.0)
-                                                    .foreground(Brush::from(Color::argb(
-                                                        0xBB, 0xFF, 0xFF, 0xFF,
-                                                    ))),
+                                                    .foreground(Brush::from(
+                                                        secondary_text_color(),
+                                                    )),
                                             )),
                                             Button::new()
                                                 .height(26.0)
@@ -2097,12 +1938,11 @@ impl SettingsWindow {
                 }
                 cards.push(setting_card(card_rows));
 
-                // Hide My Email — 100% local +alias generator & tracker
                 let aliases = self.services.vault.list_email_aliases().unwrap_or_default();
                 let mut alias_rows: Vec<View> = vec![
                     section_title("Hide My Email — Local Alias Generator"),
                     TextBlock::new()
-                        .text("Generates and tracks unique +alias labels locally inside your encrypted vault (zero external APIs).")
+                        .text("Generates and tracks unique +alias labels locally inside your encrypted vault.")
                         .font_size(11.0)
                         .foreground(Brush::from(secondary_text_color()))
                         .text_wrapping(TextWrapping::Wrap)
@@ -2153,7 +1993,7 @@ impl SettingsWindow {
                         alias_rows.push(
                             Border::new()
                                 .corner_radius(CornerRadius::uniform(8.0))
-                                .background(Brush::from(Color::argb(0x10, 0xFF, 0xFF, 0xFF)))
+                                .background(Brush::from(row_bg))
                                 .padding(Thickness::new(12.0, 8.0, 12.0, 8.0))
                                 .content(
                                     Grid::new()
@@ -2169,16 +2009,17 @@ impl SettingsWindow {
                                                 TextBlock::new()
                                                     .text(alias.alias)
                                                     .font_size(12.0)
-                                                    .font_weight(FontWeight::SEMI_BOLD),
+                                                    .font_weight(FontWeight::SEMI_BOLD)
+                                                    .foreground(Brush::from(primary_text_color())),
                                                 TextBlock::new()
                                                     .text(format!(
                                                         "{}  ·  {status_tag}",
                                                         alias.site
                                                     ))
                                                     .font_size(11.0)
-                                                    .foreground(Brush::from(Color::argb(
-                                                        0xBB, 0xFF, 0xFF, 0xFF,
-                                                    ))),
+                                                    .foreground(Brush::from(
+                                                        secondary_text_color(),
+                                                    )),
                                             )),
                                             Button::new()
                                                 .height(26.0)
@@ -2216,6 +2057,301 @@ impl SettingsWindow {
                     }
                 }
                 cards.push(setting_card(alias_rows));
+            }
+        }
+
+        stack_cards(cards)
+    }
+
+    fn render_passwords(&self, _cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+        let status = self.services.vault.status();
+        let mut cards: Vec<View> = Vec::new();
+        let row_bg = if settings_is_light() {
+            Color::rgb(0xF5, 0xF5, 0xF7)
+        } else {
+            Color::argb(0x10, 0xFF, 0xFF, 0xFF)
+        };
+
+        match status {
+            VaultStatus::Uninitialized => {
+                cards.push(setting_card(vec![
+                    section_title("Encrypted Password Vault — Not Initialized"),
+                    TextBlock::new()
+                        .text("Protected locally with Argon2id key derivation + AES-256-GCM.")
+                        .font_size(12.0)
+                        .foreground(Brush::from(secondary_text_color()))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .into(),
+                    PasswordBox::new()
+                        .password(self.master_password_draft.clone())
+                        .placeholder_text("Create Master Password")
+                        .password_reveal_mode(PasswordRevealMode::Peek)
+                        .on_password_changed(context.callback(SettingsMessage::MasterPasswordDraft))
+                        .into(),
+                    toggle_setting(
+                        "Windows Hello Quick Unlock:",
+                        self.setup_hello_toggle,
+                        context.callback(SettingsMessage::ToggleSetupHello),
+                    ),
+                    Button::new()
+                        .height(32.0)
+                        .style(ButtonStyle::Accent)
+                        .on_click(context.message(SettingsMessage::SetupVault))
+                        .content(TextBlock::new().text("Initialize Vault").font_size(12.0))
+                        .into(),
+                ]));
+            }
+            VaultStatus::Locked {
+                hello_enrolled,
+                hello_available,
+            } => {
+                let mut rows = vec![
+                    section_title("Encrypted Password Vault — Locked"),
+                    PasswordBox::new()
+                        .password(self.master_password_draft.clone())
+                        .placeholder_text("Enter Master Password")
+                        .password_reveal_mode(PasswordRevealMode::Peek)
+                        .on_password_changed(context.callback(SettingsMessage::MasterPasswordDraft))
+                        .into(),
+                    Button::new()
+                        .height(32.0)
+                        .style(ButtonStyle::Accent)
+                        .on_click(context.message(SettingsMessage::UnlockWithPassword))
+                        .content(TextBlock::new().text("Unlock Vault").font_size(12.0))
+                        .into(),
+                ];
+                if hello_enrolled && hello_available {
+                    rows.push(
+                        Button::new()
+                            .height(32.0)
+                            .on_click(context.message(SettingsMessage::UnlockWithHello))
+                            .content(
+                                TextBlock::new()
+                                    .text("Unlock with Windows Hello Biometrics / PIN")
+                                    .font_size(12.0),
+                            )
+                            .into(),
+                    );
+                }
+                cards.push(setting_card(rows));
+            }
+            VaultStatus::Unlocked {
+                entry_count,
+                hello_enrolled,
+                hello_available,
+            } => {
+                cards.push(setting_card(vec![
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Auto])
+                        .children((
+                            TextBlock::new()
+                                .text(format!(
+                                    "Encrypted Password Vault — Unlocked ({entry_count} saved)"
+                                ))
+                                .font_size(13.0)
+                                .font_weight(FontWeight::SEMI_BOLD)
+                                .foreground(Brush::from(primary_text_color()))
+                                .grid_column(0),
+                            Button::new()
+                                .height(28.0)
+                                .grid_column(1)
+                                .on_click(context.message(SettingsMessage::LockVault))
+                                .content(TextBlock::new().text("Lock Vault").font_size(12.0)),
+                        ))
+                        .into(),
+                    toggle_setting(
+                        if hello_available {
+                            "Windows Hello Quick Unlock:"
+                        } else {
+                            "Windows Hello (Not configured):"
+                        },
+                        hello_enrolled,
+                        context.callback(SettingsMessage::ToggleHelloEnabled),
+                    ),
+                ]));
+
+                cards.push(setting_card(vec![
+                    section_title("Add Password"),
+                    TextBox::new()
+                        .text(self.new_origin_draft.clone())
+                        .placeholder_text("Website (e.g. github.com)")
+                        .on_text_changed(context.callback(SettingsMessage::NewOriginDraft))
+                        .into(),
+                    TextBox::new()
+                        .text(self.new_user_draft.clone())
+                        .placeholder_text("Username or Email")
+                        .on_text_changed(context.callback(SettingsMessage::NewUserDraft))
+                        .into(),
+                    PasswordBox::new()
+                        .password(self.new_pass_draft.clone())
+                        .placeholder_text("Password")
+                        .password_reveal_mode(PasswordRevealMode::Peek)
+                        .on_password_changed(context.callback(SettingsMessage::NewPassDraft))
+                        .into(),
+                    Button::new()
+                        .height(30.0)
+                        .style(ButtonStyle::Accent)
+                        .on_click(context.message(SettingsMessage::SaveCredential))
+                        .content(TextBlock::new().text("Save Credential").font_size(12.0))
+                        .into(),
+                ]));
+
+                let entries = self.services.vault.list_entries().unwrap_or_default();
+                let entry_views: Vec<View> = entries
+                    .into_iter()
+                    .map(|cred| self.render_credential_row(cred, context))
+                    .collect();
+                let mut list_rows = vec![section_title("Saved Passwords")];
+                if entry_views.is_empty() {
+                    list_rows.push(
+                        TextBlock::new()
+                            .text("No passwords saved yet.")
+                            .font_size(12.0)
+                            .foreground(Brush::from(secondary_text_color()))
+                            .into(),
+                    );
+                } else {
+                    list_rows.extend(entry_views);
+                }
+                cards.push(setting_card(list_rows));
+
+                let passkeys = self.services.vault.list_passkeys().unwrap_or_default();
+                let mut pk_rows: Vec<View> = vec![
+                    section_title("WebAuthn & Windows Hello Passkeys"),
+                    Grid::new()
+                        .columns([
+                            GridLength::Star(1.0),
+                            GridLength::Star(1.0),
+                            GridLength::Auto,
+                        ])
+                        .column_spacing(8.0)
+                        .children((
+                            TextBox::new()
+                                .text(self.passkey_rp_draft.clone())
+                                .placeholder_text("Site domain (e.g. github.com)")
+                                .on_text_changed(context.callback(SettingsMessage::PasskeyRpDraft))
+                                .grid_column(0),
+                            TextBox::new()
+                                .text(self.passkey_user_draft.clone())
+                                .placeholder_text("Account / username")
+                                .on_text_changed(
+                                    context.callback(SettingsMessage::PasskeyUserDraft),
+                                )
+                                .grid_column(1),
+                            Button::new()
+                                .height(32.0)
+                                .style(ButtonStyle::Accent)
+                                .grid_column(2)
+                                .on_click(context.message(SettingsMessage::EnrollPasskey))
+                                .content(TextBlock::new().text("Enroll Passkey").font_size(12.0)),
+                        ))
+                        .into(),
+                ];
+                if passkeys.is_empty() {
+                    pk_rows.push(
+                        TextBlock::new()
+                            .text("No local Windows Hello passkeys enrolled yet.")
+                            .font_size(11.5)
+                            .foreground(Brush::from(secondary_text_color()))
+                            .into(),
+                    );
+                } else {
+                    for pk in passkeys {
+                        let pk_id = pk.id.clone();
+                        let badge = if pk.windows_hello_backed {
+                            "Windows Hello"
+                        } else {
+                            "Vault Passkey"
+                        };
+                        pk_rows.push(
+                            Border::new()
+                                .corner_radius(CornerRadius::uniform(8.0))
+                                .background(Brush::from(row_bg))
+                                .padding(Thickness::new(12.0, 8.0, 12.0, 8.0))
+                                .content(
+                                    Grid::new()
+                                        .columns([GridLength::Star(1.0), GridLength::Auto])
+                                        .column_spacing(8.0)
+                                        .children((
+                                            StackPanel::new().grid_column(0).children((
+                                                TextBlock::new()
+                                                    .text(format!("{}  ·  {badge}", pk.rp_id))
+                                                    .font_size(12.0)
+                                                    .font_weight(FontWeight::SEMI_BOLD)
+                                                    .foreground(Brush::from(primary_text_color())),
+                                                TextBlock::new()
+                                                    .text(pk.username)
+                                                    .font_size(11.0)
+                                                    .foreground(Brush::from(
+                                                        secondary_text_color(),
+                                                    )),
+                                            )),
+                                            Button::new()
+                                                .height(26.0)
+                                                .grid_column(1)
+                                                .on_click(
+                                                    context.message(
+                                                        SettingsMessage::DeletePasskey(pk_id),
+                                                    ),
+                                                )
+                                                .content(
+                                                    TextBlock::new().text("Delete").font_size(11.0),
+                                                ),
+                                        )),
+                                )
+                                .into(),
+                        );
+                    }
+                }
+                cards.push(setting_card(pk_rows));
+
+                let backup_file = self
+                    .services
+                    .user_data_dir
+                    .join("chronos-navi-backup.navi-vault");
+                cards.push(setting_card(vec![
+                    section_title("Encrypted .navi-vault Export / Import"),
+                    TextBlock::new()
+                        .text(format!(
+                            "Portable Argon2id + AES-256-GCM archive: {}",
+                            backup_file.display()
+                        ))
+                        .font_size(11.0)
+                        .foreground(Brush::from(secondary_text_color()))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .into(),
+                    PasswordBox::new()
+                        .password(self.vault_export_pass_draft.clone())
+                        .placeholder_text("Backup encryption passphrase (min 4 chars)")
+                        .password_reveal_mode(PasswordRevealMode::Peek)
+                        .on_password_changed(
+                            context.callback(SettingsMessage::VaultExportPassDraft),
+                        )
+                        .into(),
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
+                        .column_spacing(8.0)
+                        .children((
+                            Button::new()
+                                .height(30.0)
+                                .horizontal_alignment(HorizontalAlignment::Stretch)
+                                .style(ButtonStyle::Accent)
+                                .grid_column(0)
+                                .on_click(context.message(SettingsMessage::ExportEncryptedVault))
+                                .content(
+                                    TextBlock::new().text("Export .navi-vault").font_size(12.0),
+                                ),
+                            Button::new()
+                                .height(30.0)
+                                .horizontal_alignment(HorizontalAlignment::Stretch)
+                                .grid_column(1)
+                                .on_click(context.message(SettingsMessage::ImportEncryptedVault))
+                                .content(
+                                    TextBlock::new().text("Import .navi-vault").font_size(12.0),
+                                ),
+                        ))
+                        .into(),
+                ]));
             }
         }
 
@@ -2287,47 +2423,146 @@ impl SettingsWindow {
             .into()
     }
 
+    fn render_security(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+        let doh_opts: Vec<&str> = DohProvider::ALL.iter().map(|p| p.display_name()).collect();
+        let conn_card = setting_card(vec![
+            section_title("Connection Security"),
+            toggle_setting(
+                "HTTPS-Only Mode:",
+                self.services.ledger.is_https_only_enabled(),
+                context.callback(SettingsMessage::ToggleHttpsOnly),
+            ),
+            toggle_setting(
+                "Strict Anti-Fingerprinting:",
+                cfg.strict_anti_fingerprinting,
+                context.callback(SettingsMessage::ToggleStrictAntiFingerprinting),
+            ),
+        ]);
+
+        let network_card = setting_card(vec![
+            section_title("DNS-over-HTTPS (DoH) & Proxy"),
+            toggle_setting(
+                "Enable Local DoH:",
+                cfg.doh_enabled,
+                context.callback(SettingsMessage::ToggleDohEnabled),
+            ),
+            combo_setting(
+                "DNS-over-HTTPS Provider:",
+                doh_opts,
+                cfg.doh_provider.to_index(),
+                context.callback(SettingsMessage::SetDohProvider),
+            ),
+            Grid::new()
+                .columns([GridLength::Pixel(230.0), GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(10.0)
+                .children((
+                    TextBlock::new()
+                        .text("Custom DoH URL:")
+                        .font_size(12.0)
+                        .foreground(Brush::from(primary_text_color()))
+                        .horizontal_alignment(HorizontalAlignment::Right)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .grid_column(0),
+                    TextBox::new()
+                        .text(self.custom_doh_draft.clone())
+                        .placeholder_text("https://dns.nextdns.io/...")
+                        .on_text_changed(context.callback(SettingsMessage::CustomDohDraft))
+                        .grid_column(1),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(2)
+                        .on_click(context.message(SettingsMessage::ApplyCustomDoh))
+                        .content(TextBlock::new().text("Save DoH").font_size(12.0)),
+                ))
+                .into(),
+            Grid::new()
+                .columns([
+                    GridLength::Pixel(230.0),
+                    GridLength::Star(1.0),
+                    GridLength::Auto,
+                    GridLength::Auto,
+                ])
+                .column_spacing(10.0)
+                .children((
+                    TextBlock::new()
+                        .text("Custom Proxy:")
+                        .font_size(12.0)
+                        .foreground(Brush::from(primary_text_color()))
+                        .horizontal_alignment(HorizontalAlignment::Right)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .grid_column(0),
+                    TextBox::new()
+                        .text(self.custom_proxy_draft.clone())
+                        .placeholder_text("socks5://127.0.0.1:1080 or http://127.0.0.1:8080")
+                        .on_text_changed(context.callback(SettingsMessage::CustomProxyDraft))
+                        .grid_column(1),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(2)
+                        .on_click(context.message(SettingsMessage::ApplyCustomProxy))
+                        .content(TextBlock::new().text("Save Proxy").font_size(12.0)),
+                    Button::new()
+                        .height(32.0)
+                        .grid_column(3)
+                        .on_click(context.message(SettingsMessage::ClearCustomProxy))
+                        .content(TextBlock::new().text("Clear").font_size(12.0)),
+                ))
+                .into(),
+            TextBlock::new()
+                .text("DoH, anti-fingerprinting, and proxy Chromium switches apply on next launch.")
+                .font_size(11.0)
+                .foreground(Brush::from(secondary_text_color()))
+                .into(),
+        ]);
+
+        stack_cards(vec![conn_card, network_card])
+    }
+
     fn render_privacy(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let rule_count = self.services.blocker.rule_count();
         let total = self.services.ledger.total_blocked();
 
         let tracking_card = setting_card(vec![
-            section_title("Website Tracking & Content Blocker"),
+            section_title("Website Tracking & Cookies"),
             toggle_setting(
-                &format!("EasyList / EasyPrivacy Content Blocker ({rule_count} rules active)"),
+                &format!("Content Blocker ({rule_count} rules):"),
                 self.services.ledger.is_blocker_enabled(),
                 context.callback(SettingsMessage::ToggleBlocker),
             ),
             toggle_setting(
-                "Prevent cross-site tracking",
+                "Prevent cross-site tracking:",
                 cfg.prevent_cross_site_tracking,
                 context.callback(SettingsMessage::TogglePreventCrossSiteTracking),
             ),
             toggle_setting(
-                "HTTPS-Only Mode (automatically upgrade insecure requests)",
-                self.services.ledger.is_https_only_enabled(),
-                context.callback(SettingsMessage::ToggleHttpsOnly),
-            ),
-            toggle_setting(
-                "Block all cookies",
+                "Block all cookies:",
                 cfg.block_all_cookies,
                 context.callback(SettingsMessage::ToggleBlockAllCookies),
             ),
             Grid::new()
-                .columns([GridLength::Star(1.0), GridLength::Auto])
+                .columns([GridLength::Pixel(230.0), GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(12.0)
                 .children((
+                    TextBlock::new()
+                        .text("Website data:")
+                        .font_size(12.0)
+                        .foreground(Brush::from(primary_text_color()))
+                        .horizontal_alignment(HorizontalAlignment::Right)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .grid_column(0),
                     TextBlock::new()
                         .text(format!("Trackers prevented from profiling you: {total}"))
                         .font_size(12.0)
+                        .foreground(Brush::from(secondary_text_color()))
                         .vertical_alignment(VerticalAlignment::Center)
-                        .grid_column(0),
+                        .grid_column(1),
                     Button::new()
                         .height(30.0)
-                        .grid_column(1)
+                        .grid_column(2)
                         .on_click(context.message(SettingsMessage::ClearWebsiteData))
                         .content(
                             TextBlock::new()
-                                .text("Manage / Clear Website Data")
+                                .text("Manage Website Data...")
                                 .font_size(12.0),
                         ),
                 ))
@@ -2353,75 +2588,119 @@ impl SettingsWindow {
                 .into(),
         ]);
 
-        let doh_opts: Vec<&str> = DohProvider::ALL.iter().map(|p| p.display_name()).collect();
-        let network_privacy_card = setting_card(vec![
-            section_title("Private Network, DNS-over-HTTPS (DoH) & Proxy"),
-            toggle_setting(
-                "Enable Local DNS-over-HTTPS (DoH)",
-                cfg.doh_enabled,
-                context.callback(SettingsMessage::ToggleDohEnabled),
-            ),
-            combo_setting(
-                "DNS-over-HTTPS Provider",
-                doh_opts,
-                cfg.doh_provider.to_index(),
-                context.callback(SettingsMessage::SetDohProvider),
-            ),
-            Grid::new()
-                .columns([GridLength::Star(1.0), GridLength::Auto])
-                .column_spacing(8.0)
-                .children((
-                    TextBox::new()
-                        .text(self.custom_doh_draft.clone())
-                        .placeholder_text("Custom DoH URL (e.g. https://dns.nextdns.io/...)")
-                        .on_text_changed(context.callback(SettingsMessage::CustomDohDraft))
-                        .grid_column(0),
-                    Button::new()
-                        .height(32.0)
-                        .grid_column(1)
-                        .on_click(context.message(SettingsMessage::ApplyCustomDoh))
-                        .content(TextBlock::new().text("Save DoH").font_size(12.0)),
-                ))
-                .into(),
-            toggle_setting(
-                "Strict Anti-Fingerprinting (Canvas Noise & WebRTC IP Protection)",
-                cfg.strict_anti_fingerprinting,
-                context.callback(SettingsMessage::ToggleStrictAntiFingerprinting),
-            ),
-            Grid::new()
-                .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
-                .column_spacing(8.0)
-                .children((
-                    TextBox::new()
-                        .text(self.custom_proxy_draft.clone())
-                        .placeholder_text(
-                            "Optional proxy (socks5://127.0.0.1:1080 or http://127.0.0.1:8080)",
-                        )
-                        .on_text_changed(context.callback(SettingsMessage::CustomProxyDraft))
-                        .grid_column(0),
-                    Button::new()
-                        .height(32.0)
-                        .grid_column(1)
-                        .on_click(context.message(SettingsMessage::ApplyCustomProxy))
-                        .content(TextBlock::new().text("Save Proxy").font_size(12.0)),
-                    Button::new()
-                        .height(32.0)
-                        .grid_column(2)
-                        .on_click(context.message(SettingsMessage::ClearCustomProxy))
-                        .content(TextBlock::new().text("Clear").font_size(12.0)),
-                ))
-                .into(),
-            TextBlock::new()
-                .text("DoH, anti-fingerprinting, and proxy Chromium switches apply on next launch.")
-                .font_size(11.0)
-                .foreground(Brush::from(secondary_text_color()))
-                .into(),
-        ]);
-
-        stack_cards(vec![tracking_card, network_privacy_card, ungoogled_card])
+        stack_cards(vec![tracking_card, ungoogled_card])
     }
 
     fn render_websites(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+        let is_light = settings_is_light();
+        let categories: [(&str, &str, Color); 11] = [
+            ("Reader", "\u{E8A5}", Color::rgb(0x00, 0x7A, 0xFF)),
+            ("Content Blockers", "\u{EA18}", Color::rgb(0x58, 0x56, 0xD6)),
+            ("Auto-Play", "\u{E768}", Color::rgb(0xFF, 0x2D, 0x55)),
+            ("Page Zoom", "\u{E71E}", Color::rgb(0x30, 0xB0, 0xC7)),
+            ("Camera", "\u{E722}", Color::rgb(0x30, 0xD1, 0x58)),
+            ("Microphone", "\u{E720}", Color::rgb(0xFF, 0x9F, 0x0A)),
+            ("Screen Sharing", "\u{E7F4}", Color::rgb(0xAF, 0x52, 0xDE)),
+            ("Location", "\u{E81D}", Color::rgb(0x0A, 0x84, 0xFF)),
+            ("Downloads", "\u{E896}", Color::rgb(0x32, 0xAD, 0xE6)),
+            ("Notifications", "\u{EA8F}", Color::rgb(0xFF, 0x3B, 0x30)),
+            ("Pop-up Windows", "\u{E78B}", Color::rgb(0xFF, 0x95, 0x00)),
+        ];
+
+        let left_items: Vec<(Key, View)> = categories
+            .iter()
+            .enumerate()
+            .map(|(idx, (name, glyph, badge_col))| {
+                let selected = self.selected_website_category == idx;
+                let row_bg = if selected {
+                    Color::rgb(0x00, 0x7A, 0xFF)
+                } else {
+                    Color::argb(0x00, 0x00, 0x00, 0x00)
+                };
+                let text_col = if selected {
+                    Color::rgb(0xFF, 0xFF, 0xFF)
+                } else {
+                    primary_text_color()
+                };
+                let squircle = Border::new()
+                    .width(22.0)
+                    .height(22.0)
+                    .corner_radius(CornerRadius::uniform(6.0))
+                    .background(Brush::from(*badge_col))
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .grid_column(0)
+                    .content(
+                        FontIcon::new()
+                            .glyph(*glyph)
+                            .horizontal_alignment(HorizontalAlignment::Center)
+                            .vertical_alignment(VerticalAlignment::Center),
+                    );
+                let row: View = Border::new()
+                    .corner_radius(CornerRadius::uniform(7.0))
+                    .background(Brush::from(row_bg))
+                    .content(
+                        Button::new()
+                            .min_width(0.0)
+                            .min_height(0.0)
+                            .height(32.0)
+                            .horizontal_alignment(HorizontalAlignment::Stretch)
+                            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                            .style(ButtonStyle::Subtle)
+                            .resource_overrides(zero_padding_overrides())
+                            .on_click(
+                                context.message(SettingsMessage::SelectWebsiteCategory(idx)),
+                            )
+                            .content(
+                                Grid::new()
+                                    .columns([GridLength::Auto, GridLength::Star(1.0)])
+                                    .column_spacing(10.0)
+                                    .margin(Thickness::new(8.0, 0.0, 8.0, 0.0))
+                                    .vertical_alignment(VerticalAlignment::Center)
+                                    .children((
+                                        squircle,
+                                        TextBlock::new()
+                                            .text(*name)
+                                            .font_size(12.0)
+                                            .font_weight(if selected {
+                                                FontWeight::SEMI_BOLD
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .foreground(Brush::from(text_col))
+                                            .vertical_alignment(VerticalAlignment::Center)
+                                            .grid_column(1),
+                                    )),
+                            ),
+                    )
+                    .into();
+                (Key::from(*name), row)
+            })
+            .collect();
+
+        let (pane_bg, pane_border) = if is_light {
+            (Color::rgb(0xFF, 0xFF, 0xFF), Color::rgb(0xD2, 0xD2, 0xD7))
+        } else {
+            (
+                Color::argb(0x16, 0xFF, 0xFF, 0xFF),
+                Color::argb(0x22, 0xFF, 0xFF, 0xFF),
+            )
+        };
+        let left_bg = if is_light {
+            Color::rgb(0xF5, 0xF5, 0xF7)
+        } else {
+            Color::argb(0x10, 0xFF, 0xFF, 0xFF)
+        };
+
+        let left_pane = Border::new()
+            .corner_radius(CornerRadius::uniform(12.0))
+            .background(Brush::from(left_bg))
+            .border_thickness(Thickness::uniform(1.0))
+            .border_brush(Brush::from(pane_border))
+            .padding(Thickness::uniform(8.0))
+            .grid_column(0)
+            .content(StackPanel::new().spacing(2.0).keyed_children(left_items));
+
         let autoplay_opts: Vec<&str> = AutoPlayPolicy::ALL
             .iter()
             .map(|p| p.display_name())
@@ -2436,56 +2715,301 @@ impl SettingsWindow {
             .map(|p| p.display_name())
             .collect();
 
-        let media_card = setting_card(vec![
-            section_title("Media, Pop-ups & Zoom"),
+        let (cat_title, cat_desc, mut detail_rows, bottom_control): (
+            &str,
+            &str,
+            Vec<View>,
+            Option<View>,
+        ) = match self.selected_website_category {
+            0 => (
+                "Reader",
+                "Use Reader automatically on articles when available from the aA Page Menu.",
+                vec![TextBlock::new()
+                    .text("No websites configured individually. Trigger Reader anytime via the aA menu or toolbar.")
+                    .font_size(12.0)
+                    .foreground(Brush::from(secondary_text_color()))
+                    .text_wrapping(TextWrapping::Wrap)
+                    .into()],
+                None,
+            ),
+            1 => {
+                let rules = self.services.blocker.rule_count();
+                (
+                    "Content Blockers",
+                    "Block trackers, ads, and analytics scripts across websites.",
+                    vec![toggle_setting(
+                        &format!("Enable EasyList ({rules} rules):"),
+                        self.services.ledger.is_blocker_enabled(),
+                        context.callback(SettingsMessage::ToggleBlocker),
+                    )],
+                    None,
+                )
+            }
+            2 => (
+                "Auto-Play",
+                "Control whether websites can play videos with sound automatically.",
+                vec![TextBlock::new()
+                    .text("No currently open websites have custom Auto-Play overrides.")
+                    .font_size(12.0)
+                    .foreground(Brush::from(secondary_text_color()))
+                    .text_wrapping(TextWrapping::Wrap)
+                    .into()],
+                Some(combo_setting(
+                    "When visiting other websites:",
+                    autoplay_opts,
+                    cfg.auto_play.to_index(),
+                    context.callback(SettingsMessage::SetAutoPlay),
+                )),
+            ),
+            3 => (
+                "Page Zoom",
+                "Choose the default magnification level for newly opened webpages.",
+                vec![TextBlock::new()
+                    .text("Adjust per-site zoom anytime from the aA Page Menu or Ctrl + / -.")
+                    .font_size(12.0)
+                    .foreground(Brush::from(secondary_text_color()))
+                    .text_wrapping(TextWrapping::Wrap)
+                    .into()],
+                Some(combo_setting(
+                    "When visiting other websites:",
+                    zoom_opts,
+                    cfg.page_zoom.to_index(),
+                    context.callback(SettingsMessage::SetPageZoom),
+                )),
+            ),
+            4 => (
+                "Camera",
+                "Allow or deny websites access to your camera.",
+                vec![TextBlock::new()
+                    .text("No websites currently configured for Camera access.")
+                    .font_size(12.0)
+                    .foreground(Brush::from(secondary_text_color()))
+                    .into()],
+                Some(combo_setting(
+                    "When visiting other websites:",
+                    perm_opts.clone(),
+                    cfg.camera_permission.to_index(),
+                    context.callback(SettingsMessage::SetCameraPermission),
+                )),
+            ),
+            5 => (
+                "Microphone",
+                "Allow or deny websites access to your microphone.",
+                vec![TextBlock::new()
+                    .text("No websites currently configured for Microphone access.")
+                    .font_size(12.0)
+                    .foreground(Brush::from(secondary_text_color()))
+                    .into()],
+                Some(combo_setting(
+                    "When visiting other websites:",
+                    perm_opts.clone(),
+                    cfg.microphone_permission.to_index(),
+                    context.callback(SettingsMessage::SetMicrophonePermission),
+                )),
+            ),
+            6 => (
+                "Screen Sharing",
+                "Websites must always ask before capturing your screen or application windows.",
+                vec![TextBlock::new()
+                    .text("Screen sharing prompts are enforced by the Chromium/CEF capture picker.")
+                    .font_size(12.0)
+                    .foreground(Brush::from(secondary_text_color()))
+                    .text_wrapping(TextWrapping::Wrap)
+                    .into()],
+                None,
+            ),
+            7 => (
+                "Location",
+                "Allow or deny websites access to your location.",
+                vec![TextBlock::new()
+                    .text("No websites currently configured for Location access.")
+                    .font_size(12.0)
+                    .foreground(Brush::from(secondary_text_color()))
+                    .into()],
+                Some(combo_setting(
+                    "When visiting other websites:",
+                    perm_opts.clone(),
+                    cfg.location_permission.to_index(),
+                    context.callback(SettingsMessage::SetLocationPermission),
+                )),
+            ),
+            8 => (
+                "Downloads",
+                "Choose whether Chronos Navi asks before downloading files from websites.",
+                vec![
+                    TextBlock::new()
+                        .text(format!("Save location: {}", cfg.download_dir))
+                        .font_size(11.5)
+                        .foreground(Brush::from(secondary_text_color()))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .into(),
+                    toggle_setting(
+                        "Ask for each download:",
+                        cfg.ask_for_each_download,
+                        context.callback(SettingsMessage::ToggleAskForEachDownload),
+                    ),
+                ],
+                None,
+            ),
+            9 => {
+                let interval_opts: Vec<&str> = NotifyInterval::ALL
+                    .iter()
+                    .map(|i| i.display_name())
+                    .collect();
+                let mut rows: Vec<View> = vec![
+                    toggle_setting(
+                        "Quieter notification prompts:",
+                        cfg.quiet_notification_requests,
+                        context.callback(SettingsMessage::ToggleQuietNotifications),
+                    ),
+                    section_title("Notify Me (Local Page-Change Watcher)"),
+                    combo_setting(
+                        "Background check interval:",
+                        interval_opts,
+                        cfg.notify_me_interval.to_index(),
+                        context.callback(SettingsMessage::SetNotifyInterval),
+                    ),
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Auto])
+                        .column_spacing(8.0)
+                        .children((
+                            TextBox::new()
+                                .text(self.new_notify_url_draft.clone())
+                                .placeholder_text("https://example.com/status")
+                                .on_text_changed(
+                                    context.callback(SettingsMessage::NewNotifyUrlDraft),
+                                )
+                                .grid_column(0),
+                            Button::new()
+                                .height(32.0)
+                                .style(ButtonStyle::Accent)
+                                .on_click(context.message(SettingsMessage::AddNotifyWatcher))
+                                .grid_column(1)
+                                .content(TextBlock::new().text("Track Page").font_size(12.0)),
+                        ))
+                        .into(),
+                ];
+                let item_bg = if is_light {
+                    Color::rgb(0xF5, 0xF5, 0xF7)
+                } else {
+                    Color::argb(0x14, 0xFF, 0xFF, 0xFF)
+                };
+                for watcher in &cfg.notify_me_watchers {
+                    let u_toggle = watcher.url.clone();
+                    let u_del = watcher.url.clone();
+                    rows.push(
+                        Border::new()
+                            .corner_radius(CornerRadius::uniform(8.0))
+                            .background(Brush::from(item_bg))
+                            .padding(Thickness::new(10.0, 6.0, 10.0, 6.0))
+                            .content(
+                                Grid::new()
+                                    .columns([
+                                        GridLength::Star(1.0),
+                                        GridLength::Auto,
+                                        GridLength::Auto,
+                                    ])
+                                    .column_spacing(8.0)
+                                    .vertical_alignment(VerticalAlignment::Center)
+                                    .children((
+                                        TextBlock::new()
+                                            .text(watcher.url.clone())
+                                            .font_size(12.0)
+                                            .foreground(Brush::from(primary_text_color()))
+                                            .vertical_alignment(VerticalAlignment::Center)
+                                            .grid_column(0),
+                                        ToggleSwitch::new()
+                                            .is_on(watcher.enabled)
+                                            .on_toggled(context.callback(move |v| {
+                                                SettingsMessage::ToggleNotifyWatcher(
+                                                    u_toggle.clone(),
+                                                    v,
+                                                )
+                                            }))
+                                            .grid_column(1),
+                                        Button::new()
+                                            .height(26.0)
+                                            .style(ButtonStyle::Subtle)
+                                            .on_click(context.message(
+                                                SettingsMessage::RemoveNotifyWatcher(u_del),
+                                            ))
+                                            .grid_column(2)
+                                            .content(
+                                                TextBlock::new().text("Remove").font_size(11.0),
+                                            ),
+                                    )),
+                            )
+                            .into(),
+                    );
+                }
+                (
+                    "Notifications",
+                    "Allow websites to ask for permission to send push notifications.",
+                    rows,
+                    Some(combo_setting(
+                        "When visiting other websites:",
+                        perm_opts,
+                        cfg.notifications_permission.to_index(),
+                        context.callback(SettingsMessage::SetNotificationsPermission),
+                    )),
+                )
+            }
+            _ => (
+                "Pop-up Windows",
+                "Block or allow pop-up windows opened by websites.",
+                vec![TextBlock::new()
+                    .text("No websites currently have custom pop-up exceptions.")
+                    .font_size(12.0)
+                    .foreground(Brush::from(secondary_text_color()))
+                    .into()],
+                Some(combo_setting(
+                    "When visiting other websites:",
+                    popup_opts,
+                    cfg.popups.to_index(),
+                    context.callback(SettingsMessage::SetPopups),
+                )),
+            ),
+        };
+
+        let mut right_rows: Vec<View> = vec![
             TextBlock::new()
-                .text("Default policies applied when visiting websites.")
+                .text(cat_title)
+                .font_size(15.0)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .foreground(Brush::from(primary_text_color()))
+                .into(),
+            TextBlock::new()
+                .text(cat_desc)
                 .font_size(11.5)
                 .foreground(Brush::from(secondary_text_color()))
+                .text_wrapping(TextWrapping::Wrap)
                 .into(),
-            combo_setting(
-                "Auto-Play",
-                autoplay_opts,
-                cfg.auto_play.to_index(),
-                context.callback(SettingsMessage::SetAutoPlay),
-            ),
-            combo_setting(
-                "Pop-up Windows",
-                popup_opts,
-                cfg.popups.to_index(),
-                context.callback(SettingsMessage::SetPopups),
-            ),
-            combo_setting(
-                "Page Zoom",
-                zoom_opts,
-                cfg.page_zoom.to_index(),
-                context.callback(SettingsMessage::SetPageZoom),
-            ),
-        ]);
+        ];
+        right_rows.append(&mut detail_rows);
+        if let Some(ctrl) = bottom_control {
+            right_rows.push(ctrl);
+        }
 
-        let permissions_card = setting_card(vec![
-            section_title("Privacy Permissions"),
-            combo_setting(
-                "Camera",
-                perm_opts.clone(),
-                cfg.camera_permission.to_index(),
-                context.callback(SettingsMessage::SetCameraPermission),
-            ),
-            combo_setting(
-                "Microphone",
-                perm_opts.clone(),
-                cfg.microphone_permission.to_index(),
-                context.callback(SettingsMessage::SetMicrophonePermission),
-            ),
-            combo_setting(
-                "Location",
-                perm_opts,
-                cfg.location_permission.to_index(),
-                context.callback(SettingsMessage::SetLocationPermission),
-            ),
-        ]);
+        let keyed_right: Vec<(Key, View)> = right_rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| (Key::from(i), v))
+            .collect();
 
-        stack_cards(vec![media_card, permissions_card])
+        let right_pane = Border::new()
+            .corner_radius(CornerRadius::uniform(12.0))
+            .background(Brush::from(pane_bg))
+            .border_thickness(Thickness::uniform(1.0))
+            .border_brush(Brush::from(pane_border))
+            .padding(Thickness::uniform(18.0))
+            .grid_column(1)
+            .content(StackPanel::new().spacing(12.0).keyed_children(keyed_right));
+
+        Grid::new()
+            .columns([GridLength::Pixel(230.0), GridLength::Star(1.0)])
+            .column_spacing(14.0)
+            .children((left_pane, right_pane))
+            .into()
     }
 
     fn render_search(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
@@ -2524,139 +3048,248 @@ impl SettingsWindow {
     }
 
     fn render_extensions(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+        let is_light = settings_is_light();
         let ext_dir = self.services.user_data_dir.join("Extensions");
-        let mut list_rows: Vec<View> = vec![
-            section_title("Installed Chrome & Local Extensions"),
-            TextBlock::new()
-                .text(format!(
-                    "Displays Chromium/CEF extensions installed in your profile alongside unpacked folders, .crx packages, and custom .js / .css / .txt scripts in:\n{}",
-                    ext_dir.display()
-                ))
-                .font_size(11.5)
-                .text_wrapping(TextWrapping::Wrap)
-                .foreground(Brush::from(secondary_text_color()))
-                .into(),
-            Button::new()
-                .height(30.0)
-                .on_click(context.message(SettingsMessage::ReloadExtensions))
-                .content(
-                    TextBlock::new()
-                        .text("Refresh Installed Extensions")
-                        .font_size(12.0),
-                )
-                .into(),
-        ];
-
-        if self.discovered_extensions.is_empty() {
-            list_rows.push(
-                TextBlock::new()
-                    .text("No Chrome extensions or local scripts found yet.")
-                    .font_size(12.0)
-                    .foreground(Brush::from(secondary_text_color()))
-                    .into(),
-            );
+        let (pane_bg, pane_border) = if is_light {
+            (Color::rgb(0xFF, 0xFF, 0xFF), Color::rgb(0xD2, 0xD2, 0xD7))
         } else {
-            for ext in &self.discovered_extensions {
-                let enabled = cfg
-                    .extensions
-                    .iter()
-                    .find(|e| e.filename == ext.id)
-                    .is_none_or(|e| e.enabled);
-                let ext_id_toggle = ext.id.clone();
-                let ext_id_del = ext.id.clone();
-                let ext_path_del = ext.path.clone();
+            (
+                Color::argb(0x16, 0xFF, 0xFF, 0xFF),
+                Color::argb(0x22, 0xFF, 0xFF, 0xFF),
+            )
+        };
+        let left_bg = if is_light {
+            Color::rgb(0xF5, 0xF5, 0xF7)
+        } else {
+            Color::argb(0x10, 0xFF, 0xFF, 0xFF)
+        };
 
-                let icon_view: View = if let Some(icon_path) = ext.icon_path.as_ref()
-                    && let Ok(img) = Image::new().source_file(icon_path)
-                {
-                    img.width(26.0).height(26.0).into()
-                } else {
-                    Border::new()
-                        .width(26.0)
-                        .height(26.0)
-                        .corner_radius(CornerRadius::uniform(7.0))
-                        .background(Brush::from(Color::argb(0x36, 0x30, 0xD1, 0x58)))
-                        .content(
-                            FontIcon::new()
-                                .glyph("\u{EA86}")
-                                .horizontal_alignment(HorizontalAlignment::Center)
-                                .vertical_alignment(VerticalAlignment::Center),
-                        )
-                        .into()
-                };
-
-                let subtitle = if ext.version.is_empty() {
-                    ext.kind.clone()
-                } else {
-                    format!("{}  ·  v{}", ext.kind, ext.version)
-                };
-
-                let info = StackPanel::new()
-                    .spacing(2.0)
-                    .vertical_alignment(VerticalAlignment::Center)
-                    .grid_column(1)
-                    .children((
-                        TextBlock::new()
-                            .text(ext.name.clone())
-                            .font_size(12.5)
-                            .font_weight(FontWeight::SEMI_BOLD),
-                        TextBlock::new()
-                            .text(subtitle)
-                            .font_size(11.0)
-                            .foreground(Brush::from(secondary_text_color())),
-                    ));
-
-                let toggle = ToggleSwitch::new()
-                    .is_on(enabled)
-                    .vertical_alignment(VerticalAlignment::Center)
-                    .grid_column(2)
-                    .on_toggled(context.callback(move |v| {
-                        SettingsMessage::ToggleExtension(ext_id_toggle.clone(), v)
-                    }));
-
-                let uninstall_btn = Button::new()
-                    .height(28.0)
-                    .vertical_alignment(VerticalAlignment::Center)
-                    .grid_column(3)
-                    .on_click(context.message(SettingsMessage::UninstallExtension(
-                        ext_id_del,
-                        ext_path_del,
-                    )))
-                    .content(TextBlock::new().text("Uninstall").font_size(11.0));
-
-                list_rows.push(
-                    Border::new()
-                        .corner_radius(CornerRadius::uniform(10.0))
-                        .background(Brush::from(Color::argb(0x16, 0xFF, 0xFF, 0xFF)))
-                        .border_thickness(Thickness::uniform(1.0))
-                        .border_brush(Brush::from(Color::argb(0x22, 0xFF, 0xFF, 0xFF)))
-                        .padding(Thickness::new(12.0, 10.0, 12.0, 10.0))
+        let mut left_rows: Vec<(Key, View)> = Vec::new();
+        for (idx, ext) in self.discovered_extensions.iter().enumerate() {
+            let selected = self.selected_extension_idx == Some(idx);
+            let enabled = cfg
+                .extensions
+                .iter()
+                .find(|e| e.filename == ext.id)
+                .is_none_or(|e| e.enabled);
+            let row_bg = if selected {
+                Color::rgb(0x00, 0x7A, 0xFF)
+            } else {
+                Color::argb(0x00, 0x00, 0x00, 0x00)
+            };
+            let text_col = if selected {
+                Color::rgb(0xFF, 0xFF, 0xFF)
+            } else {
+                primary_text_color()
+            };
+            let icon_view: View = if let Some(icon_path) = ext.icon_path.as_ref()
+                && let Ok(img) = Image::new().source_file(icon_path)
+            {
+                img.width(22.0).height(22.0).into()
+            } else {
+                Border::new()
+                    .width(22.0)
+                    .height(22.0)
+                    .corner_radius(CornerRadius::uniform(6.0))
+                    .background(Brush::from(Color::argb(0x36, 0x30, 0xD1, 0x58)))
+                    .content(
+                        FontIcon::new()
+                            .glyph("\u{EA86}")
+                            .horizontal_alignment(HorizontalAlignment::Center)
+                            .vertical_alignment(VerticalAlignment::Center),
+                    )
+                    .into()
+            };
+            let dot_col = if enabled {
+                Color::rgb(0x30, 0xD1, 0x58)
+            } else {
+                Color::rgb(0x8E, 0x8E, 0x93)
+            };
+            let row: View = Border::new()
+                .corner_radius(CornerRadius::uniform(8.0))
+                .background(Brush::from(row_bg))
+                .content(
+                    Button::new()
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .height(38.0)
+                        .horizontal_alignment(HorizontalAlignment::Stretch)
+                        .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                        .style(ButtonStyle::Subtle)
+                        .resource_overrides(zero_padding_overrides())
+                        .on_click(context.message(SettingsMessage::SelectExtension(idx)))
                         .content(
                             Grid::new()
                                 .columns([
                                     GridLength::Auto,
                                     GridLength::Star(1.0),
                                     GridLength::Auto,
-                                    GridLength::Auto,
                                 ])
-                                .column_spacing(12.0)
+                                .column_spacing(8.0)
+                                .margin(Thickness::new(8.0, 0.0, 8.0, 0.0))
                                 .vertical_alignment(VerticalAlignment::Center)
                                 .children((
-                                    Border::new()
-                                        .grid_column(0)
+                                    Border::new().grid_column(0).content(icon_view),
+                                    TextBlock::new()
+                                        .text(ext.name.clone())
+                                        .font_size(12.0)
+                                        .font_weight(if selected {
+                                            FontWeight::SEMI_BOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .foreground(Brush::from(text_col))
                                         .vertical_alignment(VerticalAlignment::Center)
-                                        .content(icon_view),
-                                    info,
-                                    toggle,
-                                    uninstall_btn,
+                                        .grid_column(1),
+                                    Border::new()
+                                        .width(8.0)
+                                        .height(8.0)
+                                        .corner_radius(CornerRadius::uniform(4.0))
+                                        .background(Brush::from(dot_col))
+                                        .vertical_alignment(VerticalAlignment::Center)
+                                        .grid_column(2),
                                 )),
-                        )
-                        .into(),
-                );
-            }
+                        ),
+                )
+                .into();
+            left_rows.push((Key::from(ext.id.clone()), row));
         }
 
-        stack_cards(vec![setting_card(list_rows)])
+        let left_list: View = if left_rows.is_empty() {
+            TextBlock::new()
+                .text("No extensions installed")
+                .font_size(11.5)
+                .foreground(Brush::from(secondary_text_color()))
+                .margin(Thickness::new(8.0, 10.0, 8.0, 10.0))
+                .into()
+        } else {
+            StackPanel::new().spacing(4.0).keyed_children(left_rows).into()
+        };
+
+        let left_pane = Border::new()
+            .corner_radius(CornerRadius::uniform(12.0))
+            .background(Brush::from(left_bg))
+            .border_thickness(Thickness::uniform(1.0))
+            .border_brush(Brush::from(pane_border))
+            .padding(Thickness::uniform(10.0))
+            .grid_column(0)
+            .content(
+                Grid::new()
+                    .rows([GridLength::Star(1.0), GridLength::Auto])
+                    .row_spacing(10.0)
+                    .children((
+                        Border::new().grid_row(0).content(left_list),
+                        Button::new()
+                            .height(30.0)
+                            .horizontal_alignment(HorizontalAlignment::Stretch)
+                            .grid_row(1)
+                            .on_click(context.message(SettingsMessage::ReloadExtensions))
+                            .content(
+                                TextBlock::new()
+                                    .text("Add / Refresh Extensions")
+                                    .font_size(11.5),
+                            ),
+                    )),
+            );
+
+        let right_content: View = if let Some(sel_idx) = self.selected_extension_idx
+            && let Some(ext) = self.discovered_extensions.get(sel_idx)
+        {
+            let enabled = cfg
+                .extensions
+                .iter()
+                .find(|e| e.filename == ext.id)
+                .is_none_or(|e| e.enabled);
+            let ext_id_toggle = ext.id.clone();
+            let ext_id_del = ext.id.clone();
+            let ext_path_del = ext.path.clone();
+            let subtitle = if ext.version.is_empty() {
+                ext.kind.clone()
+            } else {
+                format!("{}  ·  v{}", ext.kind, ext.version)
+            };
+            StackPanel::new()
+                .spacing(12.0)
+                .children((
+                    TextBlock::new()
+                        .text(ext.name.clone())
+                        .font_size(16.0)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .foreground(Brush::from(primary_text_color())),
+                    TextBlock::new()
+                        .text(subtitle)
+                        .font_size(12.0)
+                        .foreground(Brush::from(secondary_text_color())),
+                    TextBlock::new()
+                        .text(format!("Location: {}", ext.path.display()))
+                        .font_size(11.0)
+                        .foreground(Brush::from(secondary_text_color()))
+                        .text_wrapping(TextWrapping::Wrap),
+                    toggle_setting(
+                        "Enable extension:",
+                        enabled,
+                        context.callback(move |v| {
+                            SettingsMessage::ToggleExtension(ext_id_toggle.clone(), v)
+                        }),
+                    ),
+                    Button::new()
+                        .height(30.0)
+                        .on_click(context.message(SettingsMessage::UninstallExtension(
+                            ext_id_del,
+                            ext_path_del,
+                        )))
+                        .content(TextBlock::new().text("Uninstall Extension").font_size(12.0)),
+                ))
+                .into()
+        } else {
+            StackPanel::new()
+                .spacing(10.0)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((
+                    TextBlock::new()
+                        .text("Chronos Navi Extensions")
+                        .font_size(15.0)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .foreground(Brush::from(primary_text_color()))
+                        .horizontal_alignment(HorizontalAlignment::Center),
+                    TextBlock::new()
+                        .text(format!(
+                            "Drop unpacked Chrome extensions, .crx packages, or custom .js/.css scripts into:\n{}",
+                            ext_dir.display()
+                        ))
+                        .font_size(11.5)
+                        .foreground(Brush::from(secondary_text_color()))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .horizontal_alignment(HorizontalAlignment::Center),
+                    Button::new()
+                        .height(30.0)
+                        .style(ButtonStyle::Accent)
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .on_click(context.message(SettingsMessage::ReloadExtensions))
+                        .content(
+                            TextBlock::new()
+                                .text("Scan Extensions Folder")
+                                .font_size(12.0),
+                        ),
+                ))
+                .into()
+        };
+
+        let right_pane = Border::new()
+            .corner_radius(CornerRadius::uniform(12.0))
+            .background(Brush::from(pane_bg))
+            .border_thickness(Thickness::uniform(1.0))
+            .border_brush(Brush::from(pane_border))
+            .padding(Thickness::uniform(22.0))
+            .grid_column(1)
+            .content(right_content);
+
+        Grid::new()
+            .columns([GridLength::Pixel(250.0), GridLength::Star(1.0)])
+            .column_spacing(14.0)
+            .children((left_pane, right_pane))
+            .into()
     }
 
     fn render_profiles(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
@@ -2773,128 +3406,6 @@ impl SettingsWindow {
         stack_cards(vec![setting_card(rows), create_card])
     }
 
-    fn render_notifications(
-        &self,
-        cfg: &BrowserConfigData,
-        context: &mut ViewContext<Self>,
-    ) -> View {
-        let perm_opts: Vec<&str> = SitePermissionPolicy::ALL
-            .iter()
-            .map(|p| p.display_name())
-            .collect();
-        let interval_opts: Vec<&str> = NotifyInterval::ALL
-            .iter()
-            .map(|i| i.display_name())
-            .collect();
-
-        let site_card = setting_card(vec![
-            section_title("Website Notifications"),
-            combo_setting(
-                "Allow websites to ask for permission to send notifications",
-                perm_opts,
-                cfg.notifications_permission.to_index(),
-                context.callback(SettingsMessage::SetNotificationsPermission),
-            ),
-            toggle_setting(
-                "Use quieter notification prompts",
-                cfg.quiet_notification_requests,
-                context.callback(SettingsMessage::ToggleQuietNotifications),
-            ),
-        ]);
-
-        let mut notify_rows: Vec<View> = vec![
-            section_title("Notify Me (Local Page-Change Watcher)"),
-            TextBlock::new()
-                .text("Track webpages locally and alert when page content changes.")
-                .font_size(11.5)
-                .foreground(Brush::from(secondary_text_color()))
-                .into(),
-            combo_setting(
-                "Background check interval",
-                interval_opts,
-                cfg.notify_me_interval.to_index(),
-                context.callback(SettingsMessage::SetNotifyInterval),
-            ),
-            Grid::new()
-                .columns([GridLength::Star(1.0), GridLength::Auto])
-                .column_spacing(8.0)
-                .children((
-                    TextBox::new()
-                        .text(self.new_notify_url_draft.clone())
-                        .placeholder_text("https://example.com/status")
-                        .on_text_changed(context.callback(SettingsMessage::NewNotifyUrlDraft))
-                        .grid_column(0),
-                    Button::new()
-                        .height(32.0)
-                        .style(ButtonStyle::Accent)
-                        .on_click(context.message(SettingsMessage::AddNotifyWatcher))
-                        .grid_column(1)
-                        .content(TextBlock::new().text("Track Page").font_size(12.0)),
-                ))
-                .into(),
-        ];
-
-        if cfg.notify_me_watchers.is_empty() {
-            notify_rows.push(
-                TextBlock::new()
-                    .text("No webpages tracked yet.")
-                    .font_size(12.0)
-                    .foreground(Brush::from(secondary_text_color()))
-                    .into(),
-            );
-        } else {
-            for watcher in &cfg.notify_me_watchers {
-                let u_toggle = watcher.url.clone();
-                let u_del = watcher.url.clone();
-                notify_rows.push(
-                    Border::new()
-                        .corner_radius(CornerRadius::uniform(8.0))
-                        .background(Brush::from(Color::argb(0x14, 0xFF, 0xFF, 0xFF)))
-                        .padding(Thickness::new(10.0, 6.0, 10.0, 6.0))
-                        .content(
-                            Grid::new()
-                                .columns([
-                                    GridLength::Star(1.0),
-                                    GridLength::Auto,
-                                    GridLength::Auto,
-                                ])
-                                .column_spacing(8.0)
-                                .vertical_alignment(VerticalAlignment::Center)
-                                .children((
-                                    TextBlock::new()
-                                        .text(watcher.url.clone())
-                                        .font_size(12.0)
-                                        .vertical_alignment(VerticalAlignment::Center)
-                                        .grid_column(0),
-                                    ToggleSwitch::new()
-                                        .is_on(watcher.enabled)
-                                        .on_toggled(context.callback(move |v| {
-                                            SettingsMessage::ToggleNotifyWatcher(
-                                                u_toggle.clone(),
-                                                v,
-                                            )
-                                        }))
-                                        .grid_column(1),
-                                    Button::new()
-                                        .height(26.0)
-                                        .style(ButtonStyle::Subtle)
-                                        .on_click(
-                                            context.message(SettingsMessage::RemoveNotifyWatcher(
-                                                u_del,
-                                            )),
-                                        )
-                                        .grid_column(2)
-                                        .content(TextBlock::new().text("Remove").font_size(11.0)),
-                                )),
-                        )
-                        .into(),
-                );
-            }
-        }
-
-        stack_cards(vec![site_card, setting_card(notify_rows)])
-    }
-
     fn render_advanced(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let font_sizes: Vec<&str> = MinimumFontSize::ALL
             .iter()
@@ -2965,7 +3476,6 @@ impl SettingsWindow {
         stack_cards(vec![search_and_a11y, gpu_card, dev_card, storage_card])
     }
 }
-
 thread_local! {
     static SETTINGS_IS_LIGHT: Cell<bool> = const { Cell::new(false) };
 }
@@ -3054,8 +3564,8 @@ fn combo_setting(
     on_selection_changed: windows_reactor::Callback<Option<usize>>,
 ) -> View {
     Grid::new()
-        .columns([GridLength::Star(1.0), GridLength::Auto])
-        .column_spacing(12.0)
+        .columns([GridLength::Pixel(230.0), GridLength::Star(1.0)])
+        .column_spacing(14.0)
         .vertical_alignment(VerticalAlignment::Center)
         .children((
             TextBlock::new()
@@ -3063,6 +3573,7 @@ fn combo_setting(
                 .font_size(12.0)
                 .foreground(Brush::from(primary_text_color()))
                 .text_wrapping(TextWrapping::Wrap)
+                .horizontal_alignment(HorizontalAlignment::Right)
                 .vertical_alignment(VerticalAlignment::Center)
                 .grid_column(0),
             ComboBox::new()
@@ -3077,7 +3588,8 @@ fn combo_setting(
 
 fn toggle_setting(label: &str, is_on: bool, on_toggled: windows_reactor::Callback<bool>) -> View {
     Grid::new()
-        .columns([GridLength::Star(1.0), GridLength::Auto])
+        .columns([GridLength::Pixel(230.0), GridLength::Star(1.0)])
+        .column_spacing(14.0)
         .vertical_alignment(VerticalAlignment::Center)
         .children((
             TextBlock::new()
@@ -3085,6 +3597,7 @@ fn toggle_setting(label: &str, is_on: bool, on_toggled: windows_reactor::Callbac
                 .font_size(12.0)
                 .foreground(Brush::from(primary_text_color()))
                 .text_wrapping(TextWrapping::Wrap)
+                .horizontal_alignment(HorizontalAlignment::Right)
                 .vertical_alignment(VerticalAlignment::Center)
                 .grid_column(0),
             ToggleSwitch::new()
@@ -3092,6 +3605,180 @@ fn toggle_setting(label: &str, is_on: bool, on_toggled: windows_reactor::Callbac
                 .on_toggled(on_toggled)
                 .grid_column(1),
         ))
+        .into()
+}
+
+fn tab_layout_preview_card(
+    title: &str,
+    desc: &str,
+    mode: TabBarMode,
+    selected: bool,
+    on_click: windows_reactor::Callback<()>,
+    col: i32,
+) -> View {
+    let is_light = settings_is_light();
+    let card_bg = if selected {
+        if is_light {
+            Color::argb(0x18, 0x00, 0x7A, 0xFF)
+        } else {
+            Color::argb(0x28, 0x0A, 0x84, 0xFF)
+        }
+    } else if is_light {
+        Color::rgb(0xF5, 0xF5, 0xF7)
+    } else {
+        Color::argb(0x0E, 0xFF, 0xFF, 0xFF)
+    };
+    let card_border = if selected {
+        Color::rgb(0x00, 0x7A, 0xFF)
+    } else if is_light {
+        Color::rgb(0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x24, 0xFF, 0xFF, 0xFF)
+    };
+    let wire_bg = if is_light {
+        Color::rgb(0xFF, 0xFF, 0xFF)
+    } else {
+        Color::rgb(0x24, 0x24, 0x28)
+    };
+    let pill_col = if is_light {
+        Color::rgb(0xE5, 0xE5, 0xEA)
+    } else {
+        Color::argb(0x36, 0xFF, 0xFF, 0xFF)
+    };
+    let active_pill = Color::rgb(0x00, 0x7A, 0xFF);
+
+    let wireframe: View = match mode {
+        TabBarMode::Separate => StackPanel::new()
+            .spacing(4.0)
+            .children((
+                Border::new()
+                    .height(10.0)
+                    .corner_radius(CornerRadius::uniform(5.0))
+                    .background(Brush::from(pill_col)),
+                Grid::new()
+                    .columns([
+                        GridLength::Star(1.0),
+                        GridLength::Star(1.0),
+                        GridLength::Star(1.0),
+                    ])
+                    .column_spacing(4.0)
+                    .children((
+                        Border::new()
+                            .height(8.0)
+                            .corner_radius(CornerRadius::uniform(4.0))
+                            .background(Brush::from(active_pill))
+                            .grid_column(0),
+                        Border::new()
+                            .height(8.0)
+                            .corner_radius(CornerRadius::uniform(4.0))
+                            .background(Brush::from(pill_col))
+                            .grid_column(1),
+                        Border::new()
+                            .height(8.0)
+                            .corner_radius(CornerRadius::uniform(4.0))
+                            .background(Brush::from(pill_col))
+                            .grid_column(2),
+                    )),
+            ))
+            .into(),
+        TabBarMode::Compact => Grid::new()
+            .columns([
+                GridLength::Star(1.6),
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+            ])
+            .column_spacing(4.0)
+            .children((
+                Border::new()
+                    .height(12.0)
+                    .corner_radius(CornerRadius::uniform(6.0))
+                    .background(Brush::from(active_pill))
+                    .grid_column(0),
+                Border::new()
+                    .height(12.0)
+                    .corner_radius(CornerRadius::uniform(6.0))
+                    .background(Brush::from(pill_col))
+                    .grid_column(1),
+                Border::new()
+                    .height(12.0)
+                    .corner_radius(CornerRadius::uniform(6.0))
+                    .background(Brush::from(pill_col))
+                    .grid_column(2),
+            ))
+            .into(),
+        TabBarMode::Vertical => Grid::new()
+            .columns([GridLength::Pixel(36.0), GridLength::Star(1.0)])
+            .column_spacing(5.0)
+            .children((
+                StackPanel::new()
+                    .spacing(3.0)
+                    .grid_column(0)
+                    .children((
+                        Border::new()
+                            .height(6.0)
+                            .corner_radius(CornerRadius::uniform(3.0))
+                            .background(Brush::from(active_pill)),
+                        Border::new()
+                            .height(6.0)
+                            .corner_radius(CornerRadius::uniform(3.0))
+                            .background(Brush::from(pill_col)),
+                        Border::new()
+                            .height(6.0)
+                            .corner_radius(CornerRadius::uniform(3.0))
+                            .background(Brush::from(pill_col)),
+                    )),
+                Border::new()
+                    .height(24.0)
+                    .corner_radius(CornerRadius::uniform(5.0))
+                    .background(Brush::from(pill_col))
+                    .grid_column(1),
+            ))
+            .into(),
+    };
+
+    let preview_box = Border::new()
+        .height(44.0)
+        .corner_radius(CornerRadius::uniform(8.0))
+        .background(Brush::from(wire_bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(card_border))
+        .padding(Thickness::new(8.0, 8.0, 8.0, 8.0))
+        .content(wireframe);
+
+    Border::new()
+        .corner_radius(CornerRadius::uniform(12.0))
+        .background(Brush::from(card_bg))
+        .border_thickness(Thickness::uniform(if selected { 2.0 } else { 1.0 }))
+        .border_brush(Brush::from(card_border))
+        .grid_column(col)
+        .content(
+            Button::new()
+                .height(114.0)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                .style(ButtonStyle::Subtle)
+                .on_click(on_click)
+                .content(
+                    StackPanel::new().spacing(6.0).children((
+                        preview_box,
+                        TextBlock::new()
+                            .text(title)
+                            .font_size(12.5)
+                            .font_weight(FontWeight::SEMI_BOLD)
+                            .foreground(Brush::from(if selected {
+                                Color::rgb(0x00, 0x7A, 0xFF)
+                            } else {
+                                primary_text_color()
+                            }))
+                            .horizontal_alignment(HorizontalAlignment::Center),
+                        TextBlock::new()
+                            .text(desc)
+                            .font_size(10.5)
+                            .foreground(Brush::from(secondary_text_color()))
+                            .horizontal_alignment(HorizontalAlignment::Center),
+                    )),
+                ),
+        )
         .into()
 }
 

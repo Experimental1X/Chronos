@@ -508,45 +508,45 @@ impl Default for NotifyWatcher {
 pub enum SettingsPane {
     #[default]
     General,
-    Appearance,
     Tabs,
     AutoFill,
+    Passwords,
+    Search,
+    Security,
     Privacy,
     Websites,
-    Search,
-    Extensions,
     Profiles,
-    Notifications,
+    Extensions,
     Advanced,
 }
 
 impl SettingsPane {
     pub const ALL: [Self; 11] = [
         Self::General,
-        Self::Appearance,
         Self::Tabs,
         Self::AutoFill,
+        Self::Passwords,
+        Self::Search,
+        Self::Security,
         Self::Privacy,
         Self::Websites,
-        Self::Search,
-        Self::Extensions,
         Self::Profiles,
-        Self::Notifications,
+        Self::Extensions,
         Self::Advanced,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
-            Self::Appearance => "Appearance",
             Self::Tabs => "Tabs",
             Self::AutoFill => "AutoFill",
+            Self::Passwords => "Passwords",
+            Self::Search => "Search",
+            Self::Security => "Security",
             Self::Privacy => "Privacy",
             Self::Websites => "Websites",
-            Self::Search => "Search",
-            Self::Extensions => "Extensions",
             Self::Profiles => "Profiles",
-            Self::Notifications => "Notifications",
+            Self::Extensions => "Extensions",
             Self::Advanced => "Advanced",
         }
     }

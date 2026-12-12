@@ -797,38 +797,13 @@ pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
 pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
     let pal = PopoverPalette::for_theme(model.is_light);
     let anim = model.anim_progress.clamp(0.0, 1.0);
-    let shown = model.tabs.len();
-    let total = model.total_tabs;
-    let subtitle = if !model.search_query.trim().is_empty() {
-        format!("{shown} of {total} tabs matching")
-    } else if total == 1 {
-        "1 open tab".to_owned()
-    } else {
-        format!("{total} open tabs")
-    };
+    let _ = model.total_tabs;
 
     let split_label = if model.split_active {
         "Exit Split View"
     } else {
         "Split View"
     };
-
-    let title_block = StackPanel::new()
-        .orientation(Orientation::Vertical)
-        .spacing(2.0)
-        .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(0)
-        .children((
-            TextBlock::new()
-                .text("Tab Overview")
-                .font_size(18.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .foreground(Brush::from(pal.primary_fg)),
-            TextBlock::new()
-                .text(subtitle)
-                .font_size(11.5)
-                .foreground(Brush::from(pal.secondary_fg)),
-        ));
 
     let search_bg = if model.is_light {
         Color::rgb(0xFF, 0xFF, 0xFF)
@@ -840,115 +815,107 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
     } else {
         Color::argb(0x36, 0xFF, 0xFF, 0xFF)
     };
-    let search_box = Border::new()
-        .width(320.0)
-        .height(34.0)
-        .corner_radius(CornerRadius::uniform(17.0))
+    let search_pill = Border::new()
+        .width(240.0)
+        .height(30.0)
+        .corner_radius(CornerRadius::uniform(15.0))
         .background(Brush::from(search_bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(search_border))
         .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
-        .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(1)
         .content(
             TextBox::new()
                 .text(model.search_query)
                 .placeholder_text("Search Tabs")
-                .height(32.0)
+                .background(Brush::from(Color::argb(0, 0, 0, 0)))
+                .border_thickness(Thickness::uniform(0.0))
+                .height(28.0)
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .vertical_alignment(VerticalAlignment::Center)
                 .on_text_changed(model.on_search_changed),
         );
 
-    let right_actions = StackPanel::new()
+    let top_bar: View = StackPanel::new()
         .orientation(Orientation::Horizontal)
         .spacing(8.0)
         .horizontal_alignment(HorizontalAlignment::Right)
         .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(2)
+        .grid_row(0)
         .children((
             Button::new()
-                .height(32.0)
-                .style(ButtonStyle::Accent)
-                .on_click(model.on_new_tab)
-                .content(TextBlock::new().text("+ New Tab").font_size(12.0)),
-            Button::new()
-                .height(32.0)
+                .height(30.0)
+                .style(ButtonStyle::Subtle)
                 .on_click(model.on_toggle_split_view)
-                .content(TextBlock::new().text(split_label).font_size(12.0)),
+                .content(
+                    TextBlock::new()
+                        .text(split_label)
+                        .font_size(12.0)
+                        .foreground(Brush::from(pal.primary_fg)),
+                ),
             Button::new()
-                .height(32.0)
+                .height(30.0)
+                .style(ButtonStyle::Subtle)
                 .on_click(model.on_close)
-                .content(TextBlock::new().text("Done").font_size(12.0)),
-        ));
-
-    let top_bar: View = Grid::new()
-        .columns([
-            GridLength::Star(1.0),
-            GridLength::Auto,
-            GridLength::Star(1.0),
-        ])
-        .column_spacing(16.0)
-        .children((title_block, search_box, right_actions))
+                .content(
+                    TextBlock::new()
+                        .text("Done")
+                        .font_size(12.0)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .foreground(Brush::from(Color::rgb(0x00, 0x7A, 0xFF))),
+                ),
+            search_pill,
+        ))
         .into();
 
     let usable_w = (model.viewport_width_dips - 64.0).max(260.0);
-    let cols = ((usable_w + 18.0) / 278.0).floor().clamp(1.0, 5.0) as usize;
+    let cols = if usable_w >= 880.0 {
+        4usize
+    } else {
+        ((usable_w + 18.0) / 260.0).floor().clamp(1.0, 4.0) as usize
+    };
+
+    let mut all_cards: Vec<View> = model
+        .tabs
+        .into_iter()
+        .map(|card| tab_overview_card(card, model.is_light, anim))
+        .collect();
+    all_cards.push(tab_overview_new_tab_card(
+        model.is_light,
+        anim,
+        model.on_new_tab,
+    ));
 
     let mut grid_rows: Vec<(Key, View)> = Vec::new();
-    if model.tabs.is_empty() {
-        grid_rows.push((
-            Key::from(0usize),
-            Border::new()
-                .corner_radius(CornerRadius::uniform(12.0))
-                .background(Brush::from(Color::argb(0x18, 0xFF, 0xFF, 0xFF)))
-                .border_thickness(Thickness::uniform(1.0))
-                .border_brush(Brush::from(Color::argb(0x28, 0xFF, 0xFF, 0xFF)))
-                .padding(Thickness::new(24.0, 28.0, 24.0, 28.0))
-                .horizontal_alignment(HorizontalAlignment::Center)
-                .content(
-                    TextBlock::new()
-                        .text("No matching tabs")
-                        .font_size(14.0)
-                        .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93))),
-                )
-                .into(),
-        ));
-    } else {
-        let mut iter = model.tabs.into_iter();
-        let mut row_idx = 0usize;
-        loop {
-            let mut row_cards: Vec<(Key, View)> = Vec::with_capacity(cols);
-            for col_idx in 0..cols {
-                if let Some(card) = iter.next() {
-                    row_cards.push((
-                        Key::from(col_idx),
-                        tab_overview_card(card, model.is_light, anim),
-                    ));
-                } else {
-                    break;
-                }
-            }
-            if row_cards.is_empty() {
+    let mut iter = all_cards.into_iter();
+    let mut row_idx = 0usize;
+    loop {
+        let mut row_cards: Vec<(Key, View)> = Vec::with_capacity(cols);
+        for col_idx in 0..cols {
+            if let Some(card_view) = iter.next() {
+                row_cards.push((Key::from(col_idx), card_view));
+            } else {
                 break;
             }
-            grid_rows.push((
-                Key::from(row_idx),
-                StackPanel::new()
-                    .orientation(Orientation::Horizontal)
-                    .spacing(18.0)
-                    .keyed_children(row_cards),
-            ));
-            row_idx += 1;
         }
+        if row_cards.is_empty() {
+            break;
+        }
+        grid_rows.push((
+            Key::from(row_idx),
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(18.0)
+                .keyed_children(row_cards),
+        ));
+        row_idx += 1;
     }
 
     let grid_container = StackPanel::new()
         .orientation(Orientation::Vertical)
         .spacing(18.0)
         .horizontal_alignment(HorizontalAlignment::Center)
-        .margin(Thickness::new(0.0, 8.0, 0.0, 24.0))
+        .margin(Thickness::new(0.0, 6.0, 0.0, 24.0))
         .keyed_children(grid_rows);
 
     let scroll = ScrollViewer::new()
@@ -959,7 +926,7 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
 
     let layout = Grid::new()
         .rows([GridLength::Auto, GridLength::Star(1.0)])
-        .row_spacing(18.0)
+        .row_spacing(16.0)
         .children((top_bar, scroll));
 
     let settle = (1.0 - anim) * 16.0;
@@ -970,11 +937,53 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .background(Brush::from(pal.overview_bg))
         .padding(Thickness::new(
             (28.0 - settle * 0.5).max(8.0),
-            (20.0 - settle * 0.4).max(8.0),
+            (14.0 - settle * 0.3).max(8.0),
             (28.0 - settle * 0.5).max(8.0),
             20.0,
         ))
         .content(layout)
+        .into()
+}
+
+fn tab_overview_new_tab_card(is_light: bool, anim: f64, on_new_tab: Callback<()>) -> View {
+    let zoom_scale = 1.0 + (1.0 - anim.clamp(0.0, 1.0)) * 0.16;
+    let card_w = (260.0 * zoom_scale).round();
+    let card_h = (180.0 * zoom_scale).round();
+    let bg = if is_light {
+        Color::argb(0xCC, 0xE5, 0xE5, 0xEA)
+    } else {
+        Color::argb(0x99, 0x2C, 0x2C, 0x2E)
+    };
+    let border = if is_light {
+        Color::rgb(0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+    };
+    Border::new()
+        .width(card_w)
+        .height(card_h)
+        .corner_radius(CornerRadius::uniform(14.0))
+        .background(Brush::from(bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(border))
+        .content(
+            Button::new()
+                .width(card_w)
+                .height(card_h)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding_overrides())
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .on_click(on_new_tab)
+                .content(
+                    PathIcon::new()
+                        .data("M 7.3,2.0 H 8.7 V 7.3 H 14.0 V 8.7 H 8.7 V 14.0 H 7.3 V 8.7 H 2.0 V 7.3 H 7.3 Z")
+                        .width(28.0)
+                        .height(28.0)
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .vertical_alignment(VerticalAlignment::Center),
+                ),
+        )
         .into()
 }
 
@@ -1030,7 +1039,6 @@ fn tab_overview_card(tab: TabOverviewCard, is_light: bool, anim: f64) -> View {
             .width(14.0)
             .height(14.0)
             .vertical_alignment(VerticalAlignment::Center)
-            .grid_column(0)
             .content(img.width(14.0).height(14.0))
             .into()
     } else {
@@ -1039,7 +1047,6 @@ fn tab_overview_card(tab: TabOverviewCard, is_light: bool, anim: f64) -> View {
             .width(13.0)
             .height(13.0)
             .vertical_alignment(VerticalAlignment::Center)
-            .grid_column(0)
             .into()
     };
 
@@ -1054,8 +1061,15 @@ fn tab_overview_card(tab: TabOverviewCard, is_light: bool, anim: f64) -> View {
         }))
         .max_lines(1)
         .text_trimming(TextTrimming::CharacterEllipsis)
+        .vertical_alignment(VerticalAlignment::Center);
+
+    let centered_title = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(6.0)
+        .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(1);
+        .grid_column(1)
+        .children((favicon, title_label));
 
     let close_btn = Button::new()
         .min_width(0.0)
@@ -1067,13 +1081,15 @@ fn tab_overview_card(tab: TabOverviewCard, is_light: bool, anim: f64) -> View {
         .horizontal_content_alignment(HorizontalAlignment::Center)
         .vertical_content_alignment(VerticalAlignment::Center)
         .on_click(tab.on_close)
-        .grid_column(2)
+        .grid_column(0)
         .content(
             PathIcon::new()
                 .data("M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z")
                 .width(11.0)
                 .height(11.0),
         );
+
+    let right_spacer = Border::new().width(24.0).height(24.0).grid_column(2);
 
     let header_bg = if is_light && !tab.is_private {
         Color::rgb(0xF5, 0xF5, 0xF7)
@@ -1082,14 +1098,14 @@ fn tab_overview_card(tab: TabOverviewCard, is_light: bool, anim: f64) -> View {
     };
     let header = Border::new()
         .height(32.0)
-        .padding(Thickness::new(10.0, 0.0, 6.0, 0.0))
+        .padding(Thickness::new(6.0, 0.0, 6.0, 0.0))
         .background(Brush::from(header_bg))
         .grid_row(0)
         .content(
             Grid::new()
                 .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
-                .column_spacing(7.0)
-                .children((favicon, title_label, close_btn)),
+                .column_spacing(4.0)
+                .children((close_btn, centered_title, right_spacer)),
         );
 
     let display_domain = if tab.domain.is_empty() {

@@ -13,12 +13,12 @@ use crate::tabs::{GroupId, TabId};
 
 pub const SIDEBAR_WIDTH_DIPS: f64 = 240.0;
 
-const ICON_PLUS: &str =
-    "M 7.3,2.5 H 8.7 V 7.3 H 13.5 V 8.7 H 8.7 V 13.5 H 7.3 V 8.7 H 2.5 V 7.3 H 7.3 Z";
 const ICON_SMALL_CLOSE: &str = "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z";
 const ICON_GLOBE: &str = "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
 const ICON_BOOKMARK: &str = "M 4,2.2 H 12 A 1,1 0 0 1 13,3.2 V 14 L 8,11.2 L 3,14 V 3.2 A 1,1 0 0 1 4,2.2 Z M 4.4,3.6 V 11.6 L 8,9.6 L 11.6,11.6 V 3.6 Z";
 const ICON_HISTORY: &str = "M 8,2.2 A 5.8,5.8 0 1 0 13.8,8 A 5.8,5.8 0 0 0 8,2.2 Z M 8,3.6 A 4.4,4.4 0 1 1 3.6,8 A 4.4,4.4 0 0 1 8,3.6 Z M 7.3,4.8 H 8.7 V 7.8 L 10.8,9.1 L 10.1,10.2 L 7.3,8.5 Z";
+const ICON_SIDEBAR_TOGGLE: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.7 A 0.5,0.5 0 0 0 2.7,4.2 V 11.8 A 0.5,0.5 0 0 0 3.2,12.3 H 5.2 V 3.7 Z M 6.5,3.7 V 12.3 H 12.8 A 0.5,0.5 0 0 0 13.3,11.8 V 4.2 A 0.5,0.5 0 0 0 12.8,3.7 Z";
+const ICON_TAB_GROUP: &str = "M 2.5,3.5 H 7.0 L 8.2,4.8 H 13.5 A 1,1 0 0 1 14.5,5.8 V 12.2 A 1,1 0 0 1 13.5,13.2 H 2.5 A 1,1 0 0 1 1.5,12.2 V 4.5 A 1,1 0 0 1 2.5,3.5 Z M 2.8,5.8 V 11.9 H 13.2 V 6.1 H 7.6 L 6.5,4.8 H 2.8 Z";
 
 #[derive(Debug, Clone)]
 pub struct SidebarTabEntry {
@@ -73,6 +73,7 @@ pub struct SidebarModel {
     pub on_new_tab: Callback<()>,
     pub on_new_private_window: Callback<()>,
     pub on_create_group: Callback<()>,
+    pub on_toggle_sidebar: Callback<()>,
     pub on_open_settings: Callback<()>,
 }
 
@@ -102,6 +103,36 @@ pub fn build(model: SidebarModel) -> View {
         "Chronos Navi"
     };
 
+    let header_actions = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(2.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(1)
+        .children((
+            Button::new()
+                .min_width(0.0)
+                .min_height(0.0)
+                .width(28.0)
+                .height(26.0)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding())
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .on_click(model.on_create_group)
+                .content(vector_icon(ICON_TAB_GROUP)),
+            Button::new()
+                .min_width(0.0)
+                .min_height(0.0)
+                .width(28.0)
+                .height(26.0)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding())
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .on_click(model.on_toggle_sidebar)
+                .content(vector_icon(ICON_SIDEBAR_TOGGLE)),
+        ));
+
     let header_row: View = Grid::new()
         .columns([GridLength::Star(1.0), GridLength::Auto])
         .margin(Thickness::new(2.0, 4.0, 0.0, 4.0))
@@ -113,29 +144,18 @@ pub fn build(model: SidebarModel) -> View {
                 .foreground(Brush::from(primary_fg))
                 .vertical_alignment(VerticalAlignment::Center)
                 .grid_column(0),
-            Button::new()
-                .min_width(0.0)
-                .min_height(0.0)
-                .width(36.0)
-                .height(26.0)
-                .style(ButtonStyle::Subtle)
-                .resource_overrides(zero_padding())
-                .horizontal_content_alignment(HorizontalAlignment::Center)
-                .vertical_content_alignment(VerticalAlignment::Center)
-                .grid_column(1)
-                .on_click(model.on_new_tab)
-                .content(vector_icon(ICON_PLUS)),
+            header_actions,
         ))
         .into();
 
     let mut rows: Vec<View> = vec![
         header_row,
+        sidebar_action_button("New Tab", primary_fg, model.on_new_tab),
         sidebar_action_button(
             "New Private Window",
             primary_fg,
             model.on_new_private_window,
         ),
-        sidebar_action_button("Save Tab to Group", primary_fg, model.on_create_group),
     ];
 
     if model.vertical_tabs_mode {

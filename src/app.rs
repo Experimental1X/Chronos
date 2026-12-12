@@ -2909,6 +2909,7 @@ impl ChronosNaviApp {
             on_new_tab: context.message(Message::NewTab(None)),
             on_new_private_window: context.message(Message::NewPrivateWindow),
             on_create_group: context.message(Message::CreateGroupForActiveTab),
+            on_toggle_sidebar: context.message(Message::ToggleSidebar),
             on_open_settings: context.message(Message::OpenSettings(SettingsPane::General)),
         })
     }
@@ -3084,7 +3085,7 @@ impl ChronosNaviApp {
                     on_save_credential: context.message(Message::VaultSaveCredential),
                     on_lock: context.message(Message::VaultLock),
                     on_open_passwords_settings: context
-                        .message(Message::OpenSettings(SettingsPane::AutoFill)),
+                        .message(Message::OpenSettings(SettingsPane::Passwords)),
                     on_close: context.message(Message::DismissOverlay),
                 })
             }
@@ -3316,7 +3317,9 @@ fn security_glyph_for(url: &str) -> &'static str {
     }
 }
 
-/// Builds the customizable, branded Chronos Navi Start Page `data:text/html` URI.
+/// Builds the authentic macOS Safari Start Page `data:text/html` URI with
+/// Favorites squircles, Privacy Report card, Recently Closed Tabs, and the
+/// bottom-right floating `Edit` popover.
 pub fn start_page_data_url(
     blocked_total: u64,
     is_private: bool,
@@ -3325,100 +3328,75 @@ pub fn start_page_data_url(
     is_light: bool,
 ) -> String {
     let title = if is_private {
-        "Chronos Navi — Private Browsing"
+        "Private Browsing"
     } else {
-        "Chronos Navi Start Page"
+        "Start Page"
     };
-    let subtitle = if is_private {
-        "Chronos Navi does not record your browsing history, cookies, or site data once you close this Private Window."
-    } else {
-        "Privacy-hardened CEF 150 with H.264/VP9/AV1 codecs, EasyList tracker blocking & local encrypted vault."
-    };
-    let accent = if is_private { "#6b38b5" } else { "#305696" };
-
-    let fav_block = if show_favorites {
-        r#"<div class="grid">
-      <a class="card" href="https://www.youtube.com">
-        <div class="title">YouTube 4K/8K</div>
-        <div class="sub">Proprietary H.264 / VP9 / AV1 codec check</div>
-      </a>
-      <a class="card" href="chrome://gpu">
-        <div class="title">GPU &amp; Video</div>
-        <div class="sub">Hardware D3D11VA acceleration status</div>
-      </a>
-      <a class="card" href="https://duckduckgo.com">
-        <div class="title">DuckDuckGo</div>
-        <div class="sub">Zero-tracking private search</div>
-      </a>
-      <a class="card" href="https://github.com">
-        <div class="title">GitHub</div>
-        <div class="sub">Repositories &amp; workflows</div>
-      </a>
-    </div>"#
-    } else {
-        ""
-    };
-
-    let privacy_block = if show_privacy {
-        format!(
-            r#"<div class="privacy">
-      <span class="privacy-label"><svg class="shield" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5L13.5 3.7V7.9C13.5 11.3 11.1 13.7 8 14.7C4.9 13.7 2.5 11.3 2.5 7.9V3.7L8 1.5ZM8 3.0V13.2C10.4 12.3 12.1 10.4 12.1 7.9V4.6L8 3.0Z"/></svg>Privacy Report</span>
-      <strong>{blocked_total} trackers prevented from profiling you</strong>
-    </div>"#
-        )
-    } else {
-        String::new()
-    };
-
     let light = is_light && !is_private;
+    let scheme = if light { "light" } else { "dark" };
     let (
-        scheme,
-        body_bg,
+        page_bg,
         primary_fg,
         secondary_fg,
-        shell_bg,
-        shell_border,
-        shell_shadow,
         card_bg,
         card_border,
         card_shadow,
-        card_hover_bg,
-        card_hover_border,
-        shield_color,
-    ) = if light {
+        pill_bg,
+        pill_hover,
+        popover_bg,
+        divider_col,
+    ) = if is_private {
         (
-            "light",
-            "radial-gradient(ellipse 68% 58% at 18% 16%, rgba(160, 200, 255, 0.42), transparent 62%), radial-gradient(ellipse 58% 52% at 84% 20%, rgba(196, 182, 255, 0.34), transparent 60%), radial-gradient(ellipse 64% 56% at 78% 86%, rgba(255, 204, 224, 0.28), transparent 62%), linear-gradient(145deg, #f5f5f7 0%, #eceef4 52%, #f2f4f8 100%)".to_owned(),
+            "linear-gradient(160deg, #1a1624 0%, #231b30 55%, #181421 100%)",
+            "#f5f5f7",
+            "#a1a1a6",
+            "rgba(40, 34, 54, 0.86)",
+            "rgba(255, 255, 255, 0.14)",
+            "0 8px 28px rgba(0, 0, 0, 0.32)",
+            "rgba(255, 255, 255, 0.10)",
+            "rgba(255, 255, 255, 0.17)",
+            "rgba(36, 32, 48, 0.96)",
+            "rgba(255, 255, 255, 0.10)",
+        )
+    } else if light {
+        (
+            "linear-gradient(180deg, #f5f5f7 0%, #eceef2 100%)",
             "#1d1d1f",
             "#6e6e73",
-            "linear-gradient(160deg, rgba(255,255,255,0.82), rgba(248,248,252,0.70))",
-            "rgba(210,210,215,0.92)",
-            "0 24px 64px rgba(0,0,0,0.08), inset 0 1px 0 rgba(255,255,255,0.9)",
-            "rgba(255,255,255,0.86)",
-            "#d2d2d7",
-            "0 2px 8px rgba(0,0,0,0.04)",
             "#ffffff",
-            "#007aff",
-            "#007aff",
+            "rgba(0, 0, 0, 0.08)",
+            "0 4px 18px rgba(0, 0, 0, 0.06)",
+            "rgba(255, 255, 255, 0.90)",
+            "#ffffff",
+            "rgba(255, 255, 255, 0.96)",
+            "rgba(0, 0, 0, 0.08)",
         )
     } else {
         (
-            "dark",
-            format!(
-                "radial-gradient(ellipse 68% 58% at 18% 16%, {accent}66, transparent 62%), radial-gradient(ellipse 58% 52% at 84% 20%, rgba(92, 132, 255, 0.30), transparent 60%), radial-gradient(ellipse 64% 56% at 78% 86%, rgba(168, 76, 198, 0.34), transparent 62%), radial-gradient(ellipse 50% 45% at 22% 84%, rgba(44, 152, 212, 0.24), transparent 60%), linear-gradient(145deg, #0d101b 0%, #141224 52%, #111520 100%)"
-            ),
+            "linear-gradient(180deg, #1c1c1e 0%, #161618 100%)",
             "#f5f5f7",
-            "rgba(245,245,247,0.74)",
-            "linear-gradient(160deg, rgba(255,255,255,0.12), rgba(255,255,255,0.05))",
-            "rgba(255,255,255,0.18)",
-            "0 28px 80px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.22)",
-            "rgba(255,255,255,0.08)",
-            "rgba(255,255,255,0.18)",
-            "inset 0 1px 0 rgba(255,255,255,0.16)",
-            "rgba(255,255,255,0.15)",
-            "rgba(255,255,255,0.30)",
-            "#64d2ff",
+            "#98989f",
+            "rgba(44, 44, 46, 0.88)",
+            "rgba(255, 255, 255, 0.12)",
+            "0 8px 28px rgba(0, 0, 0, 0.36)",
+            "rgba(58, 58, 60, 0.82)",
+            "rgba(72, 72, 74, 0.92)",
+            "rgba(40, 40, 44, 0.96)",
+            "rgba(255, 255, 255, 0.10)",
         )
+    };
+
+    let fav_checked = if show_favorites { "checked" } else { "" };
+    let priv_checked = if show_privacy { "checked" } else { "" };
+    let fav_hidden = if show_favorites { "" } else { " hidden" };
+    let priv_hidden = if show_privacy { "" } else { " hidden" };
+    let private_banner = if is_private {
+        r#"<div class="private-banner">
+      <div class="pb-title">Private Browsing Enabled</div>
+      <div class="pb-sub">Chronos Navi will not remember the pages you visited, your search history, or your AutoFill information after you close this window.</div>
+    </div>"#
+    } else {
+        ""
     };
 
     let html = format!(
@@ -3429,51 +3407,250 @@ pub fn start_page_data_url(
 <title>{title}</title>
 <style>
   :root {{ color-scheme: {scheme}; }}
+  * {{ box-sizing: border-box; }}
   body {{
-    margin: 0; min-height: 100vh;
-    font-family: "SF Pro", -apple-system, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-    background: {body_bg};
-    color: {primary_fg}; display: flex; align-items: center; justify-content: center;
+    margin: 0; min-height: 100vh; padding: 54px 36px 92px;
+    font-family: -apple-system, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    background: {page_bg}; color: {primary_fg};
+    background-attachment: fixed; transition: background 0.25s ease;
   }}
-  .shell {{
-    width: min(780px, 88vw); padding: 38px; border-radius: 26px;
-    background: {shell_bg};
-    border: 1px solid {shell_border};
-    box-shadow: {shell_shadow};
-    backdrop-filter: blur(28px) saturate(165%);
+  .container {{ max-width: 820px; margin: 0 auto; }}
+  .section {{ margin-bottom: 34px; }}
+  .section.hidden {{ display: none; }}
+  .sec-head {{
+    display: flex; align-items: baseline; justify-content: space-between;
+    margin: 0 0 14px;
   }}
-  h1 {{ margin: 0 0 8px; font-size: 30px; font-weight: 600; letter-spacing: -0.025em; }}
-  p {{ margin: 0 0 24px; color: {secondary_fg}; font-size: 14px; line-height: 1.5; }}
-  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(156px, 1fr)); gap: 14px; margin-bottom: 20px; }}
-  a.card {{
-    display: block; padding: 16px 18px; border-radius: 16px; text-decoration: none; color: {primary_fg};
+  .sec-title {{ font-size: 20px; font-weight: 700; letter-spacing: -0.02em; margin: 0; }}
+  .link-btn {{
+    background: none; border: none; padding: 0; cursor: pointer;
+    color: #007aff; font-size: 13px; font-weight: 500; font-family: inherit;
+  }}
+  .link-btn:hover {{ text-decoration: underline; }}
+  .private-banner {{
+    padding: 18px 22px; border-radius: 16px; margin-bottom: 30px;
+    background: {card_bg}; border: 1px solid {card_border}; box-shadow: {card_shadow};
+  }}
+  .pb-title {{ font-size: 16px; font-weight: 600; margin-bottom: 4px; }}
+  .pb-sub {{ font-size: 13px; color: {secondary_fg}; line-height: 1.45; }}
+  .fav-grid {{
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    gap: 18px 16px;
+  }}
+  a.fav-item {{
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    text-decoration: none; color: {primary_fg};
+  }}
+  .squircle {{
+    width: 62px; height: 62px; border-radius: 15px;
+    display: flex; align-items: center; justify-content: center;
+    color: #ffffff; font-size: 24px; font-weight: 700; letter-spacing: -0.03em;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14);
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+  }}
+  a.fav-item:hover .squircle {{ transform: translateY(-2px) scale(1.03); box-shadow: 0 10px 22px rgba(0,0,0,0.18); }}
+  .fav-label {{
+    font-size: 12px; font-weight: 500; text-align: center;
+    max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }}
+  .privacy-card {{
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 16px 20px; border-radius: 16px;
+    background: {card_bg}; border: 1px solid {card_border}; box-shadow: {card_shadow};
+    backdrop-filter: blur(20px);
+  }}
+  .privacy-left {{ display: flex; align-items: center; gap: 14px; }}
+  .shield-badge {{
+    width: 40px; height: 40px; border-radius: 11px; flex: 0 0 auto;
+    background: linear-gradient(145deg, #34c759, #24a148);
+    display: flex; align-items: center; justify-content: center; color: #ffffff;
+    box-shadow: 0 4px 12px rgba(52, 199, 89, 0.30);
+  }}
+  .privacy-count {{ font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }}
+  .privacy-desc {{ font-size: 13px; color: {secondary_fg}; margin-top: 2px; }}
+  .privacy-more {{
+    display: none; margin-top: 10px; padding: 12px 16px; border-radius: 12px;
+    background: {card_bg}; border: 1px solid {card_border}; font-size: 12.5px; color: {secondary_fg};
+  }}
+  .privacy-more.open {{ display: block; }}
+  .pill-list {{ display: flex; flex-wrap: wrap; gap: 10px; }}
+  a.closed-pill {{
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 14px; border-radius: 999px; text-decoration: none;
+    background: {pill_bg}; border: 1px solid {card_border}; color: {primary_fg};
+    font-size: 13px; font-weight: 500; box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+    transition: background 0.14s ease, transform 0.14s ease;
+  }}
+  a.closed-pill:hover {{ background: {pill_hover}; transform: translateY(-1px); }}
+  .pill-dot {{ width: 8px; height: 8px; border-radius: 50%; background: #007aff; }}
+  .info-card {{
+    padding: 14px 18px; border-radius: 14px;
     background: {card_bg}; border: 1px solid {card_border};
-    box-shadow: {card_shadow};
-    backdrop-filter: blur(24px);
-    transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+    font-size: 13px; color: {secondary_fg};
   }}
-  a.card:hover {{
-    background: {card_hover_bg}; border-color: {card_hover_border};
-    transform: translateY(-2px);
+  .edit-btn {{
+    position: fixed; right: 24px; bottom: 22px; z-index: 20;
+    padding: 8px 18px; border-radius: 999px; cursor: pointer;
+    background: {pill_bg}; border: 1px solid {card_border}; color: {primary_fg};
+    font-size: 13px; font-weight: 600; font-family: inherit;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12); backdrop-filter: blur(20px);
   }}
-  .title {{ font-size: 14px; font-weight: 600; margin-bottom: 4px; }}
-  .sub {{ font-size: 12px; color: {secondary_fg}; }}
-  .privacy {{
-    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
-    padding: 13px 18px; border-radius: 16px; background: {card_bg};
-    border: 1px solid {card_border}; backdrop-filter: blur(24px); font-size: 13px;
+  .edit-btn:hover {{ background: {pill_hover}; }}
+  .edit-popover {{
+    display: none; position: fixed; right: 24px; bottom: 66px; z-index: 30;
+    width: 288px; padding: 16px; border-radius: 16px;
+    background: {popover_bg}; border: 1px solid {card_border};
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24); backdrop-filter: blur(28px);
   }}
-  .privacy-label {{ display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }}
-  .shield {{ width: 16px; height: 16px; color: {shield_color}; flex: 0 0 auto; }}
+  .edit-popover.open {{ display: block; }}
+  .pop-title {{ font-size: 12px; font-weight: 600; color: {secondary_fg}; margin: 0 0 10px; }}
+  .chk-row {{
+    display: flex; align-items: center; gap: 10px; padding: 6px 0;
+    font-size: 13px; cursor: pointer; user-select: none;
+  }}
+  .chk-row input {{ accent-color: #007aff; width: 15px; height: 15px; cursor: pointer; }}
+  .pop-divider {{ height: 1px; background: {divider_col}; margin: 10px 0 12px; }}
+  .bg-swatches {{ display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 8px; }}
+  .swatch {{
+    width: 34px; height: 34px; border-radius: 8px; cursor: pointer;
+    border: 2px solid transparent; padding: 0;
+  }}
+  .swatch.active {{ border-color: #007aff; }}
 </style>
 </head>
 <body>
-  <div class="shell">
-    <h1>{title}</h1>
-    <p>{subtitle}</p>
-    {fav_block}
-    {privacy_block}
+  <div class="container">
+    {private_banner}
+    <section id="sec-favorites" class="section{fav_hidden}">
+      <div class="sec-head"><h2 class="sec-title">Favorites</h2></div>
+      <div class="fav-grid">
+        <a class="fav-item" href="https://www.youtube.com">
+          <div class="squircle" style="background:linear-gradient(145deg,#ff2d20,#cc0000)">&#9654;</div>
+          <span class="fav-label">YouTube</span>
+        </a>
+        <a class="fav-item" href="https://duckduckgo.com">
+          <div class="squircle" style="background:linear-gradient(145deg,#ff6a3d,#de5833)">D</div>
+          <span class="fav-label">DuckDuckGo</span>
+        </a>
+        <a class="fav-item" href="https://github.com">
+          <div class="squircle" style="background:linear-gradient(145deg,#3b4048,#1b1f23)">GH</div>
+          <span class="fav-label">GitHub</span>
+        </a>
+        <a class="fav-item" href="https://en.wikipedia.org">
+          <div class="squircle" style="background:linear-gradient(145deg,#636366,#3a3a3c)">W</div>
+          <span class="fav-label">Wikipedia</span>
+        </a>
+        <a class="fav-item" href="https://www.apple.com">
+          <div class="squircle" style="background:linear-gradient(145deg,#007aff,#0051d5)">A</div>
+          <span class="fav-label">Apple</span>
+        </a>
+        <a class="fav-item" href="chrome://gpu">
+          <div class="squircle" style="background:linear-gradient(145deg,#34c759,#1f9d45)">GPU</div>
+          <span class="fav-label">GPU Status</span>
+        </a>
+      </div>
+    </section>
+
+    <section id="sec-privacy" class="section{priv_hidden}">
+      <div class="sec-head"><h2 class="sec-title">Privacy Report</h2></div>
+      <div class="privacy-card">
+        <div class="privacy-left">
+          <div class="shield-badge">
+            <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M8 1.5L13.5 3.7V7.9C13.5 11.3 11.1 13.7 8 14.7C4.9 13.7 2.5 11.3 2.5 7.9V3.7L8 1.5ZM8 3.0V13.2C10.4 12.3 12.1 10.4 12.1 7.9V4.6L8 3.0Z"/>
+            </svg>
+          </div>
+          <div>
+            <div class="privacy-count">{blocked_total}</div>
+            <div class="privacy-desc">Trackers prevented from profiling you by EasyList &amp; EasyPrivacy.</div>
+          </div>
+        </div>
+        <button id="privacy-more-btn" class="link-btn" type="button">Show More</button>
+      </div>
+      <div id="privacy-more-panel" class="privacy-more">
+        Intelligent Tracking Prevention, HTTPS-Only upgrades, and local-only EasyList/EasyPrivacy filtering are active in Chronos Navi. Zero telemetry is sent to external servers.
+      </div>
+    </section>
+
+    <section id="sec-suggestions" class="section hidden">
+      <div class="sec-head"><h2 class="sec-title">Suggestions</h2></div>
+      <div class="info-card">Frequently visited sites and smart suggestions appear here as you browse.</div>
+    </section>
+
+    <section id="sec-reading" class="section hidden">
+      <div class="sec-head"><h2 class="sec-title">Reading List</h2></div>
+      <div class="info-card">Save articles from the sidebar to read them later offline in Reader View.</div>
+    </section>
+
+    <section id="sec-closed" class="section">
+      <div class="sec-head">
+        <h2 class="sec-title">Recently Closed Tabs</h2>
+        <button id="clear-closed-btn" class="link-btn" type="button">Clear All</button>
+      </div>
+      <div id="closed-list" class="pill-list">
+        <a class="closed-pill" href="https://duckduckgo.com"><span class="pill-dot"></span>DuckDuckGo Search</a>
+        <a class="closed-pill" href="https://github.com"><span class="pill-dot"></span>GitHub</a>
+        <a class="closed-pill" href="https://www.youtube.com"><span class="pill-dot"></span>YouTube</a>
+      </div>
+    </section>
   </div>
+
+  <button id="edit-btn" class="edit-btn" type="button">Edit</button>
+  <div id="edit-popover" class="edit-popover" role="dialog" aria-label="Customize Start Page">
+    <div class="pop-title">Drag to Reorder</div>
+    <label class="chk-row"><input type="checkbox" data-target="sec-favorites" {fav_checked} />Favorites</label>
+    <label class="chk-row"><input type="checkbox" data-target="sec-suggestions" />Suggestions</label>
+    <label class="chk-row"><input type="checkbox" data-target="sec-privacy" {priv_checked} />Privacy Report</label>
+    <label class="chk-row"><input type="checkbox" data-target="sec-reading" />Reading List</label>
+    <label class="chk-row"><input type="checkbox" data-target="sec-closed" checked />Recently Closed Tabs</label>
+    <div class="pop-divider"></div>
+    <div class="pop-title">Background Image</div>
+    <div class="bg-swatches">
+      <button class="swatch active" type="button" data-bg="" style="background:{page_bg}" title="Default"></button>
+      <button class="swatch" type="button" data-bg="linear-gradient(145deg,#dbeafe,#ede9fe,#fce7f3)" style="background:linear-gradient(145deg,#dbeafe,#ede9fe,#fce7f3)" title="Sequoia Mist"></button>
+      <button class="swatch" type="button" data-bg="linear-gradient(145deg,#ffedd5,#fed7aa,#fecaca)" style="background:linear-gradient(145deg,#ffedd5,#fed7aa,#fecaca)" title="Golden Gate"></button>
+      <button class="swatch" type="button" data-bg="linear-gradient(145deg,#cffafe,#bfdbfe,#c7d2fe)" style="background:linear-gradient(145deg,#cffafe,#bfdbfe,#c7d2fe)" title="Ocean Glass"></button>
+      <button class="swatch" type="button" data-bg="linear-gradient(145deg,#1e293b,#0f172a)" style="background:linear-gradient(145deg,#1e293b,#0f172a)" title="Midnight Slate"></button>
+      <button class="swatch" type="button" data-bg="linear-gradient(145deg,#3b0764,#1e1b4b,#0f172a)" style="background:linear-gradient(145deg,#3b0764,#1e1b4b,#0f172a)" title="Tahoe Dusk"></button>
+    </div>
+  </div>
+
+  <script>
+    (function() {{
+      const editBtn = document.getElementById('edit-btn');
+      const pop = document.getElementById('edit-popover');
+      editBtn.addEventListener('click', function(e) {{
+        e.stopPropagation();
+        pop.classList.toggle('open');
+      }});
+      document.addEventListener('click', function(e) {{
+        if (!pop.contains(e.target) && e.target !== editBtn) pop.classList.remove('open');
+      }});
+      document.querySelectorAll('.chk-row input').forEach(function(cb) {{
+        cb.addEventListener('change', function() {{
+          const sec = document.getElementById(cb.dataset.target);
+          if (sec) sec.classList.toggle('hidden', !cb.checked);
+        }});
+      }});
+      const moreBtn = document.getElementById('privacy-more-btn');
+      const morePanel = document.getElementById('privacy-more-panel');
+      moreBtn.addEventListener('click', function() {{
+        const open = morePanel.classList.toggle('open');
+        moreBtn.textContent = open ? 'Show Less' : 'Show More';
+      }});
+      document.getElementById('clear-closed-btn').addEventListener('click', function() {{
+        const list = document.getElementById('closed-list');
+        list.innerHTML = '<div class="info-card">No recently closed tabs.</div>';
+      }});
+      document.querySelectorAll('.swatch').forEach(function(sw) {{
+        sw.addEventListener('click', function() {{
+          document.querySelectorAll('.swatch').forEach(function(x) {{ x.classList.remove('active'); }});
+          sw.classList.add('active');
+          document.body.style.background = sw.dataset.bg || '';
+        }});
+      }});
+    }})();
+  </script>
 </body>
 </html>"##
     );

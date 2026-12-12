@@ -239,37 +239,58 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let mut left_items: Vec<View> = Vec::new();
     left_items.push(brand_badge(model.is_private, light));
     if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
-        left_items.push(accent_path_button(
-            ICON_SIDEBAR,
-            TOOLBAR_BTN_W,
-            TOOLBAR_BTN_H,
-            true,
+        left_items.push(floating_glass_pill(
+            accent_path_button(
+                ICON_SIDEBAR,
+                34.0,
+                TOOLBAR_BTN_H,
+                true,
+                model.sidebar_visible,
+                callbacks.on_sidebar,
+            ),
+            light,
             model.sidebar_visible,
-            callbacks.on_sidebar,
         ));
     }
-    left_items.push(pulsed_path_button(
-        ICON_BACK,
-        TOOLBAR_BTN_W,
-        TOOLBAR_BTN_H,
-        model.can_go_back,
-        back_pulse,
-        callbacks.on_back,
-    ));
-    left_items.push(pulsed_path_button(
-        ICON_FORWARD,
-        TOOLBAR_BTN_W,
-        TOOLBAR_BTN_H,
-        model.can_go_forward,
-        fwd_pulse,
-        callbacks.on_forward,
-    ));
+    let nav_pill = floating_glass_pill(
+        StackPanel::new()
+            .orientation(Orientation::Horizontal)
+            .spacing(0.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                pulsed_path_button(
+                    ICON_BACK,
+                    34.0,
+                    TOOLBAR_BTN_H,
+                    model.can_go_back,
+                    back_pulse,
+                    callbacks.on_back,
+                ),
+                pill_divider(light),
+                pulsed_path_button(
+                    ICON_FORWARD,
+                    34.0,
+                    TOOLBAR_BTN_H,
+                    model.can_go_forward,
+                    fwd_pulse,
+                    callbacks.on_forward,
+                ),
+            ))
+            .into(),
+        light,
+        false,
+    );
+    left_items.push(nav_pill);
     if model.toolbar.is_visible(ToolbarItemId::PrivacyShield) {
-        left_items.push(privacy_shield_button(
-            model.blocked_site_count,
-            model.active_popover == PopoverKind::PrivacyReport,
+        left_items.push(floating_glass_pill(
+            privacy_shield_button(
+                model.blocked_site_count,
+                model.active_popover == PopoverKind::PrivacyReport,
+                light,
+                callbacks.on_privacy_shield,
+            ),
             light,
-            callbacks.on_privacy_shield,
+            model.active_popover == PopoverKind::PrivacyReport,
         ));
     }
 
@@ -280,7 +301,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .collect();
     let left_controls = StackPanel::new()
         .orientation(Orientation::Horizontal)
-        .spacing(2.0)
+        .spacing(6.0)
         .margin(Thickness::new(10.0, 0.0, 4.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .grid_column(0)
@@ -302,7 +323,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         let strip = build_compact_strip(
             address_pill,
             callbacks.compact_tabs,
-            callbacks.on_new_tab,
+            callbacks.on_new_tab.clone(),
             model.show_color_in_compact_tab_bar,
             model.always_show_website_titles,
             light,
@@ -342,73 +363,120 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             callbacks.on_downloads,
         ));
     }
-    if model.toolbar.is_visible(ToolbarItemId::Share) {
-        right_items.push(accent_path_button(
-            ICON_SHARE,
-            TOOLBAR_BTN_W,
-            TOOLBAR_BTN_H,
-            true,
-            model.active_popover == PopoverKind::ShareHandoff,
-            callbacks.on_share,
-        ));
-    }
     if model.toolbar.is_visible(ToolbarItemId::SplitView) {
-        right_items.push(accent_path_button(
-            ICON_SPLIT_VIEW,
-            TOOLBAR_BTN_W,
-            TOOLBAR_BTN_H,
-            true,
+        right_items.push(floating_glass_pill(
+            accent_path_button(
+                ICON_SPLIT_VIEW,
+                34.0,
+                TOOLBAR_BTN_H,
+                true,
+                model.split_active,
+                callbacks.on_split_view,
+            ),
+            light,
             model.split_active,
-            callbacks.on_split_view,
-        ));
-    }
-    if model.toolbar.is_visible(ToolbarItemId::TabOverview) {
-        right_items.push(accent_path_button(
-            ICON_TAB_OVERVIEW,
-            TOOLBAR_BTN_W,
-            TOOLBAR_BTN_H,
-            true,
-            model.active_popover == PopoverKind::TabOverview,
-            callbacks.on_tab_overview,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::ReaderMode) {
-        right_items.push(accent_path_button(
-            ICON_READER,
-            TOOLBAR_BTN_W,
-            TOOLBAR_BTN_H,
-            true,
+        right_items.push(floating_glass_pill(
+            accent_path_button(
+                ICON_READER,
+                34.0,
+                TOOLBAR_BTN_H,
+                true,
+                model.reader_active,
+                callbacks.on_reader_mode,
+            ),
+            light,
             model.reader_active,
-            callbacks.on_reader_mode,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::Pip) {
-        right_items.push(accent_path_button(
-            ICON_PIP,
-            TOOLBAR_BTN_W,
-            TOOLBAR_BTN_H,
-            true,
+        right_items.push(floating_glass_pill(
+            accent_path_button(
+                ICON_PIP,
+                34.0,
+                TOOLBAR_BTN_H,
+                true,
+                model.pip_active,
+                callbacks.on_pip,
+            ),
+            light,
             model.pip_active,
-            callbacks.on_pip,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::PasswordVault) {
-        right_items.push(accent_path_button(
-            ICON_KEY,
-            TOOLBAR_BTN_W,
-            TOOLBAR_BTN_H,
-            true,
-            model.vault_unlocked || model.active_popover == PopoverKind::VaultQuick,
-            callbacks.on_vault,
+        let vault_on = model.vault_unlocked || model.active_popover == PopoverKind::VaultQuick;
+        right_items.push(floating_glass_pill(
+            accent_path_button(
+                ICON_KEY,
+                34.0,
+                TOOLBAR_BTN_H,
+                true,
+                vault_on,
+                callbacks.on_vault,
+            ),
+            light,
+            vault_on,
         ));
     }
-    right_items.push(accent_path_button(
-        ICON_MORE,
-        TOOLBAR_BTN_W,
-        TOOLBAR_BTN_H,
-        true,
+
+    // Grouped Safari Liquid Glass Right Pill: Share | + (New Tab) | Tab Overview
+    let mut grouped_right: Vec<(Key, View)> = Vec::new();
+    if model.toolbar.is_visible(ToolbarItemId::Share) {
+        grouped_right.push((
+            Key::from("grp-share"),
+            accent_path_button(
+                ICON_SHARE,
+                34.0,
+                TOOLBAR_BTN_H,
+                true,
+                model.active_popover == PopoverKind::ShareHandoff,
+                callbacks.on_share,
+            ),
+        ));
+        grouped_right.push((Key::from("grp-div-1"), pill_divider(light)));
+    }
+    grouped_right.push((
+        Key::from("grp-new-tab"),
+        path_button(ICON_PLUS, 34.0, TOOLBAR_BTN_H, true, callbacks.on_new_tab),
+    ));
+    if model.toolbar.is_visible(ToolbarItemId::TabOverview) {
+        grouped_right.push((Key::from("grp-div-2"), pill_divider(light)));
+        grouped_right.push((
+            Key::from("grp-overview"),
+            accent_path_button(
+                ICON_TAB_OVERVIEW,
+                34.0,
+                TOOLBAR_BTN_H,
+                true,
+                model.active_popover == PopoverKind::TabOverview,
+                callbacks.on_tab_overview,
+            ),
+        ));
+    }
+    right_items.push(floating_glass_pill(
+        StackPanel::new()
+            .orientation(Orientation::Horizontal)
+            .spacing(0.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .keyed_children(grouped_right)
+            .into(),
+        light,
+        false,
+    ));
+
+    right_items.push(floating_glass_pill(
+        accent_path_button(
+            ICON_MORE,
+            34.0,
+            TOOLBAR_BTN_H,
+            true,
+            model.active_popover == PopoverKind::ActionsAndCustomize,
+            callbacks.on_menu,
+        ),
+        light,
         model.active_popover == PopoverKind::ActionsAndCustomize,
-        callbacks.on_menu,
     ));
 
     let divider_color = if light {
@@ -629,21 +697,25 @@ fn build_address_pill(
     } else {
         Color::argb(0x22, 0xFF, 0xFF, 0xFF)
     };
-    let pill_border = if model.is_private {
-        Color::argb(0x66, 0xA8, 0x82, 0xFF)
+    let is_focused =
+        model.address_editing || model.active_popover == PopoverKind::SearchSuggestions;
+    let (pill_border, border_w) = if is_focused {
+        (Color::rgb(0x00, 0x7A, 0xFF), 1.6)
+    } else if model.is_private {
+        (Color::argb(0x66, 0xA8, 0x82, 0xFF), 1.0)
     } else if light {
-        Color::rgb(0xD2, 0xD2, 0xD7)
+        (Color::argb(0xCC, 0xD2, 0xD2, 0xD7), 1.0)
     } else {
-        Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
+        (Color::argb(0x32, 0xFF, 0xFF, 0xFF), 1.0)
     };
 
     Border::new()
         .height(32.0)
-        .corner_radius(CornerRadius::uniform(10.0))
+        .corner_radius(CornerRadius::uniform(16.0))
         .background(Brush::from(pill_bg))
-        .border_thickness(Thickness::uniform(1.0))
+        .border_thickness(Thickness::uniform(border_w))
         .border_brush(Brush::from(pill_border))
-        .padding(Thickness::new(4.0, 0.0, 2.0, 0.0))
+        .padding(Thickness::new(8.0, 0.0, 4.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .content(address_grid)
         .into()
@@ -1108,5 +1180,49 @@ fn downloads_progress_button(
         .margin(Thickness::new(0.0, 0.0, 0.0, bounce_pad))
         .vertical_alignment(VerticalAlignment::Center)
         .content(compact_button(TOOLBAR_BTN_W, TOOLBAR_BTN_H, true, on_click).content(inner))
+        .into()
+}
+
+fn floating_glass_pill(content: View, light: bool, active: bool) -> View {
+    let bg = if active {
+        if light {
+            Color::argb(0x24, 0x00, 0x7A, 0xFF)
+        } else {
+            Color::argb(0x36, 0x0A, 0x84, 0xFF)
+        }
+    } else if light {
+        Color::argb(0xF2, 0xFF, 0xFF, 0xFF)
+    } else {
+        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+    };
+    let border = if active {
+        Color::argb(0x88, 0x00, 0x7A, 0xFF)
+    } else if light {
+        Color::argb(0xCC, 0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+    };
+    Border::new()
+        .height(TOOLBAR_BTN_H)
+        .corner_radius(CornerRadius::uniform(15.0))
+        .background(Brush::from(bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(border))
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(content)
+        .into()
+}
+
+fn pill_divider(light: bool) -> View {
+    let color = if light {
+        Color::argb(0x99, 0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x28, 0xFF, 0xFF, 0xFF)
+    };
+    Border::new()
+        .width(1.0)
+        .height(14.0)
+        .background(Brush::from(color))
+        .vertical_alignment(VerticalAlignment::Center)
         .into()
 }
