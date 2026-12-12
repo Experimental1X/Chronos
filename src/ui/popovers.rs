@@ -782,7 +782,12 @@ pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
 pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
     let pal = PopoverPalette::for_theme(model.is_light);
     let anim = model.anim_progress.clamp(0.0, 1.0);
-    let _ = (model.total_tabs, model.split_active, model.on_toggle_split_view, model.on_close);
+    let _ = (
+        model.total_tabs,
+        model.split_active,
+        model.on_toggle_split_view,
+        model.on_close,
+    );
 
     let search_bg = if model.is_light {
         Color::rgb(0xFF, 0xFF, 0xFF)

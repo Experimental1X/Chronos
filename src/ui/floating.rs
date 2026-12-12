@@ -924,10 +924,7 @@ impl Component for FloatingSuggestionsWindow {
     }
 }
 
-fn schedule_suggestions_poll(
-    context: &ComponentContext<FloatingSuggestionsWindow>,
-    delay_ms: u64,
-) {
+fn schedule_suggestions_poll(context: &ComponentContext<FloatingSuggestionsWindow>, delay_ms: u64) {
     let _task = context.spawn_background(move |token| {
         if !token.is_cancelled() {
             std::thread::sleep(Duration::from_millis(delay_ms));
