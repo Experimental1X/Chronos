@@ -134,6 +134,7 @@ pub enum FloatingCommand {
     DownloadReveal(String),
     DownloadClearCompleted,
     ActivateSuggestion(SuggestionTarget),
+    RefocusAddressBar,
     Toolbar(FloatingToolbarAction),
     DismissOverlay,
 }
@@ -248,8 +249,7 @@ struct ViewportTransitionState {
 }
 
 fn safari_ease_out(t: f64) -> f64 {
-    let x = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - x).powf(3.2)
+    platform::composition::apple_cubic_bezier(t)
 }
 
 /// Root WinUI component driving one Chronos Navi browser window.
@@ -277,6 +277,8 @@ pub struct ChronosNaviApp {
     floating_tx: Sender<FloatingCommand>,
     floating_rx: Arc<Mutex<Receiver<FloatingCommand>>>,
     sidebar_anim: f64,
+    sidebar_anim_from: f64,
+    sidebar_anim_started: Option<Instant>,
     popover_anim: f64,
     download_bounce: f64,
     popover_anim_started: Option<Instant>,
@@ -442,9 +444,23 @@ impl ChronosNaviApp {
 
     fn set_sidebar_visible(&mut self, visible: bool, context: &ComponentContext<Self>) {
         if self.sidebar_visible != visible {
+            let active_id = self.tabs.active_tab_id();
+            let snap = self.capture_transition_snapshot(active_id);
+            self.sidebar_anim_from = self.sidebar_anim;
+            self.sidebar_anim_started = Some(Instant::now());
             self.sidebar_visible = visible;
-            self.ensure_animation_loop(context);
-            self.sync_viewports(context);
+            if snap.is_some() {
+                self.start_viewport_transition(
+                    ui::popovers::ViewportTransitionKind::SidebarSlide,
+                    200,
+                    snap,
+                    true,
+                    context,
+                );
+            } else {
+                self.ensure_animation_loop(context);
+                self.sync_viewports(context);
+            }
         }
     }
 
@@ -454,6 +470,9 @@ impl ChronosNaviApp {
             self.tab_overview_search.clear();
             // Auto-collapse sidebar so Tab Overview spans the full window cleanly.
             self.sidebar_visible = false;
+            self.sidebar_anim = 0.0;
+            self.sidebar_anim_from = 0.0;
+            self.sidebar_anim_started = None;
         }
         let changed = self.active_popover != next;
         self.active_popover = next;
@@ -1546,6 +1565,9 @@ impl ChronosNaviApp {
                     FloatingSuggestionsAction::Activate(target) => {
                         FloatingCommand::ActivateSuggestion(target)
                     }
+                    FloatingSuggestionsAction::RefocusAddressBar => {
+                        FloatingCommand::RefocusAddressBar
+                    }
                     FloatingSuggestionsAction::Dismiss => FloatingCommand::DismissOverlay,
                 };
                 if let Ok(guard) = tx.lock() {
@@ -1887,6 +1909,12 @@ impl Component for ChronosNaviApp {
             } else {
                 0.0
             },
+            sidebar_anim_from: if cfg.tab_bar_mode == TabBarMode::Vertical {
+                1.0
+            } else {
+                0.0
+            },
+            sidebar_anim_started: None,
             popover_anim: 1.0,
             download_bounce: 0.0,
             popover_anim_started: None,
@@ -2711,10 +2739,18 @@ impl Component for ChronosNaviApp {
 
                 let target_sidebar = if self.sidebar_visible { 1.0 } else { 0.0 };
                 let prev_sidebar = self.sidebar_anim;
-                // Smooth ~200ms ease-out slide without per-frame CEF resizing
-                let sb_step = 1.0 - (-dt * 16.5).exp();
-                self.sidebar_anim += (target_sidebar - self.sidebar_anim) * sb_step;
-                if (self.sidebar_anim - target_sidebar).abs() <= 0.01 {
+                // Smooth 200ms Apple cubic-bezier (0.22, 1.0, 0.36, 1.0) without per-frame CEF resizing
+                if let Some(started) = self.sidebar_anim_started {
+                    let t = (started.elapsed().as_secs_f64() / 0.20).clamp(0.0, 1.0);
+                    let eased = safari_ease_out(t);
+                    self.sidebar_anim =
+                        self.sidebar_anim_from + (target_sidebar - self.sidebar_anim_from) * eased;
+                    if t >= 1.0 {
+                        self.sidebar_anim = target_sidebar;
+                        self.sidebar_anim_from = target_sidebar;
+                        self.sidebar_anim_started = None;
+                    }
+                } else {
                     self.sidebar_anim = target_sidebar;
                 }
 
@@ -2811,6 +2847,9 @@ impl Component for ChronosNaviApp {
                     }
                     FloatingCommand::ActivateSuggestion(target) => {
                         self.update(Message::ActivateSuggestion(target), context);
+                    }
+                    FloatingCommand::RefocusAddressBar => {
+                        let _ = self.address_ref.request_focus();
                     }
                     FloatingCommand::Toolbar(act) => {
                         let msg = match act {

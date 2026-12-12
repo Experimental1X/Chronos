@@ -608,6 +608,7 @@ impl Default for FloatingSuggestionsState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FloatingSuggestionsAction {
     Activate(SuggestionTarget),
+    RefocusAddressBar,
     Dismiss,
 }
 
@@ -646,7 +647,7 @@ impl Component for FloatingSuggestionsWindow {
 
     fn create(input: &Self::Input, context: &ComponentContext<Self>) -> Self {
         let snapshot = input.state.lock().map(|g| g.clone()).unwrap_or_default();
-        schedule_suggestions_poll(context);
+        schedule_suggestions_poll(context, 8);
         Self {
             window_title: input.window_title.clone(),
             state: Arc::clone(&input.state),
@@ -881,6 +882,10 @@ impl Component for FloatingSuggestionsWindow {
                         !self.snapshot.is_light,
                     );
                     self.popup_hwnd = Some(win);
+                    if let Some(owner) = self.snapshot.owner_window {
+                        host::set_foreground_window(owner);
+                        (self.on_action)(FloatingSuggestionsAction::RefocusAddressBar);
+                    }
                 } else if let Some(win) = self.popup_hwnd {
                     if anchor_changed {
                         let a = self.snapshot.anchor;
@@ -891,35 +896,41 @@ impl Component for FloatingSuggestionsWindow {
                     if theme_changed {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
                     }
-                    if self.opened_at.elapsed() >= Duration::from_millis(220)
-                        && let Some(owner) = self.snapshot.owner_window
-                    {
-                        let owner_lost_focus =
-                            !host::is_window_foreground(owner) && !host::is_window_foreground(win);
-                        let clicked_outside = host::is_click_outside_popup_and_topbar(
-                            win,
-                            owner,
-                            self.snapshot.top_bar_px,
-                        );
-                        if owner_lost_focus || clicked_outside || host::is_escape_key_down() {
-                            self.closed = true;
-                            (self.on_action)(FloatingSuggestionsAction::Dismiss);
-                            let _ = context.window().request_close();
-                            return;
+                    if let Some(owner) = self.snapshot.owner_window {
+                        if host::is_window_foreground(win) {
+                            host::set_foreground_window(owner);
+                            (self.on_action)(FloatingSuggestionsAction::RefocusAddressBar);
+                        } else if self.opened_at.elapsed() >= Duration::from_millis(320) {
+                            let owner_lost_focus = !host::is_window_foreground(owner);
+                            let clicked_outside = host::is_click_outside_popup_and_topbar(
+                                win,
+                                owner,
+                                self.snapshot.top_bar_px,
+                            );
+                            if owner_lost_focus || clicked_outside || host::is_escape_key_down() {
+                                self.closed = true;
+                                (self.on_action)(FloatingSuggestionsAction::Dismiss);
+                                let _ = context.window().request_close();
+                                return;
+                            }
                         }
                     }
                 }
 
-                schedule_suggestions_poll(context);
+                let delay_ms = if self.popup_hwnd.is_none() { 8 } else { 40 };
+                schedule_suggestions_poll(context, delay_ms);
             }
         }
     }
 }
 
-fn schedule_suggestions_poll(context: &ComponentContext<FloatingSuggestionsWindow>) {
+fn schedule_suggestions_poll(
+    context: &ComponentContext<FloatingSuggestionsWindow>,
+    delay_ms: u64,
+) {
     let _task = context.spawn_background(move |token| {
         if !token.is_cancelled() {
-            std::thread::sleep(Duration::from_millis(40));
+            std::thread::sleep(Duration::from_millis(delay_ms));
         }
         FloatingSuggestionsMsg::Poll
     });
@@ -1105,7 +1116,7 @@ impl Component for FloatingToolbarPopoverWindow {
 
     fn create(input: &Self::Input, context: &ComponentContext<Self>) -> Self {
         let snapshot = input.state.lock().map(|g| g.clone()).unwrap_or_default();
-        schedule_toolbar_popover_poll(context);
+        schedule_toolbar_popover_poll(context, 16);
         Self {
             window_title: input.window_title.clone(),
             state: Arc::clone(&input.state),
@@ -1427,11 +1438,18 @@ impl Component for FloatingToolbarPopoverWindow {
             }),
         };
 
+        let fade = crate::platform::composition::apple_cubic_bezier(
+            self.opened_at.elapsed().as_secs_f64() / 0.18,
+        );
         let body_slot = Border::new().grid_row(1).content(body_view);
 
-        Grid::new()
-            .rows([GridLength::Auto, GridLength::Star(1.0)])
-            .children((caret, body_slot))
+        Border::new()
+            .opacity(fade)
+            .content(
+                Grid::new()
+                    .rows([GridLength::Auto, GridLength::Star(1.0)])
+                    .children((caret, body_slot)),
+            )
             .into()
     }
 
@@ -1527,16 +1545,24 @@ impl Component for FloatingToolbarPopoverWindow {
                     }
                 }
 
-                schedule_toolbar_popover_poll(context);
+                let delay_ms = if self.opened_at.elapsed() < Duration::from_millis(210) {
+                    16
+                } else {
+                    40
+                };
+                schedule_toolbar_popover_poll(context, delay_ms);
             }
         }
     }
 }
 
-fn schedule_toolbar_popover_poll(context: &ComponentContext<FloatingToolbarPopoverWindow>) {
+fn schedule_toolbar_popover_poll(
+    context: &ComponentContext<FloatingToolbarPopoverWindow>,
+    delay_ms: u64,
+) {
     let _task = context.spawn_background(move |token| {
         if !token.is_cancelled() {
-            std::thread::sleep(Duration::from_millis(40));
+            std::thread::sleep(Duration::from_millis(delay_ms));
         }
         FloatingToolbarPopoverMsg::Poll
     });

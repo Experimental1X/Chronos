@@ -17,8 +17,10 @@ const ICON_SMALL_CLOSE: &str = "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,
 const ICON_GLOBE: &str = "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
 const ICON_BOOKMARK: &str = "M 4,2.2 H 12 A 1,1 0 0 1 13,3.2 V 14 L 8,11.2 L 3,14 V 3.2 A 1,1 0 0 1 4,2.2 Z M 4.4,3.6 V 11.6 L 8,9.6 L 11.6,11.6 V 3.6 Z";
 const ICON_HISTORY: &str = "M 8,2.2 A 5.8,5.8 0 1 0 13.8,8 A 5.8,5.8 0 0 0 8,2.2 Z M 8,3.6 A 4.4,4.4 0 1 1 3.6,8 A 4.4,4.4 0 0 1 8,3.6 Z M 7.3,4.8 H 8.7 V 7.8 L 10.8,9.1 L 10.1,10.2 L 7.3,8.5 Z";
-const ICON_SIDEBAR_TOGGLE: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.7 A 0.5,0.5 0 0 0 2.7,4.2 V 11.8 A 0.5,0.5 0 0 0 3.2,12.3 H 5.2 V 3.7 Z M 6.5,3.7 V 12.3 H 12.8 A 0.5,0.5 0 0 0 13.3,11.8 V 4.2 A 0.5,0.5 0 0 0 12.8,3.7 Z";
-const ICON_TAB_GROUP: &str = "M 2.5,3.5 H 7.0 L 8.2,4.8 H 13.5 A 1,1 0 0 1 14.5,5.8 V 12.2 A 1,1 0 0 1 13.5,13.2 H 2.5 A 1,1 0 0 1 1.5,12.2 V 4.5 A 1,1 0 0 1 2.5,3.5 Z M 2.8,5.8 V 11.9 H 13.2 V 6.1 H 7.6 L 6.5,4.8 H 2.8 Z";
+// Safari Golden Gate `sidebar.left`: rounded rectangle with left pane containing 3 tiny horizontal lines.
+const ICON_SIDEBAR_TOGGLE: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.6 A 0.6,0.6 0 0 0 2.6,4.2 V 11.8 A 0.6,0.6 0 0 0 3.2,12.4 H 5.6 V 3.6 Z M 6.8,3.6 V 12.4 H 12.8 A 0.6,0.6 0 0 0 13.4,11.8 V 4.2 A 0.6,0.6 0 0 0 12.8,3.6 Z M 3.3,5.1 H 5.0 V 6.0 H 3.3 Z M 3.3,7.5 H 5.0 V 8.4 H 3.3 Z M 3.3,9.9 H 5.0 V 10.8 H 3.3 Z";
+// Safari Golden Gate `plus.square.on.square`: overlapping rounded squares with a `+` inside.
+const ICON_TAB_GROUP: &str = "M 3.2,1.6 H 9.2 A 1.6,1.6 0 0 1 10.8,3.2 V 4.4 H 9.5 V 3.2 A 0.3,0.3 0 0 0 9.2,2.9 H 3.2 A 0.3,0.3 0 0 0 2.9,3.2 V 9.2 A 0.3,0.3 0 0 0 3.2,9.5 H 4.4 V 10.8 H 3.2 A 1.6,1.6 0 0 1 1.6,9.2 V 3.2 A 1.6,1.6 0 0 1 3.2,1.6 Z M 6.8,5.2 H 12.8 A 1.6,1.6 0 0 1 14.4,6.8 V 12.8 A 1.6,1.6 0 0 1 12.8,14.4 H 6.8 A 1.6,1.6 0 0 1 5.2,12.8 V 6.8 A 1.6,1.6 0 0 1 6.8,5.2 Z M 6.8,6.5 A 0.3,0.3 0 0 0 6.5,6.8 V 12.8 A 0.3,0.3 0 0 0 6.8,13.1 H 12.8 A 0.3,0.3 0 0 0 13.1,12.8 V 6.8 A 0.3,0.3 0 0 0 12.8,6.5 Z M 9.25,7.6 H 10.35 V 9.25 H 12.0 V 10.35 H 10.35 V 12.0 H 9.25 V 10.35 H 7.6 V 9.25 H 9.25 Z";
 
 #[derive(Debug, Clone)]
 pub struct SidebarTabEntry {
@@ -409,11 +411,9 @@ pub fn build(model: SidebarModel) -> View {
         Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     };
 
-    let slide_offset = -(1.0 - anim) * SIDEBAR_WIDTH_DIPS;
     let sliding_panel = Border::new()
         .width(SIDEBAR_WIDTH_DIPS)
         .opacity(anim)
-        .margin(Thickness::new(slide_offset, 0.0, -slide_offset, 0.0))
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Stretch)
         .background(Brush::from(sidebar_bg))

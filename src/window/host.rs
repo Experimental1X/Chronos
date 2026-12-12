@@ -2206,6 +2206,11 @@ pub fn configure_floating_popup_window(
             );
             set_window_dark_titlebar(popup, dark);
 
+            if no_activate {
+                install_noactivate_subclass(hwnd);
+                ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
+            }
+
             let mut flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW;
             if no_activate {
                 flags |= SWP_NOACTIVATE;
@@ -2390,4 +2395,91 @@ pub fn is_escape_key_down() -> bool {
 #[cfg(not(windows))]
 pub fn is_escape_key_down() -> bool {
     false
+}
+
+#[cfg(target_os = "windows")]
+thread_local! {
+    static NOACTIVATE_SUBCLASSES: std::cell::RefCell<std::collections::HashMap<isize, isize>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+#[cfg(target_os = "windows")]
+fn install_noactivate_subclass(hwnd: *mut core::ffi::c_void) {
+    let key = hwnd as isize;
+    let already = NOACTIVATE_SUBCLASSES.with(|cell| cell.borrow().contains_key(&key));
+    if already {
+        return;
+    }
+    // SAFETY: subclassing a process-owned popup HWND on the WinUI thread.
+    let prev = unsafe {
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_WNDPROC,
+            noactivate_popup_wndproc as *const () as isize,
+        )
+    };
+    if prev != 0 {
+        NOACTIVATE_SUBCLASSES.with(|cell| {
+            cell.borrow_mut().insert(key, prev);
+        });
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn noactivate_popup_wndproc(
+    hwnd: *mut core::ffi::c_void,
+    msg: u32,
+    w_param: usize,
+    l_param: isize,
+) -> isize {
+    const WM_MOUSEACTIVATE: u32 = 0x0021;
+    const WM_NCACTIVATE: u32 = 0x0086;
+    const MA_NOACTIVATE: isize = 3;
+
+    let key = hwnd as isize;
+    let prev_proc = NOACTIVATE_SUBCLASSES.with(|cell| cell.borrow().get(&key).copied());
+    let Some(prev_proc) = prev_proc else {
+        return 0;
+    };
+
+    if msg == WM_MOUSEACTIVATE {
+        return MA_NOACTIVATE;
+    }
+    if msg == WM_NCACTIVATE && w_param != 0 {
+        return 0;
+    }
+    if msg == WM_NCDESTROY {
+        NOACTIVATE_SUBCLASSES.with(|cell| {
+            cell.borrow_mut().remove(&key);
+        });
+        // SAFETY: restoring original popup WNDPROC before final destruction.
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev_proc);
+        }
+    }
+
+    // SAFETY: forwarding all other messages to WinUI's popup WNDPROC.
+    unsafe { CallWindowProcW(prev_proc, hwnd, msg, w_param, l_param) }
+}
+
+/// Restores foreground focus to `window` without altering its geometry or z-order state.
+pub fn set_foreground_window(window: NativeWindow) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+        }
+        // SAFETY: valid top-level browser HWND owned by this process.
+        unsafe {
+            let _ = SetForegroundWindow(window.as_raw());
+        }
+    }
 }

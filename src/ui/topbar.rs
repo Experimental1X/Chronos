@@ -39,7 +39,7 @@ const SEPARATE_ADDRESS_PILL_W: f64 = 520.0;
 
 // Authentic macOS 27 Golden Gate Safari SF-Symbol 16x16 thin-stroke vector paths.
 // `sidebar.left`: rounded rect, divider at x=5.4, 2 horizontal bars in left pane.
-const ICON_SIDEBAR: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.7 A 0.5,0.5 0 0 0 2.7,4.2 V 11.8 A 0.5,0.5 0 0 0 3.2,12.3 H 5.2 V 3.7 Z M 6.5,3.7 V 12.3 H 12.8 A 0.5,0.5 0 0 0 13.3,11.8 V 4.2 A 0.5,0.5 0 0 0 12.8,3.7 Z M 3.3,5.4 H 4.6 V 6.4 H 3.3 Z M 3.3,7.6 H 4.6 V 8.6 H 3.3 Z";
+const ICON_SIDEBAR: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.6 A 0.6,0.6 0 0 0 2.6,4.2 V 11.8 A 0.6,0.6 0 0 0 3.2,12.4 H 5.6 V 3.6 Z M 6.8,3.6 V 12.4 H 12.8 A 0.6,0.6 0 0 0 13.4,11.8 V 4.2 A 0.6,0.6 0 0 0 12.8,3.6 Z M 3.3,5.1 H 5.0 V 6.0 H 3.3 Z M 3.3,7.5 H 5.0 V 8.4 H 3.3 Z M 3.3,9.9 H 5.0 V 10.8 H 3.3 Z";
 // `chevron.left` & `chevron.right`: crisp 1.4px thin chevrons.
 const ICON_BACK: &str = "M 10.3,2.9 L 5.2,8 L 10.3,13.1 L 9.3,14.1 L 3.2,8 L 9.3,1.9 Z";
 const ICON_FORWARD: &str = "M 5.7,2.9 L 10.8,8 L 5.7,13.1 L 6.7,14.1 L 12.8,8 L 6.7,1.9 Z";
@@ -171,8 +171,13 @@ pub fn compute_drag_layout(
     } else {
         0.0
     };
-    let brand_width = 10.0 + BRAND_BADGE_W + 4.0;
-    let left_btn_count = 2 + usize::from(toolbar.is_visible(ToolbarItemId::Sidebar));
+    let brand_width = if sidebar_open {
+        0.0
+    } else {
+        10.0 + BRAND_BADGE_W + 4.0
+    };
+    let left_btn_count =
+        2 + usize::from(!sidebar_open && toolbar.is_visible(ToolbarItemId::Sidebar));
     let shield_w = if toolbar.is_visible(ToolbarItemId::PrivacyShield) {
         64.0
     } else {
@@ -237,20 +242,22 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let fwd_pulse = if pulse_kind == 2 { pulse_amt } else { 0.0 };
 
     let mut left_items: Vec<View> = Vec::new();
-    left_items.push(brand_badge(model.is_private, light));
-    if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
-        left_items.push(floating_glass_pill(
-            accent_path_button(
-                ICON_SIDEBAR,
-                34.0,
-                TOOLBAR_BTN_H,
-                true,
-                model.sidebar_visible,
-                callbacks.on_sidebar,
-            ),
-            light,
-            model.sidebar_visible,
-        ));
+    if !model.sidebar_visible {
+        left_items.push(brand_badge(model.is_private, light));
+        if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
+            left_items.push(floating_glass_pill(
+                accent_path_button(
+                    ICON_SIDEBAR,
+                    38.0,
+                    TOOLBAR_BTN_H,
+                    true,
+                    false,
+                    callbacks.on_sidebar,
+                ),
+                light,
+                false,
+            ));
+        }
     }
     let nav_pill = floating_glass_pill(
         StackPanel::new()

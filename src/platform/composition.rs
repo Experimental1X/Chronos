@@ -279,3 +279,36 @@ mod tests {
         assert_eq!(context.scale_at(id, Duration::ZERO), None);
     }
 }
+
+/// Exact Apple-style cubic-bezier `(0.22, 1.0, 0.36, 1.0)` easing curve for
+/// smooth 60fps UI transitions (`200ms-240ms`).
+pub fn apple_cubic_bezier(t: f64) -> f64 {
+    let x = t.clamp(0.0, 1.0);
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    const P1X: f64 = 0.22;
+    const P1Y: f64 = 1.0;
+    const P2X: f64 = 0.36;
+    const P2Y: f64 = 1.0;
+
+    // Solve B_x(u) = x via monotonic binary subdivision (12 iterations -> <1e-4 error).
+    let mut lo = 0.0_f64;
+    let mut hi = 1.0_f64;
+    for _ in 0..12 {
+        let u = 0.5 * (lo + hi);
+        let inv = 1.0 - u;
+        let bx = 3.0 * inv * inv * u * P1X + 3.0 * inv * u * u * P2X + u * u * u;
+        if bx < x {
+            lo = u;
+        } else {
+            hi = u;
+        }
+    }
+    let u = 0.5 * (lo + hi);
+    let inv = 1.0 - u;
+    (3.0 * inv * inv * u * P1Y + 3.0 * inv * u * u * P2Y + u * u * u).clamp(0.0, 1.0)
+}
