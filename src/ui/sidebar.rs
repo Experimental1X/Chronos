@@ -280,7 +280,7 @@ pub fn build(model: SidebarModel) -> View {
     rows.push(section_header("Bookmarks & Reading List", secondary_fg));
     for fav in model.favorites {
         rows.push(sidebar_bookmark_button(
-            fav.title,
+            &fav.title,
             fav.favicon_path.as_deref(),
             primary_fg,
             fav.on_open,

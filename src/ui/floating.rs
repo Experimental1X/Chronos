@@ -1464,7 +1464,7 @@ impl Component for FloatingToolbarPopoverWindow {
                         v,
                     ))
                 }),
-                on_folder_changed: context.callback(|opt| {
+                on_folder_changed: context.callback(|opt: Option<usize>| {
                     FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::BookmarkFolderChanged(
                         opt.unwrap_or(0),
                     ))

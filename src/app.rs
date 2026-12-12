@@ -1161,7 +1161,7 @@ impl ChronosNaviApp {
                     tab.can_go_back = can_go_back;
                     tab.can_go_forward = can_go_forward;
                     if !is_loading {
-                        tab.load_progress = 1.0;
+                        tab.load_progress_milli = 1000;
                     }
                 }
                 if tab_id == self.tabs.active_tab_id() && !is_start {
@@ -1188,7 +1188,7 @@ impl ChronosNaviApp {
                     .tab_by_id(tab_id)
                     .is_some_and(|t| t.url == START_PAGE_TOKEN);
                 if let Some(tab) = self.tabs.tab_by_id_mut(tab_id) {
-                    tab.load_progress = progress;
+                    tab.load_progress_milli = progress_milli;
                 }
                 if tab_id == self.tabs.active_tab_id() && !is_start {
                     self.load_bar_progress = progress.max(0.06);
@@ -2747,7 +2747,7 @@ impl Component for ChronosNaviApp {
                         Some("Open a website first to add it to Reading List.".to_owned());
                 } else {
                     self.services
-                        .add_bookmark(&title, &url, BookmarkFolder::ReadingList);
+                        .add_bookmark(title, url.clone(), BookmarkFolder::ReadingList);
                     self.request_favicon(&url, context);
                     self.share_notice = Some("Added to Reading List.".to_owned());
                 }
@@ -2771,7 +2771,7 @@ impl Component for ChronosNaviApp {
                         self.bookmark_title_draft.trim().to_owned()
                     };
                     let folder = BookmarkFolder::from_index(self.bookmark_folder_index);
-                    self.services.add_bookmark(&title, &url, folder);
+                    self.services.add_bookmark(title, url.clone(), folder);
                     self.request_favicon(&url, context);
                 }
                 self.set_popover(PopoverKind::None, context);
