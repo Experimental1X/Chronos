@@ -18,6 +18,7 @@ const ICON_PLUS: &str =
 const ICON_SMALL_CLOSE: &str = "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z";
 const ICON_GLOBE: &str = "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
 const ICON_BOOKMARK: &str = "M 4,2.2 H 12 A 1,1 0 0 1 13,3.2 V 14 L 8,11.2 L 3,14 V 3.2 A 1,1 0 0 1 4,2.2 Z M 4.4,3.6 V 11.6 L 8,9.6 L 11.6,11.6 V 3.6 Z";
+const ICON_HISTORY: &str = "M 8,2.2 A 5.8,5.8 0 1 0 13.8,8 A 5.8,5.8 0 0 0 8,2.2 Z M 8,3.6 A 4.4,4.4 0 1 1 3.6,8 A 4.4,4.4 0 0 1 8,3.6 Z M 7.3,4.8 H 8.7 V 7.8 L 10.8,9.1 L 10.1,10.2 L 7.3,8.5 Z";
 
 #[derive(Debug, Clone)]
 pub struct SidebarTabEntry {
@@ -35,6 +36,14 @@ pub struct SidebarTabEntry {
 pub struct SidebarFavorite {
     pub title: &'static str,
     pub url: &'static str,
+    pub favicon_path: Option<std::path::PathBuf>,
+    pub on_open: Callback<()>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SidebarHistoryEntry {
+    pub title: String,
+    pub url: String,
     pub favicon_path: Option<std::path::PathBuf>,
     pub on_open: Callback<()>,
 }
@@ -60,6 +69,7 @@ pub struct SidebarModel {
     pub tabs: Vec<SidebarTabEntry>,
     pub groups: Vec<SidebarGroupSummary>,
     pub favorites: Vec<SidebarFavorite>,
+    pub history: Vec<SidebarHistoryEntry>,
     pub on_new_tab: Callback<()>,
     pub on_new_private_window: Callback<()>,
     pub on_create_group: Callback<()>,
@@ -126,114 +136,109 @@ pub fn build(model: SidebarModel) -> View {
             model.on_new_private_window,
         ),
         sidebar_action_button("Save Tab to Group", primary_fg, model.on_create_group),
-        section_header(
-            if model.vertical_tabs_mode {
-                "Vertical Tabs"
-            } else {
-                "Open Tabs"
-            },
-            secondary_fg,
-        ),
     ];
 
-    for tab in model.tabs {
-        let label = if tab.title.trim().is_empty() {
-            "Start Page".to_owned()
-        } else {
-            tab.title
-        };
-        let bg = if light {
-            if tab.is_active {
-                Color::rgb(0xFF, 0xFF, 0xFF)
+    if model.vertical_tabs_mode {
+        rows.push(section_header("Vertical Tabs", secondary_fg));
+        for tab in model.tabs {
+            let label = if tab.title.trim().is_empty() {
+                "Start Page".to_owned()
             } else {
-                Color::argb(0x66, 0xFF, 0xFF, 0xFF)
-            }
-        } else if tab.is_active {
-            Color::argb(0x34, 0xFF, 0xFF, 0xFF)
-        } else {
-            Color::argb(0x0C, 0xFF, 0xFF, 0xFF)
-        };
-        let border = if light {
-            if tab.is_active {
-                Color::rgb(0xD2, 0xD2, 0xD7)
+                tab.title
+            };
+            let bg = if light {
+                if tab.is_active {
+                    Color::rgb(0xFF, 0xFF, 0xFF)
+                } else {
+                    Color::argb(0x66, 0xFF, 0xFF, 0xFF)
+                }
+            } else if tab.is_active {
+                Color::argb(0x34, 0xFF, 0xFF, 0xFF)
+            } else {
+                Color::argb(0x0C, 0xFF, 0xFF, 0xFF)
+            };
+            let border = if light {
+                if tab.is_active {
+                    Color::rgb(0xD2, 0xD2, 0xD7)
+                } else {
+                    Color::argb(0x00, 0x00, 0x00, 0x00)
+                }
+            } else if tab.is_active {
+                Color::argb(0x3A, 0xFF, 0xFF, 0xFF)
             } else {
                 Color::argb(0x00, 0x00, 0x00, 0x00)
-            }
-        } else if tab.is_active {
-            Color::argb(0x3A, 0xFF, 0xFF, 0xFF)
-        } else {
-            Color::argb(0x00, 0x00, 0x00, 0x00)
-        };
-        let dot: View = if let Some(path) = tab.favicon_path.as_ref()
-            && let Ok(img) = Image::new().source_file(path)
-        {
-            img.width(14.0).height(14.0).into()
-        } else if let Some((r, g, b)) = tab.group_rgb {
-            Border::new()
-                .width(8.0)
-                .height(8.0)
-                .corner_radius(CornerRadius::uniform(4.0))
-                .background(Brush::from(Color::rgb(r, g, b)))
-                .vertical_alignment(VerticalAlignment::Center)
-                .into()
-        } else {
-            vector_icon(ICON_GLOBE).into()
-        };
-
-        let select_btn = Button::new()
-            .min_width(0.0)
-            .min_height(0.0)
-            .height(28.0)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
-            .horizontal_content_alignment(HorizontalAlignment::Left)
-            .vertical_content_alignment(VerticalAlignment::Center)
-            .style(ButtonStyle::Subtle)
-            .resource_overrides(zero_padding())
-            .grid_column(0)
-            .on_click(tab.on_select)
-            .content(
-                StackPanel::new()
-                    .orientation(Orientation::Horizontal)
-                    .spacing(6.0)
+            };
+            let dot: View = if let Some(path) = tab.favicon_path.as_ref()
+                && let Ok(img) = Image::new().source_file(path)
+            {
+                img.width(14.0).height(14.0).into()
+            } else if let Some((r, g, b)) = tab.group_rgb {
+                Border::new()
+                    .width(8.0)
+                    .height(8.0)
+                    .corner_radius(CornerRadius::uniform(4.0))
+                    .background(Brush::from(Color::rgb(r, g, b)))
                     .vertical_alignment(VerticalAlignment::Center)
-                    .children((
-                        dot,
-                        TextBlock::new()
-                            .text(label)
-                            .font_size(12.0)
-                            .foreground(Brush::from(primary_fg))
-                            .max_lines(1)
-                            .text_trimming(TextTrimming::CharacterEllipsis)
-                            .vertical_alignment(VerticalAlignment::Center),
-                    )),
-            );
+                    .into()
+            } else {
+                vector_icon(ICON_GLOBE).into()
+            };
 
-        let close_btn = Button::new()
-            .min_width(0.0)
-            .min_height(0.0)
-            .width(34.0)
-            .height(26.0)
-            .style(ButtonStyle::Subtle)
-            .resource_overrides(zero_padding())
-            .horizontal_content_alignment(HorizontalAlignment::Center)
-            .vertical_content_alignment(VerticalAlignment::Center)
-            .grid_column(1)
-            .on_click(tab.on_close)
-            .content(vector_icon(ICON_SMALL_CLOSE));
-
-        rows.push(
-            Border::new()
-                .corner_radius(CornerRadius::uniform(8.0))
-                .background(Brush::from(bg))
-                .border_thickness(Thickness::uniform(1.0))
-                .border_brush(Brush::from(border))
+            let select_btn = Button::new()
+                .min_width(0.0)
+                .min_height(0.0)
+                .height(28.0)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .horizontal_content_alignment(HorizontalAlignment::Left)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding())
+                .grid_column(0)
+                .on_click(tab.on_select)
                 .content(
-                    Grid::new()
-                        .columns([GridLength::Star(1.0), GridLength::Auto])
-                        .children((select_btn, close_btn)),
-                )
-                .into(),
-        );
+                    StackPanel::new()
+                        .orientation(Orientation::Horizontal)
+                        .spacing(6.0)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .children((
+                            dot,
+                            TextBlock::new()
+                                .text(label)
+                                .font_size(12.0)
+                                .foreground(Brush::from(primary_fg))
+                                .max_lines(1)
+                                .text_trimming(TextTrimming::CharacterEllipsis)
+                                .vertical_alignment(VerticalAlignment::Center),
+                        )),
+                );
+
+            let close_btn = Button::new()
+                .min_width(0.0)
+                .min_height(0.0)
+                .width(34.0)
+                .height(26.0)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding())
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .grid_column(1)
+                .on_click(tab.on_close)
+                .content(vector_icon(ICON_SMALL_CLOSE));
+
+            rows.push(
+                Border::new()
+                    .corner_radius(CornerRadius::uniform(8.0))
+                    .background(Brush::from(bg))
+                    .border_thickness(Thickness::uniform(1.0))
+                    .border_brush(Brush::from(border))
+                    .content(
+                        Grid::new()
+                            .columns([GridLength::Star(1.0), GridLength::Auto])
+                            .children((select_btn, close_btn)),
+                    )
+                    .into(),
+            );
+        }
     }
 
     if !model.groups.is_empty() {
@@ -258,6 +263,32 @@ pub fn build(model: SidebarModel) -> View {
             primary_fg,
             fav.on_open,
         ));
+    }
+
+    rows.push(section_header("History", secondary_fg));
+    if model.history.is_empty() {
+        rows.push(
+            TextBlock::new()
+                .text("No recent history")
+                .font_size(11.0)
+                .foreground(Brush::from(secondary_fg))
+                .margin(Thickness::new(4.0, 2.0, 0.0, 4.0))
+                .into(),
+        );
+    } else {
+        for entry in model.history {
+            let label = if entry.title.trim().is_empty() {
+                entry.url
+            } else {
+                entry.title
+            };
+            rows.push(sidebar_history_button(
+                &label,
+                entry.favicon_path.as_deref(),
+                primary_fg,
+                entry.on_open,
+            ));
+        }
     }
 
     rows.push(section_header("Privacy & Vault", secondary_fg));
@@ -358,19 +389,26 @@ pub fn build(model: SidebarModel) -> View {
         Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     };
 
-    let animated_width = (SIDEBAR_WIDTH_DIPS * anim).max(1.0);
-    Border::new()
-        .width(animated_width)
+    let slide_offset = -(1.0 - anim) * SIDEBAR_WIDTH_DIPS;
+    let sliding_panel = Border::new()
+        .width(SIDEBAR_WIDTH_DIPS)
         .opacity(anim)
+        .margin(Thickness::new(slide_offset, 0.0, -slide_offset, 0.0))
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Stretch)
         .background(Brush::from(sidebar_bg))
         .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
         .border_brush(Brush::from(sidebar_border))
+        .content(sidebar_layout);
+
+    Border::new()
+        .width(SIDEBAR_WIDTH_DIPS)
+        .horizontal_alignment(HorizontalAlignment::Left)
+        .vertical_alignment(VerticalAlignment::Stretch)
         .grid_row(0)
         .grid_row_span(3)
         .grid_column(0)
-        .content(sidebar_layout)
+        .content(sliding_panel)
         .into()
 }
 
@@ -481,4 +519,42 @@ fn zero_padding() -> ResourceOverrides {
         "ButtonPadding",
         ResourceValue::Thickness(Thickness::uniform(0.0)),
     )
+}
+
+fn sidebar_history_button(
+    label: &str,
+    favicon_path: Option<&std::path::Path>,
+    fg: Color,
+    on_click: Callback<()>,
+) -> View {
+    let leading: View = if let Some(path) = favicon_path
+        && let Ok(img) = Image::new().source_file(path)
+    {
+        img.width(14.0).height(14.0).into()
+    } else {
+        vector_icon(ICON_HISTORY).into()
+    };
+
+    Button::new()
+        .height(28.0)
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .horizontal_content_alignment(HorizontalAlignment::Left)
+        .style(ButtonStyle::Subtle)
+        .on_click(on_click)
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(7.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((
+                    leading,
+                    TextBlock::new()
+                        .text(label)
+                        .font_size(12.0)
+                        .foreground(Brush::from(fg))
+                        .max_lines(1)
+                        .text_trimming(TextTrimming::CharacterEllipsis),
+                )),
+        )
+        .into()
 }

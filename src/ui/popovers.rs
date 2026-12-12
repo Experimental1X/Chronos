@@ -19,7 +19,7 @@ use crate::vault::VaultStatus;
 pub const POPOVER_DRAWER_WIDTH_DIPS: f64 = 380.0;
 
 /// Vertical inset reserved below the toolbar when the Smart Search Suggestions dropdown is open.
-pub const SEARCH_SUGGESTIONS_INSET_DIPS: f64 = 340.0;
+pub const SEARCH_SUGGESTIONS_INSET_DIPS: f64 = 0.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PopoverKind {
@@ -39,13 +39,12 @@ impl PopoverKind {
     /// Horizontal viewport inset in DIPs reserved beside the CEF surface when open.
     pub fn drawer_width(self) -> f64 {
         match self {
-            Self::None | Self::TabOverview | Self::SearchSuggestions => 0.0,
+            Self::None | Self::TabOverview | Self::SearchSuggestions | Self::Downloads => 0.0,
             Self::PrivacyReport
             | Self::PageMenu
             | Self::VaultQuick
             | Self::ShareHandoff
-            | Self::ActionsAndCustomize
-            | Self::Downloads => POPOVER_DRAWER_WIDTH_DIPS,
+            | Self::ActionsAndCustomize => POPOVER_DRAWER_WIDTH_DIPS,
         }
     }
 }

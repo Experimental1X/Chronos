@@ -16,6 +16,7 @@
 //! ```
 
 pub mod dropdown;
+pub mod floating;
 pub mod node;
 pub mod popovers;
 pub mod render;

@@ -95,6 +95,7 @@ pub enum ShortcutAction {
     ToggleReaderMode,
     SuggestUp,
     SuggestDown,
+    DismissOverlay,
 }
 
 /// Maps keystroke modifiers + Win32 virtual-key code into a browser shortcut.
@@ -1325,13 +1326,13 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w_param: usize, l_param:
                 } else if !ctrl
                     && !shift
                     && !alt
-                    && (vk == 0x26 || vk == 0x28)
+                    && (vk == 0x26 || vk == 0x28 || vk == 0x1B)
                     && let Some(cb) = state.handlers.get(&active)
                 {
-                    cb(if vk == 0x26 {
-                        ShortcutAction::SuggestUp
-                    } else {
-                        ShortcutAction::SuggestDown
+                    cb(match vk {
+                        0x26 => ShortcutAction::SuggestUp,
+                        0x28 => ShortcutAction::SuggestDown,
+                        _ => ShortcutAction::DismissOverlay,
                     });
                 }
             }
@@ -1980,7 +1981,7 @@ pub fn set_titlebar_dark_by_title(required_title: &str, dark: bool) {
 }
 
 #[cfg(target_os = "windows")]
-fn find_window_by_title(required_title: &str) -> Option<NativeWindow> {
+pub fn find_window_by_title(required_title: &str) -> Option<NativeWindow> {
     use std::ffi::c_void;
 
     #[link(name = "user32")]
@@ -2097,5 +2098,290 @@ pub fn focus_window_by_title(required_title: &str) -> bool {
             let _ = SetForegroundWindow(ctx.found);
         }
         true
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn find_window_by_title(_required_title: &str) -> Option<NativeWindow> {
+    None
+}
+
+/// Converts a client-area pixel point inside `window` to desktop screen coordinates.
+pub fn client_to_screen_point(window: NativeWindow, x: i32, y: i32) -> Option<(i32, i32)> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, x, y);
+        None
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return None;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ClientToScreen(hwnd: *mut core::ffi::c_void, pt: *mut WinPoint) -> i32;
+        }
+        let mut pt = WinPoint { x, y };
+        // SAFETY: valid HWND and writable WinPoint on stack.
+        let ok = unsafe { ClientToScreen(window.as_raw(), &mut pt) };
+        if ok != 0 {
+            Some((pt.x, pt.y))
+        } else {
+            None
+        }
+    }
+}
+
+/// Configures a secondary WinUI 3 window as a borderless, rounded, topmost
+/// floating popover that hovers cleanly above native CEF child HWNDs.
+pub fn configure_floating_popup_window(
+    popup: NativeWindow,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    no_activate: bool,
+    dark: bool,
+) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (popup, x, y, width, height, no_activate, dark);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !popup.is_valid() {
+            return;
+        }
+        const GWL_EXSTYLE: i32 = -20;
+        const WS_POPUP: isize = 0x8000_0000u32 as isize;
+        const WS_VISIBLE: isize = 0x1000_0000;
+        const WS_CAPTION: isize = 0x00C0_0000;
+        const WS_THICKFRAME: isize = 0x0004_0000;
+        const WS_SYSMENU: isize = 0x0008_0000;
+        const WS_MINIMIZEBOX: isize = 0x0002_0000;
+        const WS_MAXIMIZEBOX: isize = 0x0001_0000;
+        const WS_EX_TOPMOST: isize = 0x0000_0008;
+        const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+        const WS_EX_APPWINDOW: isize = 0x0004_0000;
+        const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+        const HWND_TOPMOST: *mut core::ffi::c_void = (-1isize) as *mut core::ffi::c_void;
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWCP_ROUND: u32 = 2;
+
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: *mut core::ffi::c_void,
+                attribute: u32,
+                pv_attribute: *const core::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+        }
+
+        let hwnd = popup.as_raw();
+        // SAFETY: valid top-level popup HWND owned by this process.
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let stripped = style
+                & !(WS_CAPTION
+                    | WS_THICKFRAME
+                    | WS_SYSMENU
+                    | WS_MINIMIZEBOX
+                    | WS_MAXIMIZEBOX);
+            let next_style = stripped | WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
+
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let mut next_ex = (ex & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            if no_activate {
+                next_ex |= WS_EX_NOACTIVATE;
+            } else {
+                next_ex &= !WS_EX_NOACTIVATE;
+            }
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+
+            let corner = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&corner as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            set_window_dark_titlebar(popup, dark);
+
+            let mut flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW;
+            if no_activate {
+                flags |= SWP_NOACTIVATE;
+            }
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                x,
+                y,
+                width.max(120),
+                height.max(60),
+                flags,
+            );
+            if !no_activate {
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+    }
+}
+
+/// Repositions and resizes an already-configured floating popup window.
+pub fn reposition_floating_popup_window(
+    popup: NativeWindow,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    no_activate: bool,
+) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (popup, x, y, width, height, no_activate);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !popup.is_valid() {
+            return;
+        }
+        const HWND_TOPMOST: *mut core::ffi::c_void = (-1isize) as *mut core::ffi::c_void;
+        let mut flags = SWP_SHOWWINDOW;
+        if no_activate {
+            flags |= SWP_NOACTIVATE;
+        }
+        // SAFETY: valid popup HWND.
+        unsafe {
+            SetWindowPos(
+                popup.as_raw(),
+                HWND_TOPMOST,
+                x,
+                y,
+                width.max(120),
+                height.max(60),
+                flags,
+            );
+        }
+    }
+}
+
+/// Returns `true` when `window` (or a direct child island of `window`) is the
+/// active foreground window.
+pub fn is_window_foreground(window: NativeWindow) -> bool {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        false
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return false;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetForegroundWindow() -> *mut core::ffi::c_void;
+        }
+        // SAFETY: GetForegroundWindow and GetParent are safe read-only queries.
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.is_null() {
+                return false;
+            }
+            let target = window.as_raw();
+            fg == target || GetParent(fg) == target
+        }
+    }
+}
+
+/// Returns `true` when the primary mouse button is pressed and the cursor is
+/// outside `popup` and outside the top `top_bar_px` strip of `owner`.
+pub fn is_click_outside_popup_and_topbar(
+    popup: NativeWindow,
+    owner: NativeWindow,
+    top_bar_px: i32,
+) -> bool {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (popup, owner, top_bar_px);
+        false
+    }
+    #[cfg(target_os = "windows")]
+    {
+        const VK_LBUTTON: i32 = 0x01;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetAsyncKeyState(vkey: i32) -> i16;
+            fn GetCursorPos(pt: *mut WinPoint) -> i32;
+            fn GetWindowRect(hwnd: *mut core::ffi::c_void, rect: *mut WinRect) -> i32;
+        }
+        // SAFETY: standard Win32 input and window geometry queries.
+        unsafe {
+            if GetAsyncKeyState(VK_LBUTTON) >= 0 {
+                return false;
+            }
+            let mut pt = WinPoint { x: 0, y: 0 };
+            if GetCursorPos(&mut pt) == 0 {
+                return false;
+            }
+            if popup.is_valid() {
+                let mut pr = WinRect {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if GetWindowRect(popup.as_raw(), &mut pr) != 0
+                    && pt.x >= pr.left
+                    && pt.x <= pr.right
+                    && pt.y >= pr.top
+                    && pt.y <= pr.bottom
+                {
+                    return false;
+                }
+            }
+            if owner.is_valid() {
+                let mut or = WinRect {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if GetWindowRect(owner.as_raw(), &mut or) != 0
+                    && pt.x >= or.left
+                    && pt.x <= or.right
+                    && pt.y >= or.top
+                    && pt.y <= or.top + top_bar_px
+                {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+/// Closes a floating popup window by title if it is currently open.
+pub fn close_window_by_title(required_title: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(win) = find_window_by_title(required_title) {
+            // SAFETY: posting WM_CLOSE to a window owned by this process.
+            unsafe {
+                ShowWindowAsync(win.as_raw(), SW_HIDE);
+                let _ = PostMessageW(win.as_raw(), WM_CLOSE, 0, 0);
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = required_title;
     }
 }

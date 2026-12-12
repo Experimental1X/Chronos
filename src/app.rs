@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -29,6 +30,12 @@ use crate::tabs::{
     CloseTabOutcome, GroupId, TabBarMode, TabGroupColor, TabId, TabManager, ToolbarItemId,
 };
 use crate::ui;
+use crate::ui::floating::{
+    DOWNLOADS_POPUP_TITLE_PREFIX, FloatingAnchor, FloatingDownloadItem, FloatingDownloadsAction,
+    FloatingDownloadsInput, FloatingDownloadsState, FloatingDownloadsWindow,
+    FloatingSuggestionItem, FloatingSuggestionsAction, FloatingSuggestionsInput,
+    FloatingSuggestionsState, FloatingSuggestionsWindow, SUGGESTIONS_POPUP_TITLE_PREFIX,
+};
 use crate::ui::popovers::PopoverKind;
 use crate::vault;
 use crate::window::{self, NativeWindow, ShortcutAction};
@@ -247,6 +254,9 @@ pub struct ChronosNaviApp {
     remote_suggestions: Vec<String>,
     suggestion_selected: Option<usize>,
     suggestion_seq: u64,
+    suggestion_seq_counter: Arc<AtomicU64>,
+    downloads_popup_state: Option<Arc<Mutex<FloatingDownloadsState>>>,
+    suggestions_popup_state: Option<Arc<Mutex<FloatingSuggestionsState>>>,
     sidebar_anim: f64,
     popover_anim: f64,
     download_bounce: f64,
@@ -439,6 +449,8 @@ impl ChronosNaviApp {
         if self.is_animating() {
             self.ensure_animation_loop(context);
         }
+        self.sync_floating_downloads_popup(context);
+        self.sync_floating_suggestions_popup(context);
         self.sync_viewports(context);
     }
 
@@ -543,10 +555,18 @@ impl ChronosNaviApp {
             self.remote_suggestions.clear();
             return;
         }
-        self.suggestion_seq = self.suggestion_seq.wrapping_add(1);
-        let seq = self.suggestion_seq;
+        let seq = self.suggestion_seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        self.suggestion_seq = seq;
+        let counter = Arc::clone(&self.suggestion_seq_counter);
         let encoded = percent_encode(trimmed);
-        let _task = context.spawn_background(move |_| {
+        let _task = context.spawn_background(move |token| {
+            std::thread::sleep(Duration::from_millis(120));
+            if token.is_cancelled() || counter.load(Ordering::SeqCst) != seq {
+                return Message::SuggestionsFetched {
+                    seq,
+                    items: Vec::new(),
+                };
+            }
             let ddg_url = format!("https://duckduckgo.com/ac/?q={encoded}&type=list");
             let mut parsed = window::host::http_get_bytes(&ddg_url, 1800, 32 * 1024)
                 .and_then(|b| String::from_utf8(b).ok())
@@ -730,25 +750,25 @@ impl ChronosNaviApp {
         };
 
         let chrome_height_dips = cfg.tab_bar_mode.top_chrome_height();
-        let suggest_extra_dips = if self.active_popover == PopoverKind::SearchSuggestions {
-            ui::popovers::SEARCH_SUGGESTIONS_INSET_DIPS
+        let y = (chrome_height_dips * scale).round() as i32;
+        let sidebar_reserved = self.sidebar_visible || self.sidebar_anim > 0.01;
+        let sb_w = if sidebar_reserved {
+            ui::sidebar::SIDEBAR_WIDTH_DIPS
         } else {
             0.0
         };
-        let y = ((chrome_height_dips + suggest_extra_dips) * scale).round() as i32;
-        let sb_w = ui::sidebar::SIDEBAR_WIDTH_DIPS * self.sidebar_anim.clamp(0.0, 1.0);
         let sidebar_px = (sb_w * scale).round() as i32;
         let popover_px = (self.active_popover.drawer_width() * scale).round() as i32;
         let (left_inset_px, right_inset_px) = match self.active_popover {
-            PopoverKind::None | PopoverKind::TabOverview | PopoverKind::SearchSuggestions => {
-                (sidebar_px, 0)
-            }
+            PopoverKind::None
+            | PopoverKind::TabOverview
+            | PopoverKind::SearchSuggestions
+            | PopoverKind::Downloads => (sidebar_px, 0),
             PopoverKind::PrivacyReport => (sidebar_px + popover_px, 0),
             PopoverKind::PageMenu
             | PopoverKind::VaultQuick
             | PopoverKind::ShareHandoff
-            | PopoverKind::ActionsAndCustomize
-            | PopoverKind::Downloads => (sidebar_px, popover_px),
+            | PopoverKind::ActionsAndCustomize => (sidebar_px, popover_px),
         };
 
         let (total_w, total_h) = if let Some((cw, ch)) = window::host::client_rect_pixels(parent)
@@ -816,7 +836,11 @@ impl ChronosNaviApp {
             if let Some(old) = self.native_window.take() {
                 window::host::release_window(old);
             }
-            let claimed = window::host::claim_next_window(&["Navi Settings"]);
+            let claimed = window::host::claim_next_window(&[
+                "Navi Settings",
+                DOWNLOADS_POPUP_TITLE_PREFIX,
+                SUGGESTIONS_POPUP_TITLE_PREFIX,
+            ]);
             if let Some(win) = claimed {
                 let top_h = self
                     .services
@@ -883,6 +907,8 @@ impl ChronosNaviApp {
             vault::policy::GuardDecision::Allow => {
                 self.policy_notice = None;
                 self.active_popover = PopoverKind::None;
+                self.close_floating_downloads_popup();
+                self.close_floating_suggestions_popup();
                 if let Some(tab) = self.tabs.tab_by_id_mut(tab_id) {
                     tab.url = normalized.clone();
                     tab.reader_active = false;
@@ -1027,6 +1053,9 @@ impl ChronosNaviApp {
                     self.ensure_animation_loop(context);
                     self.sync_viewports(context);
                 }
+                if self.active_popover == PopoverKind::Downloads {
+                    self.sync_floating_downloads_popup(context);
+                }
             }
         }
     }
@@ -1085,6 +1114,7 @@ impl ChronosNaviApp {
                             Some(0) | None => count - 1,
                             Some(i) => i - 1,
                         });
+                        self.sync_floating_suggestions_popup(context);
                     }
                 }
             }
@@ -1097,7 +1127,15 @@ impl ChronosNaviApp {
                             Some(i) if i + 1 < count => i + 1,
                             _ => 0,
                         });
+                        self.sync_floating_suggestions_popup(context);
                     }
+                }
+            }
+            ShortcutAction::DismissOverlay => {
+                if self.active_popover != PopoverKind::None {
+                    self.address_editing = false;
+                    self.suggestion_selected = None;
+                    self.set_popover(PopoverKind::None, context);
                 }
             }
         }
@@ -1183,10 +1221,333 @@ impl ChronosNaviApp {
         };
         let _ = context.open_window(View::component::<ui::settings::SettingsWindow>(input));
     }
+
+    fn downloads_popup_title(&self) -> String {
+        format!("{DOWNLOADS_POPUP_TITLE_PREFIX}_{}", self.window_id)
+    }
+
+    fn suggestions_popup_title(&self) -> String {
+        format!("{SUGGESTIONS_POPUP_TITLE_PREFIX}_{}", self.window_id)
+    }
+
+    fn effective_scale(&self, parent: NativeWindow) -> f64 {
+        let win_scale = window::host::window_scale_factor(parent);
+        if self.has_rasterization_scale && self.viewport_scale > 0.0 {
+            self.viewport_scale
+        } else if win_scale > 0.0 {
+            win_scale
+        } else {
+            1.0
+        }
+    }
+
+    fn compute_downloads_anchor(&self) -> FloatingAnchor {
+        let cfg = self.services.snapshot_config();
+        let width_dips = 368.0;
+        let row_count = self.downloads.len().clamp(1, 5) as f64;
+        let height_dips = (128.0 + row_count * 64.0).clamp(192.0, 440.0);
+        let Some(parent) = self.native_window else {
+            return FloatingAnchor {
+                x: 240,
+                y: 80,
+                width: width_dips as i32,
+                height: height_dips as i32,
+                width_dips,
+                height_dips,
+                caret_right_margin_dips: 28.0,
+            };
+        };
+        let scale = self.effective_scale(parent);
+        let client_w_dips = window::host::client_rect_pixels(parent)
+            .map(|(cw, _)| cw as f64 / scale)
+            .unwrap_or(self.window_size.width);
+
+        // Estimate right-hand toolbar items sitting to the right of the Downloads button.
+        let mut right_of_dl_dips = 142.0; // Minimize/Maximize/Close + right padding
+        for item in [
+            ToolbarItemId::Share,
+            ToolbarItemId::SplitView,
+            ToolbarItemId::TabOverview,
+            ToolbarItemId::Vault,
+        ] {
+            if cfg.toolbar.is_enabled(item) {
+                right_of_dl_dips += 34.0;
+            }
+        }
+        right_of_dl_dips += 34.0; // Actions (...) button
+
+        let dl_center_dips = (client_w_dips - right_of_dl_dips - 16.0).max(40.0);
+        let left_dips = (dl_center_dips - width_dips + 36.0)
+            .clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0));
+        let top_dips = cfg.tab_bar_mode.top_bar_height() + 2.0;
+        let caret_right_margin_dips =
+            (left_dips + width_dips - dl_center_dips - 7.0).clamp(18.0, width_dips - 32.0);
+
+        let (sx, sy) = window::host::client_to_screen_point(
+            parent,
+            (left_dips * scale).round() as i32,
+            (top_dips * scale).round() as i32,
+        )
+        .unwrap_or((160, 80));
+
+        FloatingAnchor {
+            x: sx,
+            y: sy,
+            width: (width_dips * scale).round() as i32,
+            height: (height_dips * scale).round() as i32,
+            width_dips,
+            height_dips,
+            caret_right_margin_dips,
+        }
+    }
+
+    fn build_floating_download_items(&self) -> Vec<FloatingDownloadItem> {
+        self.downloads
+            .iter()
+            .map(|d| {
+                let status_line = if d.is_canceled {
+                    "Canceled".to_owned()
+                } else if d.is_complete {
+                    if d.total_bytes > 0 {
+                        format!("Completed  ·  {}", format_bytes(d.total_bytes))
+                    } else if d.received_bytes > 0 {
+                        format!("Completed  ·  {}", format_bytes(d.received_bytes))
+                    } else {
+                        "Completed".to_owned()
+                    }
+                } else if d.is_paused {
+                    if d.total_bytes > 0 {
+                        format!(
+                            "Paused  ·  {} of {}",
+                            format_bytes(d.received_bytes),
+                            format_bytes(d.total_bytes)
+                        )
+                    } else {
+                        format!("Paused  ·  {}", format_bytes(d.received_bytes))
+                    }
+                } else if d.total_bytes > 0 {
+                    format!(
+                        "{} of {}",
+                        format_bytes(d.received_bytes),
+                        format_bytes(d.total_bytes)
+                    )
+                } else {
+                    format!("Downloading  ·  {}", format_bytes(d.received_bytes))
+                };
+                FloatingDownloadItem {
+                    id: d.id,
+                    file_name: d.filename.clone(),
+                    status_line,
+                    progress_fraction: d.progress_fraction().unwrap_or(0.2),
+                    in_progress: d.is_in_progress && !d.is_complete && !d.is_canceled,
+                    is_paused: d.is_paused,
+                    is_complete: d.is_complete,
+                    full_path: d.full_path.clone(),
+                }
+            })
+            .collect()
+    }
+
+    fn close_floating_downloads_popup(&mut self) {
+        if let Some(state) = self.downloads_popup_state.take()
+            && let Ok(mut guard) = state.lock()
+        {
+            guard.should_close = true;
+            guard.version = guard.version.wrapping_add(1);
+        }
+        window::host::close_window_by_title(&self.downloads_popup_title());
+    }
+
+    fn sync_floating_downloads_popup(&mut self, context: &ComponentContext<Self>) {
+        if self.active_popover != PopoverKind::Downloads {
+            self.close_floating_downloads_popup();
+            return;
+        }
+        let is_light = self.services.snapshot_config().theme.is_light();
+        let anchor = self.compute_downloads_anchor();
+        let items = self.build_floating_download_items();
+
+        let reuse_existing = self
+            .downloads_popup_state
+            .as_ref()
+            .is_some_and(|st| st.lock().is_ok_and(|g| !g.should_close));
+        if reuse_existing
+            && let Some(state) = self.downloads_popup_state.as_ref()
+            && let Ok(mut guard) = state.lock()
+        {
+            guard.is_light = is_light;
+            guard.anchor = anchor;
+            guard.items = items;
+            guard.version = guard.version.wrapping_add(1);
+            return;
+        }
+
+        let shared = Arc::new(Mutex::new(FloatingDownloadsState {
+            version: 1,
+            should_close: false,
+            is_light,
+            anchor,
+            items,
+        }));
+        self.downloads_popup_state = Some(Arc::clone(&shared));
+        let sender = context.sender();
+        let on_action: Arc<dyn Fn(FloatingDownloadsAction) + Send + Sync> =
+            Arc::new(move |action| {
+                let msg = match action {
+                    FloatingDownloadsAction::PauseResume(id) => Message::DownloadPauseResume(id),
+                    FloatingDownloadsAction::Cancel(id) => Message::DownloadCancel(id),
+                    FloatingDownloadsAction::Reveal(path) => Message::DownloadReveal(path),
+                    FloatingDownloadsAction::ClearCompleted => Message::DownloadClearCompleted,
+                    FloatingDownloadsAction::Dismiss => Message::DismissOverlay,
+                };
+                let _ = sender.send(msg);
+            });
+        let input = FloatingDownloadsInput {
+            window_title: self.downloads_popup_title(),
+            state: shared,
+            on_action,
+        };
+        let _ = context.open_window(View::component::<FloatingDownloadsWindow>(input));
+    }
+
+    fn compute_suggestions_anchor(&self, item_count: usize) -> FloatingAnchor {
+        let cfg = self.services.snapshot_config();
+        let height_dips = (34.0 + (item_count as f64) * 44.0).clamp(84.0, 368.0);
+        let Some(parent) = self.native_window else {
+            return FloatingAnchor {
+                x: 240,
+                y: 80,
+                width: 540,
+                height: height_dips as i32,
+                width_dips: 540.0,
+                height_dips,
+                caret_right_margin_dips: 0.0,
+            };
+        };
+        let scale = self.effective_scale(parent);
+        let client_w_dips = window::host::client_rect_pixels(parent)
+            .map(|(cw, _)| cw as f64 / scale)
+            .unwrap_or(self.window_size.width);
+        let left_bound = if self.sidebar_visible {
+            ui::sidebar::SIDEBAR_WIDTH_DIPS + 16.0
+        } else {
+            16.0
+        };
+        let width_dips = 540.0_f64.min((client_w_dips - left_bound - 24.0).max(280.0));
+        let max_left = (client_w_dips - width_dips - 12.0).max(left_bound);
+        let left_dips = ((client_w_dips - width_dips) * 0.5).clamp(left_bound, max_left);
+        let top_dips = cfg.tab_bar_mode.top_bar_height() + 4.0;
+        let (sx, sy) = window::host::client_to_screen_point(
+            parent,
+            (left_dips * scale).round() as i32,
+            (top_dips * scale).round() as i32,
+        )
+        .unwrap_or((240, 80));
+
+        FloatingAnchor {
+            x: sx,
+            y: sy,
+            width: (width_dips * scale).round() as i32,
+            height: (height_dips * scale).round() as i32,
+            width_dips,
+            height_dips,
+            caret_right_margin_dips: 0.0,
+        }
+    }
+
+    fn close_floating_suggestions_popup(&mut self) {
+        if let Some(state) = self.suggestions_popup_state.take()
+            && let Ok(mut guard) = state.lock()
+        {
+            guard.should_close = true;
+            guard.version = guard.version.wrapping_add(1);
+        }
+        window::host::close_window_by_title(&self.suggestions_popup_title());
+    }
+
+    fn sync_floating_suggestions_popup(&mut self, context: &ComponentContext<Self>) {
+        if self.active_popover != PopoverKind::SearchSuggestions {
+            self.close_floating_suggestions_popup();
+            return;
+        }
+        let cfg = self.services.snapshot_config();
+        let raw_items = self.build_suggestion_items(&cfg);
+        if raw_items.is_empty() {
+            self.close_floating_suggestions_popup();
+            return;
+        }
+        let items: Vec<FloatingSuggestionItem> = raw_items
+            .into_iter()
+            .enumerate()
+            .map(|(i, (section, title, subtitle, favicon_path, target))| {
+                FloatingSuggestionItem {
+                    section,
+                    title,
+                    subtitle,
+                    is_selected: self.suggestion_selected == Some(i),
+                    favicon_path,
+                    target,
+                }
+            })
+            .collect();
+        let anchor = self.compute_suggestions_anchor(items.len());
+        let is_light = cfg.theme.is_light();
+        let top_bar_px = self
+            .native_window
+            .map(|w| (cfg.tab_bar_mode.top_bar_height() * self.effective_scale(w)).round() as i32)
+            .unwrap_or(52);
+
+        let reuse_existing = self
+            .suggestions_popup_state
+            .as_ref()
+            .is_some_and(|st| st.lock().is_ok_and(|g| !g.should_close));
+        if reuse_existing
+            && let Some(state) = self.suggestions_popup_state.as_ref()
+            && let Ok(mut guard) = state.lock()
+        {
+            guard.is_light = is_light;
+            guard.owner_window = self.native_window;
+            guard.top_bar_px = top_bar_px;
+            guard.anchor = anchor;
+            guard.items = items;
+            guard.version = guard.version.wrapping_add(1);
+            return;
+        }
+
+        let shared = Arc::new(Mutex::new(FloatingSuggestionsState {
+            version: 1,
+            should_close: false,
+            is_light,
+            owner_window: self.native_window,
+            top_bar_px,
+            anchor,
+            items,
+        }));
+        self.suggestions_popup_state = Some(Arc::clone(&shared));
+        let sender = context.sender();
+        let on_action: Arc<dyn Fn(FloatingSuggestionsAction) + Send + Sync> =
+            Arc::new(move |action| {
+                let msg = match action {
+                    FloatingSuggestionsAction::Activate(target) => {
+                        Message::ActivateSuggestion(target)
+                    }
+                    FloatingSuggestionsAction::Dismiss => Message::DismissOverlay,
+                };
+                let _ = sender.send(msg);
+            });
+        let input = FloatingSuggestionsInput {
+            window_title: self.suggestions_popup_title(),
+            state: shared,
+            on_action,
+        };
+        let _ = context.open_window(View::component::<FloatingSuggestionsWindow>(input));
+    }
 }
 
 impl Drop for ChronosNaviApp {
     fn drop(&mut self) {
+        self.close_floating_downloads_popup();
+        self.close_floating_suggestions_popup();
         self.cef.unregister_window(self.window_id);
         if let Some(hwnd) = self.native_window.take() {
             window::host::release_window(hwnd);
@@ -1238,6 +1599,9 @@ impl Component for ChronosNaviApp {
             remote_suggestions: Vec::new(),
             suggestion_selected: None,
             suggestion_seq: 0,
+            suggestion_seq_counter: Arc::new(AtomicU64::new(0)),
+            downloads_popup_state: None,
+            suggestions_popup_state: None,
             sidebar_anim: if cfg.tab_bar_mode == TabBarMode::Vertical {
                 1.0
             } else {
@@ -1607,20 +1971,24 @@ impl Component for ChronosNaviApp {
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
         match message {
             Message::AddressDraftChanged(text) => {
+                if text == self.address_draft {
+                    return;
+                }
                 self.address_draft = text.clone();
+                self.address_editing = true;
                 self.suggestion_selected = None;
-                if self.address_editing {
-                    if text.trim().is_empty() {
-                        self.remote_suggestions.clear();
-                        if self.active_popover == PopoverKind::SearchSuggestions {
-                            self.set_popover(PopoverKind::None, context);
-                        }
-                    } else {
-                        if self.active_popover != PopoverKind::SearchSuggestions {
-                            self.set_popover(PopoverKind::SearchSuggestions, context);
-                        }
-                        self.request_search_suggestions(&text, context);
+                if text.trim().is_empty() {
+                    self.remote_suggestions.clear();
+                    if self.active_popover == PopoverKind::SearchSuggestions {
+                        self.set_popover(PopoverKind::None, context);
                     }
+                } else {
+                    if self.active_popover != PopoverKind::SearchSuggestions {
+                        self.set_popover(PopoverKind::SearchSuggestions, context);
+                    } else {
+                        self.sync_floating_suggestions_popup(context);
+                    }
+                    self.request_search_suggestions(&text, context);
                 }
             }
             Message::BeginAddressEdit => {
@@ -1972,6 +2340,7 @@ impl Component for ChronosNaviApp {
                             Some(0) | None => count - 1,
                             Some(i) => i - 1,
                         });
+                        self.sync_floating_suggestions_popup(context);
                     }
                 }
             }
@@ -1984,6 +2353,7 @@ impl Component for ChronosNaviApp {
                             Some(i) if i + 1 < count => i + 1,
                             _ => 0,
                         });
+                        self.sync_floating_suggestions_popup(context);
                     }
                 }
             }
@@ -2007,6 +2377,9 @@ impl Component for ChronosNaviApp {
             Message::SuggestionsFetched { seq, items } => {
                 if seq == self.suggestion_seq {
                     self.remote_suggestions = items;
+                    if self.active_popover == PopoverKind::SearchSuggestions {
+                        self.sync_floating_suggestions_popup(context);
+                    }
                 }
             }
             Message::FaviconLoaded { host, path } => {
@@ -2026,6 +2399,7 @@ impl Component for ChronosNaviApp {
                         self.cef.control_download(id, DownloadControl::Pause);
                     }
                 }
+                self.sync_floating_downloads_popup(context);
             }
             Message::DownloadCancel(id) => {
                 if let Some(rec) = self.downloads.iter_mut().find(|d| d.id == id) {
@@ -2033,6 +2407,7 @@ impl Component for ChronosNaviApp {
                     rec.is_in_progress = false;
                 }
                 self.cef.control_download(id, DownloadControl::Cancel);
+                self.sync_floating_downloads_popup(context);
             }
             Message::DownloadReveal(path) => {
                 window::host::reveal_in_file_explorer(&path);
@@ -2043,7 +2418,7 @@ impl Component for ChronosNaviApp {
                 if self.downloads.is_empty() && self.active_popover == PopoverKind::Downloads {
                     self.set_popover(PopoverKind::None, context);
                 } else {
-                    self.sync_viewports(context);
+                    self.sync_floating_downloads_popup(context);
                 }
             }
             Message::AnimTick => {
@@ -2056,10 +2431,10 @@ impl Component for ChronosNaviApp {
 
                 let target_sidebar = if self.sidebar_visible { 1.0 } else { 0.0 };
                 let prev_sidebar = self.sidebar_anim;
-                // Smooth cubic ease-out ~220ms
-                let sb_step = 1.0 - (-dt * 15.0).exp();
+                // Smooth ~200ms ease-out slide without per-frame CEF resizing
+                let sb_step = 1.0 - (-dt * 16.5).exp();
                 self.sidebar_anim += (target_sidebar - self.sidebar_anim) * sb_step;
-                if (self.sidebar_anim - target_sidebar).abs() <= 0.012 {
+                if (self.sidebar_anim - target_sidebar).abs() <= 0.01 {
                     self.sidebar_anim = target_sidebar;
                 }
 
@@ -2088,7 +2463,8 @@ impl Component for ChronosNaviApp {
                     }
                 }
 
-                let mut need_viewport_sync = (self.sidebar_anim - prev_sidebar).abs() > 0.002;
+                let mut need_viewport_sync =
+                    !self.sidebar_visible && prev_sidebar > 0.01 && self.sidebar_anim <= 0.01;
                 if let Some(tr) = &self.viewport_transition
                     && tr.started.elapsed().as_millis() as u64 >= tr.duration_ms
                 {
@@ -2454,6 +2830,18 @@ impl ChronosNaviApp {
             },
         ];
 
+        let history: Vec<ui::sidebar::SidebarHistoryEntry> = self
+            .history
+            .iter()
+            .take(8)
+            .map(|(title, url)| ui::sidebar::SidebarHistoryEntry {
+                title: title.clone(),
+                url: url.clone(),
+                favicon_path: self.favicon_for_url(url),
+                on_open: context.message(Message::NavigateActive(url.clone())),
+            })
+            .collect();
+
         ui::sidebar::build(ui::sidebar::SidebarModel {
             visible: self.sidebar_visible,
             anim_progress: self.sidebar_anim,
@@ -2466,6 +2854,7 @@ impl ChronosNaviApp {
             tabs,
             groups,
             favorites,
+            history,
             on_new_tab: context.message(Message::NewTab(None)),
             on_new_private_window: context.message(Message::NewPrivateWindow),
             on_create_group: context.message(Message::CreateGroupForActiveTab),
@@ -2719,89 +3108,7 @@ impl ChronosNaviApp {
                     on_close: context.message(Message::DismissOverlay),
                 })
             }
-            PopoverKind::Downloads => {
-                let items: Vec<ui::popovers::DownloadEntryView> = self
-                    .downloads
-                    .iter()
-                    .map(|d| {
-                        let status_line = if d.is_canceled {
-                            "Canceled".to_owned()
-                        } else if d.is_complete {
-                            if d.total_bytes > 0 {
-                                format!("Completed  ·  {}", format_bytes(d.total_bytes))
-                            } else if d.received_bytes > 0 {
-                                format!("Completed  ·  {}", format_bytes(d.received_bytes))
-                            } else {
-                                "Completed".to_owned()
-                            }
-                        } else if d.is_paused {
-                            if d.total_bytes > 0 {
-                                format!(
-                                    "Paused  ·  {} of {}",
-                                    format_bytes(d.received_bytes),
-                                    format_bytes(d.total_bytes)
-                                )
-                            } else {
-                                format!("Paused  ·  {}", format_bytes(d.received_bytes))
-                            }
-                        } else if d.total_bytes > 0 {
-                            format!(
-                                "{} of {}",
-                                format_bytes(d.received_bytes),
-                                format_bytes(d.total_bytes)
-                            )
-                        } else {
-                            format!("Downloading  ·  {}", format_bytes(d.received_bytes))
-                        };
-                        let reveal_path = d.full_path.clone();
-                        ui::popovers::DownloadEntryView {
-                            file_name: d.filename.clone(),
-                            status_line,
-                            progress_fraction: d.progress_fraction().unwrap_or(0.2),
-                            in_progress: d.is_in_progress && !d.is_complete && !d.is_canceled,
-                            is_paused: d.is_paused,
-                            is_complete: d.is_complete,
-                            has_path: !d.full_path.is_empty(),
-                            on_pause_resume: context.message(Message::DownloadPauseResume(d.id)),
-                            on_cancel: context.message(Message::DownloadCancel(d.id)),
-                            on_reveal: context.message(Message::DownloadReveal(reveal_path)),
-                        }
-                    })
-                    .collect();
-                ui::popovers::build_downloads_popover(ui::popovers::DownloadsPopoverModel {
-                    anim_progress: self.popover_anim,
-                    is_light: cfg.theme.is_light(),
-                    items,
-                    on_clear: context.message(Message::DownloadClearCompleted),
-                    on_close: context.message(Message::DismissOverlay),
-                })
-            }
-            PopoverKind::SearchSuggestions => {
-                let raw_items = self.build_suggestion_items(cfg);
-                let items: Vec<ui::popovers::SearchSuggestionRow> = raw_items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (section, title, subtitle, favicon_path, target))| {
-                        ui::popovers::SearchSuggestionRow {
-                            section,
-                            title,
-                            subtitle,
-                            is_selected: self.suggestion_selected == Some(i),
-                            favicon_path,
-                            on_activate: context.message(Message::ActivateSuggestion(target)),
-                        }
-                    })
-                    .collect();
-                ui::popovers::build_search_suggestions(
-                    ui::popovers::SearchSuggestionsPopoverModel {
-                        anim_progress: self.popover_anim,
-                        is_light: cfg.theme.is_light(),
-                        query: self.address_draft.clone(),
-                        items,
-                        on_close: context.message(Message::DismissOverlay),
-                    },
-                )
-            }
+            PopoverKind::Downloads | PopoverKind::SearchSuggestions => View::empty(),
         }
     }
 }
