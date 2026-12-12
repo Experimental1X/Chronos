@@ -1908,9 +1908,9 @@ impl SettingsWindow {
                                                         card.exp_year
                                                     ))
                                                     .font_size(11.0)
-                                                    .foreground(Brush::from(
-                                                        secondary_text_color(),
-                                                    )),
+                                                    .foreground(
+                                                        Brush::from(secondary_text_color()),
+                                                    ),
                                             )),
                                             Button::new()
                                                 .height(26.0)
@@ -2017,9 +2017,9 @@ impl SettingsWindow {
                                                         alias.site
                                                     ))
                                                     .font_size(11.0)
-                                                    .foreground(Brush::from(
-                                                        secondary_text_color(),
-                                                    )),
+                                                    .foreground(
+                                                        Brush::from(secondary_text_color()),
+                                                    ),
                                             )),
                                             Button::new()
                                                 .height(26.0)
@@ -2282,9 +2282,9 @@ impl SettingsWindow {
                                                 TextBlock::new()
                                                     .text(pk.username)
                                                     .font_size(11.0)
-                                                    .foreground(Brush::from(
-                                                        secondary_text_color(),
-                                                    )),
+                                                    .foreground(
+                                                        Brush::from(secondary_text_color()),
+                                                    ),
                                             )),
                                             Button::new()
                                                 .height(26.0)
@@ -2439,7 +2439,8 @@ impl SettingsWindow {
             ),
         ]);
 
-        let network_card = setting_card(vec![
+        let network_card =
+            setting_card(vec![
             section_title("DNS-over-HTTPS (DoH) & Proxy"),
             toggle_setting(
                 "Enable Local DoH:",
@@ -2540,7 +2541,11 @@ impl SettingsWindow {
                 context.callback(SettingsMessage::ToggleBlockAllCookies),
             ),
             Grid::new()
-                .columns([GridLength::Pixel(230.0), GridLength::Star(1.0), GridLength::Auto])
+                .columns([
+                    GridLength::Pixel(230.0),
+                    GridLength::Star(1.0),
+                    GridLength::Auto,
+                ])
                 .column_spacing(12.0)
                 .children((
                     TextBlock::new()
@@ -2648,9 +2653,7 @@ impl SettingsWindow {
                             .horizontal_content_alignment(HorizontalAlignment::Stretch)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding_overrides())
-                            .on_click(
-                                context.message(SettingsMessage::SelectWebsiteCategory(idx)),
-                            )
+                            .on_click(context.message(SettingsMessage::SelectWebsiteCategory(idx)))
                             .content(
                                 Grid::new()
                                     .columns([GridLength::Auto, GridLength::Star(1.0)])
@@ -3163,7 +3166,10 @@ impl SettingsWindow {
                 .margin(Thickness::new(8.0, 10.0, 8.0, 10.0))
                 .into()
         } else {
-            StackPanel::new().spacing(4.0).keyed_children(left_rows).into()
+            StackPanel::new()
+                .spacing(4.0)
+                .keyed_children(left_rows)
+                .into()
         };
 
         let left_pane = Border::new()
@@ -3710,23 +3716,20 @@ fn tab_layout_preview_card(
             .columns([GridLength::Pixel(36.0), GridLength::Star(1.0)])
             .column_spacing(5.0)
             .children((
-                StackPanel::new()
-                    .spacing(3.0)
-                    .grid_column(0)
-                    .children((
-                        Border::new()
-                            .height(6.0)
-                            .corner_radius(CornerRadius::uniform(3.0))
-                            .background(Brush::from(active_pill)),
-                        Border::new()
-                            .height(6.0)
-                            .corner_radius(CornerRadius::uniform(3.0))
-                            .background(Brush::from(pill_col)),
-                        Border::new()
-                            .height(6.0)
-                            .corner_radius(CornerRadius::uniform(3.0))
-                            .background(Brush::from(pill_col)),
-                    )),
+                StackPanel::new().spacing(3.0).grid_column(0).children((
+                    Border::new()
+                        .height(6.0)
+                        .corner_radius(CornerRadius::uniform(3.0))
+                        .background(Brush::from(active_pill)),
+                    Border::new()
+                        .height(6.0)
+                        .corner_radius(CornerRadius::uniform(3.0))
+                        .background(Brush::from(pill_col)),
+                    Border::new()
+                        .height(6.0)
+                        .corner_radius(CornerRadius::uniform(3.0))
+                        .background(Brush::from(pill_col)),
+                )),
                 Border::new()
                     .height(24.0)
                     .corner_radius(CornerRadius::uniform(5.0))
