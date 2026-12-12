@@ -3861,9 +3861,9 @@ fn start_page_data_url_with_bookmarks(
         let href = escape_html_attr(&bm.url);
         let label = escape_html_attr(&bm.title);
         fav_html.push_str(&format!(
-            "<a class="fav-item" href="{href}"><div class="squircle" style="background:{bg}">{badge}</div><span class="fav-label">{label}</span></a>
-"
+            r#"<a class="fav-item" href="{href}"><div class="squircle" style="background:{bg}">{badge}</div><span class="fav-label">{label}</span></a>"#
         ));
+        fav_html.push('\n');
     }
     let title = if is_private {
         "Private Browsing"
