@@ -32,12 +32,12 @@ use crate::tabs::{
 use crate::ui;
 use crate::ui::floating::{
     DOWNLOADS_POPUP_TITLE_PREFIX, FloatingAnchor, FloatingDownloadItem, FloatingDownloadsAction,
-    FloatingDownloadsInput, FloatingDownloadsState, FloatingDownloadsWindow, FloatingSuggestionItem,
-    FloatingSuggestionsAction, FloatingSuggestionsInput, FloatingSuggestionsState,
-    FloatingSuggestionsWindow, FloatingToolbarAction, FloatingToolbarContent,
-    FloatingToolbarPopoverInput, FloatingToolbarPopoverState, FloatingToolbarPopoverWindow,
-    FloatingVaultCard, FloatingVaultCred, SUGGESTIONS_POPUP_TITLE_PREFIX,
-    TOOLBAR_POPOVER_TITLE_PREFIX,
+    FloatingDownloadsInput, FloatingDownloadsState, FloatingDownloadsWindow,
+    FloatingSuggestionItem, FloatingSuggestionsAction, FloatingSuggestionsInput,
+    FloatingSuggestionsState, FloatingSuggestionsWindow, FloatingToolbarAction,
+    FloatingToolbarContent, FloatingToolbarPopoverInput, FloatingToolbarPopoverState,
+    FloatingToolbarPopoverWindow, FloatingVaultCard, FloatingVaultCred,
+    SUGGESTIONS_POPUP_TITLE_PREFIX, TOOLBAR_POPOVER_TITLE_PREFIX,
 };
 use crate::ui::popovers::PopoverKind;
 use crate::vault;
@@ -1635,8 +1635,8 @@ impl ChronosNaviApp {
                 .clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0)),
         };
         let top_dips = cfg.tab_bar_mode.top_bar_height() + 2.0;
-        let caret_right_margin_dips = (left_dips + width_dips - target_center_dips - 7.0)
-            .clamp(18.0, width_dips - 32.0);
+        let caret_right_margin_dips =
+            (left_dips + width_dips - target_center_dips - 7.0).clamp(18.0, width_dips - 32.0);
 
         let (sx, sy) = window::host::client_to_screen_point(
             parent,
@@ -1802,12 +1802,11 @@ impl ChronosNaviApp {
         }));
         self.toolbar_popover_state = Some(Arc::clone(&shared));
         let tx = Mutex::new(self.floating_tx.clone());
-        let on_action: Arc<dyn Fn(FloatingToolbarAction) + Send + Sync> =
-            Arc::new(move |action| {
-                if let Ok(guard) = tx.lock() {
-                    let _ = guard.send(FloatingCommand::Toolbar(action));
-                }
-            });
+        let on_action: Arc<dyn Fn(FloatingToolbarAction) + Send + Sync> = Arc::new(move |action| {
+            if let Ok(guard) = tx.lock() {
+                let _ = guard.send(FloatingCommand::Toolbar(action));
+            }
+        });
         let input = FloatingToolbarPopoverInput {
             window_title: self.toolbar_popover_title(),
             state: shared,

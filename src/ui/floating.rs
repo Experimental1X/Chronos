@@ -1371,14 +1371,14 @@ impl Component for FloatingToolbarPopoverWindow {
                         FloatingToolbarAction::VaultUnlockHello,
                     )),
                     on_new_username_changed: context.callback(|v| {
-                        FloatingToolbarPopoverMsg::Action(
-                            FloatingToolbarAction::VaultNewUserDraft(v),
-                        )
+                        FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::VaultNewUserDraft(
+                            v,
+                        ))
                     }),
                     on_new_password_changed: context.callback(|v| {
-                        FloatingToolbarPopoverMsg::Action(
-                            FloatingToolbarAction::VaultNewPassDraft(v),
-                        )
+                        FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::VaultNewPassDraft(
+                            v,
+                        ))
                     }),
                     on_save_credential: context.message(FloatingToolbarPopoverMsg::Action(
                         FloatingToolbarAction::VaultSaveCredential,
