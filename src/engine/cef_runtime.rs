@@ -27,6 +27,8 @@ pub enum EngineEvent {
     AddressChanged { tab_id: TabId, url: String },
     /// A tab's document title changed.
     TitleChanged { tab_id: TabId, title: String },
+    /// A tab's loading progress changed (`0..=1000` mapped to `0.0..=1.0`).
+    LoadingProgress { tab_id: TabId, progress_milli: u16 },
     /// Navigation loading state and history stack availability changed.
     LoadingStateChanged {
         tab_id: TabId,
@@ -1202,6 +1204,17 @@ mod imp {
                         },
                     );
                 }
+            }
+
+            fn on_loading_progress_change(&self, _browser: Option<&mut Browser>, progress: f64) {
+                let clamped = (progress.clamp(0.0, 1.0) * 1000.0).round() as u16;
+                self.shared.emit(
+                    self.window_id,
+                    EngineEvent::LoadingProgress {
+                        tab_id: self.tab_id,
+                        progress_milli: clamped,
+                    },
+                );
             }
         }
     }

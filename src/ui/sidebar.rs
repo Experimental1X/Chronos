@@ -36,8 +36,8 @@ pub struct SidebarTabEntry {
 
 #[derive(Debug, Clone)]
 pub struct SidebarFavorite {
-    pub title: &'static str,
-    pub url: &'static str,
+    pub title: String,
+    pub url: String,
     pub favicon_path: Option<std::path::PathBuf>,
     pub on_open: Callback<()>,
 }

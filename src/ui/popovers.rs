@@ -4,7 +4,7 @@
 //! - Safari Actions & Customize Toolbar popover.
 
 use windows_reactor::{
-    Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ContentControl,
+    Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ComboBox, ContentControl,
     CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key,
     LayoutControl, Orientation, PasswordBox, PasswordRevealMode, PathIcon, ResourceOverrides,
     ResourceValue, ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming,
@@ -33,13 +33,18 @@ pub enum PopoverKind {
     ActionsAndCustomize,
     Downloads,
     SearchSuggestions,
+    AddBookmark,
 }
 
 impl PopoverKind {
     /// Horizontal viewport inset in DIPs reserved beside the CEF surface when open.
     pub fn drawer_width(self) -> f64 {
         match self {
-            Self::None | Self::TabOverview | Self::SearchSuggestions | Self::Downloads => 0.0,
+            Self::None
+            | Self::TabOverview
+            | Self::SearchSuggestions
+            | Self::Downloads
+            | Self::AddBookmark => 0.0,
             Self::PrivacyReport
             | Self::PageMenu
             | Self::VaultQuick
@@ -117,8 +122,22 @@ pub struct ShareHandoffPopoverModel {
     pub status_notice: Option<String>,
     pub on_native_share: Callback<()>,
     pub on_copy_link: Callback<()>,
+    pub on_add_bookmark: Callback<()>,
+    pub on_add_reading_list: Callback<()>,
     pub on_save_shortcut: Callback<()>,
     pub on_close: Callback<()>,
+}
+
+pub struct AddBookmarkPopoverModel {
+    pub anim_progress: f64,
+    pub is_light: bool,
+    pub title_draft: String,
+    pub url: String,
+    pub folder_index: usize,
+    pub on_title_changed: Callback<String>,
+    pub on_folder_changed: Callback<Option<usize>>,
+    pub on_cancel: Callback<()>,
+    pub on_add: Callback<()>,
 }
 
 pub struct VaultQuickCredential {
@@ -1203,6 +1222,8 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
         "Windows Native Share",
         model.on_native_share,
     ));
+    rows.push(action_btn("Add Bookmark...", model.on_add_bookmark));
+    rows.push(action_btn("Add to Reading List", model.on_add_reading_list));
     rows.push(action_btn("Copy Page Link", model.on_copy_link));
     rows.push(action_btn(
         "Save .url Shortcut to Downloads",
@@ -1221,6 +1242,71 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
     }
 
     let _ = model.title;
+    wrap_popover_card(
+        rows,
+        HorizontalAlignment::Right,
+        model.anim_progress,
+        model.is_light,
+    )
+}
+
+pub fn build_add_bookmark(model: AddBookmarkPopoverModel) -> View {
+    let subtitle = if model.url.trim().is_empty() {
+        "Save current page to your Safari library".to_owned()
+    } else {
+        model.url.clone()
+    };
+
+    let folder_picker = ComboBox::new()
+        .items_source(vec!["Favorites", "Bookmarks", "Reading List"])
+        .selected_index(Some(model.folder_index.min(2)))
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .on_selection_changed(model.on_folder_changed);
+
+    let title_input = TextBox::new()
+        .text(model.title_draft)
+        .placeholder_text("Bookmark title")
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .on_text_changed(model.on_title_changed);
+
+    let footer = Grid::new()
+        .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
+        .column_spacing(8.0)
+        .margin(Thickness::new(0.0, 6.0, 0.0, 0.0))
+        .children((
+            Button::new()
+                .min_width(82.0)
+                .height(30.0)
+                .grid_column(1)
+                .on_click(model.on_cancel.clone())
+                .content(TextBlock::new().text("Cancel").font_size(12.0)),
+            Button::new()
+                .min_width(84.0)
+                .height(30.0)
+                .style(ButtonStyle::Accent)
+                .grid_column(2)
+                .on_click(model.on_add)
+                .content(TextBlock::new().text("Add").font_size(12.0)),
+        ));
+
+    let rows: Vec<View> = vec![
+        popover_header("Add Bookmark", &subtitle, model.on_cancel),
+        TextBlock::new()
+            .text("Add this page to:")
+            .font_size(11.5)
+            .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93)))
+            .into(),
+        folder_picker.into(),
+        TextBlock::new()
+            .text("Title")
+            .font_size(11.5)
+            .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93)))
+            .margin(Thickness::new(0.0, 4.0, 0.0, 0.0))
+            .into(),
+        title_input.into(),
+        footer.into(),
+    ];
+
     wrap_popover_card(
         rows,
         HorizontalAlignment::Right,

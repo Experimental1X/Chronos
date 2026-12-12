@@ -23,8 +23,8 @@ use crate::engine::{
 };
 use crate::platform;
 use crate::state::{
-    AppServices, CrossWindowCommand, START_PAGE_TOKEN, SearchEngine, SettingsPane,
-    default_user_data_dir,
+    AppServices, BookmarkEntry, BookmarkFolder, CrossWindowCommand, START_PAGE_TOKEN, SearchEngine,
+    SettingsPane, default_bookmarks, default_user_data_dir,
 };
 use crate::tabs::{
     CloseTabOutcome, GroupId, TabBarMode, TabGroupColor, TabId, TabManager, ToolbarItemId,
@@ -177,6 +177,11 @@ pub enum Message {
     ShareNative,
     ShareCopyLink,
     ShareSaveShortcut,
+    OpenAddBookmark,
+    AddToReadingList,
+    BookmarkTitleChanged(String),
+    BookmarkFolderChanged(usize),
+    BookmarkConfirm,
     TogglePip,
     GoBack,
     GoForward,
@@ -239,6 +244,16 @@ pub enum Message {
     ExternalSync,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidebarTransitionPhase {
+    /// Frame 0: WinUI snapshot is mounted while CEF stays visible for 1 frame so it paints first.
+    PendingPaint(Instant),
+    /// Frame 1..N (200ms): CEF is hidden, zero SetWindowPos calls, smooth sidebar opacity slide.
+    Animating,
+    /// Post-200ms: CEF resizes once and shows while snapshot remains 1 frame before cleanup.
+    PendingCleanup(Instant),
+}
+
 #[derive(Debug, Clone)]
 struct ViewportTransitionState {
     kind: ui::popovers::ViewportTransitionKind,
@@ -279,9 +294,18 @@ pub struct ChronosNaviApp {
     sidebar_anim: f64,
     sidebar_anim_from: f64,
     sidebar_anim_started: Option<Instant>,
+    sidebar_transition_phase: Option<SidebarTransitionPhase>,
+    pending_sidebar_visible: Option<bool>,
     popover_anim: f64,
     download_bounce: f64,
     popover_anim_started: Option<Instant>,
+    overview_enter_pending: bool,
+    overview_closing: Option<(Instant, Option<TabId>)>,
+    load_bar_progress: f64,
+    load_bar_opacity: f64,
+    load_bar_fade_started: Option<Instant>,
+    bookmark_title_draft: String,
+    bookmark_folder_index: usize,
     viewport_transition: Option<ViewportTransitionState>,
     tab_open_anims: HashMap<TabId, Instant>,
     closing_tab_anim: Option<(TabId, Instant)>,
@@ -356,7 +380,11 @@ impl ChronosNaviApp {
     fn is_animating(&self) -> bool {
         let target_sidebar = if self.sidebar_visible { 1.0 } else { 0.0 };
         (self.sidebar_anim - target_sidebar).abs() > 0.01
+            || self.sidebar_transition_phase.is_some()
             || (self.active_popover != PopoverKind::None && self.popover_anim < 0.99)
+            || self.overview_enter_pending
+            || self.overview_closing.is_some()
+            || self.load_bar_fade_started.is_some()
             || self.download_bounce > 0.01
             || self.viewport_transition.is_some()
             || !self.tab_open_anims.is_empty()
@@ -443,28 +471,75 @@ impl ChronosNaviApp {
     }
 
     fn set_sidebar_visible(&mut self, visible: bool, context: &ComponentContext<Self>) {
-        if self.sidebar_visible != visible {
-            let active_id = self.tabs.active_tab_id();
-            let snap = self.capture_transition_snapshot(active_id);
+        let current_target = self.pending_sidebar_visible.unwrap_or(self.sidebar_visible);
+        if current_target == visible {
+            return;
+        }
+        let active_id = self.tabs.active_tab_id();
+        let snap = self.capture_transition_snapshot(active_id);
+        if snap.is_some() {
+            if let Some(prev) = self.viewport_transition.take()
+                && prev.cleanup_snapshot
+                && let Some(old) = prev.snapshot_path
+            {
+                let _ = std::fs::remove_file(old);
+            }
+            // Phase 0 (PendingPaint): mount the WinUI snapshot Image while keeping CEF visible
+            // for 1 render frame so WinUI paints the bitmap before CEF hides (zero flash).
+            self.viewport_transition = Some(ViewportTransitionState {
+                kind: ui::popovers::ViewportTransitionKind::SidebarSlide,
+                started: Instant::now(),
+                duration_ms: 420,
+                snapshot_path: snap,
+                cleanup_snapshot: true,
+            });
+            self.pending_sidebar_visible = Some(visible);
+            self.sidebar_transition_phase =
+                Some(SidebarTransitionPhase::PendingPaint(Instant::now()));
+            self.ensure_animation_loop(context);
+        } else {
+            self.sidebar_transition_phase = None;
+            self.pending_sidebar_visible = None;
             self.sidebar_anim_from = self.sidebar_anim;
             self.sidebar_anim_started = Some(Instant::now());
             self.sidebar_visible = visible;
-            if snap.is_some() {
-                self.start_viewport_transition(
-                    ui::popovers::ViewportTransitionKind::SidebarSlide,
-                    200,
-                    snap,
-                    true,
-                    context,
-                );
-            } else {
-                self.ensure_animation_loop(context);
-                self.sync_viewports(context);
-            }
+            self.ensure_animation_loop(context);
+            self.sync_viewports(context);
         }
     }
 
+    fn begin_close_tab_overview(
+        &mut self,
+        select_tab: Option<TabId>,
+        context: &ComponentContext<Self>,
+    ) {
+        if self.active_popover == PopoverKind::TabOverview && self.overview_closing.is_none() {
+            self.overview_enter_pending = false;
+            self.popover_anim_started = None;
+            self.overview_closing = Some((Instant::now(), select_tab));
+            self.ensure_animation_loop(context);
+        }
+    }
+
+    fn open_add_bookmark(&mut self, context: &ComponentContext<Self>) {
+        let title = self
+            .tabs
+            .active_tab()
+            .map(|t| t.display_title().to_owned())
+            .unwrap_or_default();
+        self.bookmark_title_draft = title;
+        self.bookmark_folder_index = 0;
+        self.set_popover(PopoverKind::AddBookmark, context);
+    }
+
     fn set_popover(&mut self, next: PopoverKind, context: &ComponentContext<Self>) {
+        if self.active_popover == PopoverKind::TabOverview
+            && next == PopoverKind::None
+            && self.overview_closing.is_none()
+        {
+            self.begin_close_tab_overview(None, context);
+            return;
+        }
         if next == PopoverKind::TabOverview && self.active_popover != PopoverKind::TabOverview {
             self.capture_visible_tab_thumbnails();
             self.tab_overview_search.clear();
@@ -473,14 +548,28 @@ impl ChronosNaviApp {
             self.sidebar_anim = 0.0;
             self.sidebar_anim_from = 0.0;
             self.sidebar_anim_started = None;
+            self.sidebar_transition_phase = None;
+            self.pending_sidebar_visible = None;
+            self.overview_closing = None;
         }
         let changed = self.active_popover != next;
         self.active_popover = next;
-        if changed && next != PopoverKind::None {
+        if changed && next == PopoverKind::TabOverview {
+            // Mount at opacity 0.0 first so WinUI realizes layout, then animate 0.0 -> 1.0 over 220ms.
+            self.popover_anim = 0.0;
+            self.popover_anim_started = None;
+            self.overview_enter_pending = true;
+            self.overview_closing = None;
+            self.ensure_animation_loop(context);
+        } else if changed && next != PopoverKind::None {
+            self.overview_enter_pending = false;
+            self.overview_closing = None;
             self.popover_anim = 0.0;
             self.popover_anim_started = Some(Instant::now());
             self.ensure_animation_loop(context);
         } else if changed {
+            self.overview_enter_pending = false;
+            self.overview_closing = None;
             self.popover_anim = 1.0;
             self.popover_anim_started = None;
         }
@@ -922,8 +1011,16 @@ impl ChronosNaviApp {
             );
         }
 
+        let hide_cef_for_transition = self.viewport_transition.is_some()
+            && !matches!(
+                self.sidebar_transition_phase,
+                Some(
+                    SidebarTransitionPhase::PendingPaint(_)
+                        | SidebarTransitionPhase::PendingCleanup(_)
+                )
+            );
         let overlay_open =
-            self.active_popover == PopoverKind::TabOverview || self.viewport_transition.is_some();
+            self.active_popover == PopoverKind::TabOverview || hide_cef_for_transition;
         self.cef
             .sync_window_viewports(self.window_id, parent, &specs, overlay_open);
     }
@@ -945,6 +1042,15 @@ impl ChronosNaviApp {
                 if tab_id == self.tabs.active_tab_id() {
                     self.address_editing = false;
                     self.address_draft = display_url_for(&normalized, cfg.show_full_url, false);
+                    if normalized != START_PAGE_TOKEN {
+                        self.load_bar_progress = 0.08;
+                        self.load_bar_opacity = 1.0;
+                        self.load_bar_fade_started = None;
+                    } else {
+                        self.load_bar_progress = 0.0;
+                        self.load_bar_opacity = 0.0;
+                        self.load_bar_fade_started = None;
+                    }
                 }
                 let engine_url = engine_url_for(
                     &normalized,
@@ -1046,10 +1152,54 @@ impl ChronosNaviApp {
                 can_go_back,
                 can_go_forward,
             } => {
+                let is_start = self
+                    .tabs
+                    .tab_by_id(tab_id)
+                    .is_some_and(|t| t.url == START_PAGE_TOKEN);
                 if let Some(tab) = self.tabs.tab_by_id_mut(tab_id) {
                     tab.is_loading = is_loading;
                     tab.can_go_back = can_go_back;
                     tab.can_go_forward = can_go_forward;
+                    if !is_loading {
+                        tab.load_progress = 1.0;
+                    }
+                }
+                if tab_id == self.tabs.active_tab_id() && !is_start {
+                    if is_loading {
+                        if self.load_bar_opacity <= 0.01 {
+                            self.load_bar_progress = 0.08;
+                        }
+                        self.load_bar_opacity = 1.0;
+                        self.load_bar_fade_started = None;
+                    } else if self.load_bar_opacity > 0.01 {
+                        self.load_bar_progress = 1.0;
+                        self.load_bar_fade_started.get_or_insert_with(Instant::now);
+                        self.ensure_animation_loop(context);
+                    }
+                }
+            }
+            EngineEvent::LoadingProgress {
+                tab_id,
+                progress_milli,
+            } => {
+                let progress = (progress_milli as f64 / 1000.0).clamp(0.0, 1.0);
+                let is_start = self
+                    .tabs
+                    .tab_by_id(tab_id)
+                    .is_some_and(|t| t.url == START_PAGE_TOKEN);
+                if let Some(tab) = self.tabs.tab_by_id_mut(tab_id) {
+                    tab.load_progress = progress;
+                }
+                if tab_id == self.tabs.active_tab_id() && !is_start {
+                    self.load_bar_progress = progress.max(0.06);
+                    if progress >= 0.999 {
+                        self.load_bar_opacity = self.load_bar_opacity.max(0.05);
+                        self.load_bar_fade_started.get_or_insert_with(Instant::now);
+                        self.ensure_animation_loop(context);
+                    } else {
+                        self.load_bar_opacity = 1.0;
+                        self.load_bar_fade_started = None;
+                    }
                 }
             }
             EngineEvent::OpenTabRequested { url } => {
@@ -1132,6 +1282,9 @@ impl ChronosNaviApp {
             }
             ShortcutAction::ToggleReaderMode => {
                 self.toggle_reader_mode();
+            }
+            ShortcutAction::AddBookmark => {
+                self.open_add_bookmark(context);
             }
             ShortcutAction::SuggestUp => {
                 if self.active_popover == PopoverKind::SearchSuggestions {
@@ -1604,6 +1757,7 @@ impl ChronosNaviApp {
             PopoverKind::ShareHandoff => (348.0, 445.0),
             PopoverKind::VaultQuick => (368.0, 455.0),
             PopoverKind::PrivacyReport => (360.0, 450.0),
+            PopoverKind::AddBookmark => (340.0, 260.0),
             _ => (348.0, 420.0),
         };
         let Some(parent) = self.native_window else {
@@ -1647,11 +1801,17 @@ impl ChronosNaviApp {
                 (avail_mid + 215.0).clamp(left_bound + 60.0, client_w_dips - 80.0)
             }
             PopoverKind::PrivacyReport => (left_bound + 218.0).min(client_w_dips - 80.0),
+            PopoverKind::AddBookmark => {
+                let avail_mid = (left_bound + (client_w_dips - caption_w - 200.0)) * 0.5;
+                avail_mid.clamp(left_bound + 120.0, client_w_dips - 180.0)
+            }
             _ => menu_center,
         };
 
         let left_dips = match kind {
             PopoverKind::PrivacyReport => (target_center_dips - 36.0)
+                .clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0)),
+            PopoverKind::AddBookmark => (target_center_dips - width_dips * 0.5)
                 .clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0)),
             _ => (target_center_dips - width_dips + 36.0)
                 .clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0)),
@@ -1788,6 +1948,18 @@ impl ChronosNaviApp {
                     report,
                 })
             }
+            PopoverKind::AddBookmark => {
+                let url = if active_url == START_PAGE_TOKEN {
+                    String::new()
+                } else {
+                    active_url.to_owned()
+                };
+                Some(FloatingToolbarContent::AddBookmark {
+                    title_draft: self.bookmark_title_draft.clone(),
+                    url,
+                    folder_index: self.bookmark_folder_index,
+                })
+            }
             _ => None,
         }
     }
@@ -1915,9 +2087,18 @@ impl Component for ChronosNaviApp {
                 0.0
             },
             sidebar_anim_started: None,
+            sidebar_transition_phase: None,
+            pending_sidebar_visible: None,
             popover_anim: 1.0,
             download_bounce: 0.0,
             popover_anim_started: None,
+            overview_enter_pending: false,
+            overview_closing: None,
+            load_bar_progress: 0.0,
+            load_bar_opacity: 0.0,
+            load_bar_fade_started: None,
+            bookmark_title_draft: String::new(),
+            bookmark_folder_index: 0,
             viewport_transition: None,
             tab_open_anims: HashMap::new(),
             closing_tab_anim: None,
@@ -2103,6 +2284,8 @@ impl Component for ChronosNaviApp {
             downloads_bounce: self.download_bounce,
             is_light: cfg.theme.is_light(),
             nav_press_pulse: self.current_nav_pulse(),
+            load_progress: self.load_bar_progress,
+            load_progress_opacity: self.load_bar_opacity,
         };
 
         let top_bar = ui::topbar::build_interactive(
@@ -2113,6 +2296,7 @@ impl Component for ChronosNaviApp {
                 on_back: context.message(Message::GoBack),
                 on_forward: context.message(Message::GoForward),
                 on_reload: context.message(Message::Reload),
+                on_add_bookmark: context.message(Message::OpenAddBookmark),
                 on_privacy_shield: context
                     .message(Message::TogglePopover(PopoverKind::PrivacyReport)),
                 on_page_menu: context.message(Message::TogglePopover(PopoverKind::PageMenu)),
@@ -2352,33 +2536,24 @@ impl Component for ChronosNaviApp {
             }
             Message::CloseTab(id) => self.close_tab_by_id(id, context),
             Message::SelectTab(id) => {
+                if self.active_popover == PopoverKind::TabOverview {
+                    self.begin_close_tab_overview(Some(id), context);
+                    return;
+                }
                 let prev_active = self.tabs.active_tab_id();
-                let closing_overview = self.active_popover == PopoverKind::TabOverview;
-                let prev_snap = if !closing_overview && prev_active != id {
+                let prev_snap = if prev_active != id {
                     self.capture_visible_tab_thumbnails();
                     self.capture_transition_snapshot(prev_active)
                 } else {
                     None
                 };
-                let target_thumb = self
-                    .tabs
-                    .tab_by_id(id)
-                    .and_then(|t| t.thumbnail_path.clone());
                 let switched = self.tabs.switch_to(id);
-                if switched || closing_overview {
+                if switched {
                     self.active_popover = PopoverKind::None;
                     self.tab_overview_search.clear();
                     self.address_editing = false;
                     self.sync_address_from_active();
-                    if closing_overview {
-                        self.start_viewport_transition(
-                            ui::popovers::ViewportTransitionKind::OverviewZoomOut,
-                            240,
-                            target_thumb,
-                            false,
-                            context,
-                        );
-                    } else if switched && prev_snap.is_some() {
+                    if prev_snap.is_some() {
                         self.start_viewport_transition(
                             ui::popovers::ViewportTransitionKind::TabSwitch,
                             150,
@@ -2557,6 +2732,49 @@ impl Component for ChronosNaviApp {
                         self.share_notice = Some(err);
                     }
                 }
+            }
+            Message::OpenAddBookmark => {
+                self.open_add_bookmark(context);
+            }
+            Message::AddToReadingList => {
+                let (title, url) = self
+                    .tabs
+                    .active_tab()
+                    .map(|t| (t.display_title().to_owned(), t.url.clone()))
+                    .unwrap_or_default();
+                if url.is_empty() || url == START_PAGE_TOKEN {
+                    self.share_notice =
+                        Some("Open a website first to add it to Reading List.".to_owned());
+                } else {
+                    self.services
+                        .add_bookmark(&title, &url, BookmarkFolder::ReadingList);
+                    self.request_favicon(&url, context);
+                    self.share_notice = Some("Added to Reading List.".to_owned());
+                }
+            }
+            Message::BookmarkTitleChanged(title) => {
+                self.bookmark_title_draft = title;
+            }
+            Message::BookmarkFolderChanged(idx) => {
+                self.bookmark_folder_index = idx.min(2);
+            }
+            Message::BookmarkConfirm => {
+                let (fallback_title, url) = self
+                    .tabs
+                    .active_tab()
+                    .map(|t| (t.display_title().to_owned(), t.url.clone()))
+                    .unwrap_or_default();
+                if !url.is_empty() && url != START_PAGE_TOKEN {
+                    let title = if self.bookmark_title_draft.trim().is_empty() {
+                        fallback_title
+                    } else {
+                        self.bookmark_title_draft.trim().to_owned()
+                    };
+                    let folder = BookmarkFolder::from_index(self.bookmark_folder_index);
+                    self.services.add_bookmark(&title, &url, folder);
+                    self.request_favicon(&url, context);
+                }
+                self.set_popover(PopoverKind::None, context);
             }
             Message::TogglePip => {
                 let id = self.tabs.active_tab_id();
@@ -2737,9 +2955,25 @@ impl Component for ChronosNaviApp {
                     .clamp(0.008, 0.05);
                 self.anim_last_tick = now;
 
+                let mut need_viewport_sync = false;
+
+                // 3-phase frame-synced sidebar snapshot handoff (zero flash, zero per-frame CEF resize):
+                // PendingPaint (1 frame) -> Animating (200ms) -> PendingCleanup (1 frame).
+                if let Some(SidebarTransitionPhase::PendingPaint(started)) =
+                    self.sidebar_transition_phase
+                    && started.elapsed() >= Duration::from_millis(24)
+                {
+                    if let Some(target_vis) = self.pending_sidebar_visible.take() {
+                        self.sidebar_visible = target_vis;
+                    }
+                    self.sidebar_anim_from = self.sidebar_anim;
+                    self.sidebar_anim_started = Some(Instant::now());
+                    self.sidebar_transition_phase = Some(SidebarTransitionPhase::Animating);
+                    need_viewport_sync = true;
+                }
+
                 let target_sidebar = if self.sidebar_visible { 1.0 } else { 0.0 };
                 let prev_sidebar = self.sidebar_anim;
-                // Smooth 200ms Apple cubic-bezier (0.22, 1.0, 0.36, 1.0) without per-frame CEF resizing
                 if let Some(started) = self.sidebar_anim_started {
                     let t = (started.elapsed().as_secs_f64() / 0.20).clamp(0.0, 1.0);
                     let eased = safari_ease_out(t);
@@ -2754,9 +2988,48 @@ impl Component for ChronosNaviApp {
                     self.sidebar_anim = target_sidebar;
                 }
 
-                if self.active_popover != PopoverKind::None && self.popover_anim < 1.0 {
+                if self.sidebar_transition_phase == Some(SidebarTransitionPhase::Animating)
+                    && self.sidebar_anim_started.is_none()
+                {
+                    self.sidebar_transition_phase =
+                        Some(SidebarTransitionPhase::PendingCleanup(Instant::now()));
+                    need_viewport_sync = true;
+                } else if let Some(SidebarTransitionPhase::PendingCleanup(started)) =
+                    self.sidebar_transition_phase
+                    && started.elapsed() >= Duration::from_millis(24)
+                {
+                    self.sidebar_transition_phase = None;
+                    if let Some(done) = self.viewport_transition.take()
+                        && done.cleanup_snapshot
+                        && let Some(old) = done.snapshot_path
+                    {
+                        let _ = std::fs::remove_file(old);
+                    }
+                }
+
+                // Tab Overview 2-phase Enter (220ms) & Exit (200ms) animations.
+                if let Some((started, target_tab)) = self.overview_closing {
+                    let t = (started.elapsed().as_secs_f64() / 0.20).clamp(0.0, 1.0);
+                    self.popover_anim = (1.0 - safari_ease_out(t)).clamp(0.0, 1.0);
+                    if t >= 1.0 {
+                        self.overview_closing = None;
+                        self.active_popover = PopoverKind::None;
+                        self.tab_overview_search.clear();
+                        self.popover_anim = 1.0;
+                        if let Some(tid) = target_tab {
+                            self.tabs.switch_to(tid);
+                            self.address_editing = false;
+                            self.sync_address_from_active();
+                        }
+                        need_viewport_sync = true;
+                    }
+                } else if self.overview_enter_pending {
+                    // Frame 0 mounted Tab Overview at opacity 0.0; begin 220ms ease-out now.
+                    self.overview_enter_pending = false;
+                    self.popover_anim_started = Some(Instant::now());
+                } else if self.active_popover != PopoverKind::None && self.popover_anim < 1.0 {
                     let dur_s = if self.active_popover == PopoverKind::TabOverview {
-                        0.24
+                        0.22
                     } else {
                         0.15
                     };
@@ -2771,6 +3044,17 @@ impl Component for ChronosNaviApp {
                     }
                 }
 
+                // Safari URL loading progress bar 200ms fade-out.
+                if let Some(started) = self.load_bar_fade_started {
+                    let t = (started.elapsed().as_secs_f64() / 0.20).clamp(0.0, 1.0);
+                    self.load_bar_opacity = (1.0 - t).clamp(0.0, 1.0);
+                    if t >= 1.0 {
+                        self.load_bar_opacity = 0.0;
+                        self.load_bar_progress = 0.0;
+                        self.load_bar_fade_started = None;
+                    }
+                }
+
                 if self.download_bounce > 0.0 {
                     let bounce_step = 1.0 - (-dt * 12.0).exp();
                     self.download_bounce *= 1.0 - bounce_step;
@@ -2779,18 +3063,21 @@ impl Component for ChronosNaviApp {
                     }
                 }
 
-                let mut need_viewport_sync =
-                    !self.sidebar_visible && prev_sidebar > 0.01 && self.sidebar_anim <= 0.01;
-                if let Some(tr) = &self.viewport_transition
-                    && tr.started.elapsed().as_millis() as u64 >= tr.duration_ms
-                {
-                    if let Some(done) = self.viewport_transition.take()
-                        && done.cleanup_snapshot
-                        && let Some(old) = done.snapshot_path
-                    {
-                        let _ = std::fs::remove_file(old);
+                if self.sidebar_transition_phase.is_none() {
+                    if !self.sidebar_visible && prev_sidebar > 0.01 && self.sidebar_anim <= 0.01 {
+                        need_viewport_sync = true;
                     }
-                    need_viewport_sync = true;
+                    if let Some(tr) = &self.viewport_transition
+                        && tr.started.elapsed().as_millis() as u64 >= tr.duration_ms
+                    {
+                        if let Some(done) = self.viewport_transition.take()
+                            && done.cleanup_snapshot
+                            && let Some(old) = done.snapshot_path
+                        {
+                            let _ = std::fs::remove_file(old);
+                        }
+                        need_viewport_sync = true;
+                    }
                 }
 
                 self.tab_open_anims
@@ -2882,7 +3169,16 @@ impl Component for ChronosNaviApp {
                             FloatingToolbarAction::ResetToolbar => Message::ResetToolbar,
                             FloatingToolbarAction::ShareNative => Message::ShareNative,
                             FloatingToolbarAction::ShareCopyLink => Message::ShareCopyLink,
+                            FloatingToolbarAction::ShareAddBookmark => Message::OpenAddBookmark,
+                            FloatingToolbarAction::ShareAddReadingList => Message::AddToReadingList,
                             FloatingToolbarAction::ShareSaveShortcut => Message::ShareSaveShortcut,
+                            FloatingToolbarAction::BookmarkTitleChanged(t) => {
+                                Message::BookmarkTitleChanged(t)
+                            }
+                            FloatingToolbarAction::BookmarkFolderChanged(idx) => {
+                                Message::BookmarkFolderChanged(idx)
+                            }
+                            FloatingToolbarAction::BookmarkConfirm => Message::BookmarkConfirm,
                             FloatingToolbarAction::VaultMasterPasswordDraft(p) => {
                                 Message::VaultMasterPasswordDraft(p)
                             }
@@ -3230,32 +3526,25 @@ impl ChronosNaviApp {
                 on_toggle: context.message(Message::ToggleGroupCollapsed(g.id)),
             })
             .collect();
-        let favorites = vec![
-            ui::sidebar::SidebarFavorite {
-                title: "Start Page",
-                url: START_PAGE_TOKEN,
-                favicon_path: None,
-                on_open: context.message(Message::NavigateActive(START_PAGE_TOKEN.into())),
-            },
-            ui::sidebar::SidebarFavorite {
-                title: "DuckDuckGo Search",
-                url: "https://duckduckgo.com",
-                favicon_path: self.favicon_for_url("https://duckduckgo.com"),
-                on_open: context.message(Message::NavigateActive("https://duckduckgo.com".into())),
-            },
-            ui::sidebar::SidebarFavorite {
-                title: "YouTube (4K/8K Codecs)",
-                url: "https://www.youtube.com",
-                favicon_path: self.favicon_for_url("https://www.youtube.com"),
-                on_open: context.message(Message::NavigateActive("https://www.youtube.com".into())),
-            },
-            ui::sidebar::SidebarFavorite {
-                title: "GitHub",
-                url: "https://github.com",
-                favicon_path: self.favicon_for_url("https://github.com"),
-                on_open: context.message(Message::NavigateActive("https://github.com".into())),
-            },
-        ];
+        let mut favorites = vec![ui::sidebar::SidebarFavorite {
+            title: "Start Page".to_owned(),
+            url: START_PAGE_TOKEN.to_owned(),
+            favicon_path: None,
+            on_open: context.message(Message::NavigateActive(START_PAGE_TOKEN.into())),
+        }];
+        for bm in &cfg.bookmarks {
+            let label = if bm.folder == BookmarkFolder::ReadingList {
+                format!("Reading List: {}", bm.title)
+            } else {
+                bm.title.clone()
+            };
+            favorites.push(ui::sidebar::SidebarFavorite {
+                title: label,
+                url: bm.url.clone(),
+                favicon_path: self.favicon_for_url(&bm.url),
+                on_open: context.message(Message::NavigateActive(bm.url.clone())),
+            });
+        }
 
         let history: Vec<ui::sidebar::SidebarHistoryEntry> = self
             .history
@@ -3445,12 +3734,13 @@ fn engine_url_for(
     cfg: &crate::state::BrowserConfigData,
 ) -> String {
     if normalized == START_PAGE_TOKEN || normalized.is_empty() {
-        return start_page_data_url(
+        return start_page_data_url_with_bookmarks(
             blocked_total,
             is_private,
             cfg.show_favorites_on_start,
             cfg.show_privacy_on_start,
             cfg.theme.is_light(),
+            &cfg.bookmarks,
         );
     }
     normalized.to_owned()
@@ -3515,6 +3805,66 @@ pub fn start_page_data_url(
     show_privacy: bool,
     is_light: bool,
 ) -> String {
+    let defaults = default_bookmarks();
+    start_page_data_url_with_bookmarks(
+        blocked_total,
+        is_private,
+        show_favorites,
+        show_privacy,
+        is_light,
+        &defaults,
+    )
+}
+
+fn escape_html_attr(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn start_page_data_url_with_bookmarks(
+    blocked_total: u64,
+    is_private: bool,
+    show_favorites: bool,
+    show_privacy: bool,
+    is_light: bool,
+    bookmarks: &[BookmarkEntry],
+) -> String {
+    let fav_palette = [
+        "linear-gradient(145deg,#ff2d20,#cc0000)",
+        "linear-gradient(145deg,#ff6a3d,#de5833)",
+        "linear-gradient(145deg,#3b4048,#1b1f23)",
+        "linear-gradient(145deg,#636366,#3a3a3c)",
+        "linear-gradient(145deg,#007aff,#0051d5)",
+        "linear-gradient(145deg,#34c759,#1f9d45)",
+    ];
+    let mut fav_html = String::new();
+    for (idx, bm) in bookmarks
+        .iter()
+        .filter(|b| b.folder == BookmarkFolder::Favorites)
+        .enumerate()
+    {
+        let bg = fav_palette[idx % fav_palette.len()];
+        let glyph: String = bm
+            .title
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .take(2)
+            .collect::<String>()
+            .to_uppercase();
+        let badge = if glyph.is_empty() {
+            "★".to_owned()
+        } else {
+            escape_html_attr(&glyph)
+        };
+        let href = escape_html_attr(&bm.url);
+        let label = escape_html_attr(&bm.title);
+        fav_html.push_str(&format!(
+            "<a class="fav-item" href="{href}"><div class="squircle" style="background:{bg}">{badge}</div><span class="fav-label">{label}</span></a>
+"
+        ));
+    }
     let title = if is_private {
         "Private Browsing"
     } else {
@@ -3712,30 +4062,7 @@ pub fn start_page_data_url(
     <section id="sec-favorites" class="section{fav_hidden}">
       <div class="sec-head"><h2 class="sec-title">Favorites</h2></div>
       <div class="fav-grid">
-        <a class="fav-item" href="https://www.youtube.com">
-          <div class="squircle" style="background:linear-gradient(145deg,#ff2d20,#cc0000)">&#9654;</div>
-          <span class="fav-label">YouTube</span>
-        </a>
-        <a class="fav-item" href="https://duckduckgo.com">
-          <div class="squircle" style="background:linear-gradient(145deg,#ff6a3d,#de5833)">D</div>
-          <span class="fav-label">DuckDuckGo</span>
-        </a>
-        <a class="fav-item" href="https://github.com">
-          <div class="squircle" style="background:linear-gradient(145deg,#3b4048,#1b1f23)">GH</div>
-          <span class="fav-label">GitHub</span>
-        </a>
-        <a class="fav-item" href="https://en.wikipedia.org">
-          <div class="squircle" style="background:linear-gradient(145deg,#636366,#3a3a3c)">W</div>
-          <span class="fav-label">Wikipedia</span>
-        </a>
-        <a class="fav-item" href="https://www.apple.com">
-          <div class="squircle" style="background:linear-gradient(145deg,#007aff,#0051d5)">A</div>
-          <span class="fav-label">Apple</span>
-        </a>
-        <a class="fav-item" href="chrome://gpu">
-          <div class="squircle" style="background:linear-gradient(145deg,#34c759,#1f9d45)">GPU</div>
-          <span class="fav-label">GPU Status</span>
-        </a>
+        {fav_html}
       </div>
     </section>
 

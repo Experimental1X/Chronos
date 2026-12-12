@@ -93,6 +93,7 @@ pub enum ShortcutAction {
     OpenSettings,
     ToggleSplitView,
     ToggleReaderMode,
+    AddBookmark,
     SuggestUp,
     SuggestDown,
     DismissOverlay,
@@ -109,6 +110,7 @@ pub fn classify_shortcut(ctrl: bool, shift: bool, alt: bool, vk: u32) -> Option<
     match vk {
         0x54 if !shift => Some(ShortcutAction::NewTab), // 'T'
         0x57 if !shift => Some(ShortcutAction::CloseTab), // 'W'
+        0x44 if !shift => Some(ShortcutAction::AddBookmark), // 'D'
         0x4C if !shift => Some(ShortcutAction::FocusAddress), // 'L'
         0x52 if !shift => Some(ShortcutAction::Reload), // 'R'
         0x52 if shift => Some(ShortcutAction::ToggleReaderMode), // Ctrl+Shift+R

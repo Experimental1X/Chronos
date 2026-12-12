@@ -125,6 +125,8 @@ pub struct TopBarModel {
     pub downloads_bounce: f64,
     pub is_light: bool,
     pub nav_press_pulse: (u8, f64),
+    pub load_progress: f64,
+    pub load_progress_opacity: f64,
 }
 
 /// Interactive callbacks bound into the Chronos Navi toolbar.
@@ -134,6 +136,7 @@ pub struct TopBarCallbacks {
     pub on_back: Callback<()>,
     pub on_forward: Callback<()>,
     pub on_reload: Callback<()>,
+    pub on_add_bookmark: Callback<()>,
     pub on_privacy_shield: Callback<()>,
     pub on_page_menu: Callback<()>,
     pub on_address_changed: Callback<String>,
@@ -317,6 +320,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let address_pill = build_address_pill(
         model,
         &callbacks.address_ref,
+        callbacks.on_add_bookmark,
         callbacks.on_page_menu,
         callbacks.on_address_changed,
         callbacks.on_begin_address_edit,
@@ -566,6 +570,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
 fn build_address_pill(
     model: &TopBarModel,
     address_ref: &ElementRef<TextBox>,
+    on_add_bookmark: Callback<()>,
     on_page_menu: Callback<()>,
     on_address_changed: Callback<String>,
     on_begin_address_edit: Callback<()>,
@@ -589,6 +594,30 @@ fn build_address_pill(
             .content(vector_icon(ICON_LOCK))
             .into(),
     )];
+    if model.has_active_url {
+        leading_items.push((
+            Key::from("add-bookmark"),
+            Button::new()
+                .min_width(0.0)
+                .min_height(0.0)
+                .width(26.0)
+                .height(24.0)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding_overrides())
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .on_click(on_add_bookmark)
+                .content(
+                    PathIcon::new()
+                        .data(ICON_PLUS)
+                        .width(12.0)
+                        .height(12.0)
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .vertical_alignment(VerticalAlignment::Center),
+                )
+                .into(),
+        ));
+    }
     if model.is_private {
         leading_items.push((
             Key::from("private-tag"),
@@ -716,15 +745,39 @@ fn build_address_pill(
         (Color::argb(0x32, 0xFF, 0xFF, 0xFF), 1.0)
     };
 
+    let address_wrap = Border::new()
+        .padding(Thickness::new(8.0, 0.0, 4.0, 0.0))
+        .content(address_grid);
+
+    let progress_bar: View = if model.load_progress_opacity > 0.005 && model.load_progress > 0.0 {
+        let track_w = if model.tab_bar_mode == TabBarMode::Compact {
+            COMPACT_ADDRESS_PILL_W - 28.0
+        } else {
+            SEPARATE_ADDRESS_PILL_W - 28.0
+        };
+        let bar_w = (track_w * model.load_progress.clamp(0.0, 1.0)).max(4.0);
+        Border::new()
+            .width(bar_w)
+            .height(2.5)
+            .corner_radius(CornerRadius::uniform(1.25))
+            .background(Brush::from(Color::rgb(0x00, 0x7A, 0xFF)))
+            .horizontal_alignment(HorizontalAlignment::Left)
+            .vertical_alignment(VerticalAlignment::Bottom)
+            .margin(Thickness::new(14.0, 0.0, 14.0, 0.0))
+            .opacity(model.load_progress_opacity.clamp(0.0, 1.0))
+            .into()
+    } else {
+        View::empty()
+    };
+
     Border::new()
         .height(32.0)
         .corner_radius(CornerRadius::uniform(16.0))
         .background(Brush::from(pill_bg))
         .border_thickness(Thickness::uniform(border_w))
         .border_brush(Brush::from(pill_border))
-        .padding(Thickness::new(8.0, 0.0, 4.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
-        .content(address_grid)
+        .content(Grid::new().children((address_wrap, progress_bar)))
         .into()
 }
 

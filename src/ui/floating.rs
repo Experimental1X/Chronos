@@ -1003,6 +1003,11 @@ pub enum FloatingToolbarContent {
         rule_count: usize,
         report: SitePrivacyReport,
     },
+    AddBookmark {
+        title_draft: String,
+        url: String,
+        folder_index: usize,
+    },
 }
 
 impl Default for FloatingToolbarContent {
@@ -1051,7 +1056,12 @@ pub enum FloatingToolbarAction {
     ResetToolbar,
     ShareNative,
     ShareCopyLink,
+    ShareAddBookmark,
+    ShareAddReadingList,
     ShareSaveShortcut,
+    BookmarkTitleChanged(String),
+    BookmarkFolderChanged(usize),
+    BookmarkConfirm,
     VaultMasterPasswordDraft(String),
     VaultToggleSetupHello(bool),
     VaultSetup,
@@ -1298,6 +1308,12 @@ impl Component for FloatingToolbarPopoverWindow {
                 on_copy_link: context.message(FloatingToolbarPopoverMsg::Action(
                     FloatingToolbarAction::ShareCopyLink,
                 )),
+                on_add_bookmark: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ShareAddBookmark,
+                )),
+                on_add_reading_list: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ShareAddReadingList,
+                )),
                 on_save_shortcut: context.message(FloatingToolbarPopoverMsg::Action(
                     FloatingToolbarAction::ShareSaveShortcut,
                 )),
@@ -1433,6 +1449,33 @@ impl Component for FloatingToolbarPopoverWindow {
                     FloatingToolbarAction::Dismiss,
                 )),
             }),
+            FloatingToolbarContent::AddBookmark {
+                title_draft,
+                url,
+                folder_index,
+            } => popovers::build_add_bookmark(popovers::AddBookmarkPopoverModel {
+                anim_progress: 1.0,
+                is_light,
+                title_draft: title_draft.clone(),
+                url: url.clone(),
+                folder_index: *folder_index,
+                on_title_changed: context.callback(|v| {
+                    FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::BookmarkTitleChanged(
+                        v,
+                    ))
+                }),
+                on_folder_changed: context.callback(|opt| {
+                    FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::BookmarkFolderChanged(
+                        opt.unwrap_or(0),
+                    ))
+                }),
+                on_cancel: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::Dismiss,
+                )),
+                on_add: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::BookmarkConfirm,
+                )),
+            }),
         };
 
         let fade = crate::platform::composition::apple_cubic_bezier(
@@ -1468,6 +1511,7 @@ impl Component for FloatingToolbarPopoverWindow {
                         | FloatingToolbarAction::FindOnPage
                         | FloatingToolbarAction::AutofillCredential { .. }
                         | FloatingToolbarAction::AutofillPaymentCard { .. }
+                        | FloatingToolbarAction::BookmarkConfirm
                 );
                 if matches!(action, FloatingToolbarAction::VaultUnlockHello) {
                     self.opened_at = Instant::now();

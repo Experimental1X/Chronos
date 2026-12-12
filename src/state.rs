@@ -661,6 +661,67 @@ impl TranslationLanguage {
 }
 
 /// Shared persisted/mutable browser preferences across all windows.
+/// Destination folder for a saved Safari-style bookmark or Reading List entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum BookmarkFolder {
+    #[default]
+    Favorites,
+    Bookmarks,
+    ReadingList,
+}
+
+impl BookmarkFolder {
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::Bookmarks,
+            2 => Self::ReadingList,
+            _ => Self::Favorites,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Favorites => 0,
+            Self::Bookmarks => 1,
+            Self::ReadingList => 2,
+        }
+    }
+}
+
+/// Persisted bookmark or Reading List item displayed in the sidebar and Start Page Favorites.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookmarkEntry {
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub folder: BookmarkFolder,
+}
+
+pub fn default_bookmarks() -> Vec<BookmarkEntry> {
+    vec![
+        BookmarkEntry {
+            title: "Start Page".to_owned(),
+            url: START_PAGE_TOKEN.to_owned(),
+            folder: BookmarkFolder::Favorites,
+        },
+        BookmarkEntry {
+            title: "DuckDuckGo Search".to_owned(),
+            url: "https://duckduckgo.com".to_owned(),
+            folder: BookmarkFolder::Favorites,
+        },
+        BookmarkEntry {
+            title: "YouTube (4K/8K Codecs)".to_owned(),
+            url: "https://www.youtube.com".to_owned(),
+            folder: BookmarkFolder::Favorites,
+        },
+        BookmarkEntry {
+            title: "GitHub".to_owned(),
+            url: "https://github.com".to_owned(),
+            folder: BookmarkFolder::Favorites,
+        },
+    ]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BrowserConfigData {
@@ -716,6 +777,7 @@ pub struct BrowserConfigData {
     pub tab_sync_folder: String,
     pub hide_my_email_base: String,
     pub developer_mode: bool,
+    pub bookmarks: Vec<BookmarkEntry>,
     #[serde(skip)]
     pub version: u64,
 }
@@ -774,6 +836,7 @@ impl Default for BrowserConfigData {
             tab_sync_folder: default_tab_sync_dir(),
             hide_my_email_base: String::new(),
             developer_mode: true,
+            bookmarks: default_bookmarks(),
             version: 1,
         }
     }
@@ -869,6 +932,33 @@ impl AppServices {
 
     pub fn snapshot_config(&self) -> BrowserConfigData {
         self.config.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    pub fn add_bookmark(&self, title: String, url: String, folder: BookmarkFolder) {
+        let clean_url = url.trim().to_owned();
+        if clean_url.is_empty() {
+            return;
+        }
+        let clean_title = if title.trim().is_empty() {
+            clean_url.clone()
+        } else {
+            title.trim().to_owned()
+        };
+        let _ = self.update_config(|cfg| {
+            if let Some(existing) = cfg
+                .bookmarks
+                .iter_mut()
+                .find(|b| b.url.eq_ignore_ascii_case(&clean_url) && b.folder == folder)
+            {
+                existing.title = clean_title;
+            } else {
+                cfg.bookmarks.push(BookmarkEntry {
+                    title: clean_title,
+                    url: clean_url,
+                    folder,
+                });
+            }
+        });
     }
 
     pub fn update_config<F: FnOnce(&mut BrowserConfigData)>(&self, edit: F) -> BrowserConfigData {
