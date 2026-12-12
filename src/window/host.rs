@@ -2177,6 +2177,7 @@ pub fn configure_floating_popup_window(
         #[link(name = "user32")]
         unsafe extern "system" {
             fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
         }
 
         let hwnd = popup.as_raw();
