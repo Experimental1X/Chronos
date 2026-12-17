@@ -372,7 +372,10 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             .children((sidebar_header_slot, content_left_stack))
             .into()
     } else {
-        content_left_stack.grid_column(0).into()
+        Border::new()
+            .grid_column(0)
+            .content(content_left_stack)
+            .into()
     };
 
     let address_pill = build_address_pill(
