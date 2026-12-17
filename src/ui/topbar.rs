@@ -31,7 +31,6 @@ const TEMPLATE: &str = include_str!("xaml/TopBar.xaml");
 /// clipping under WinUI 3's default `ButtonPadding` (11, 5, 11, 6).
 const TOOLBAR_BTN_W: f64 = 40.0;
 const TOOLBAR_BTN_H: f64 = 30.0;
-const BRAND_BADGE_W: f64 = 96.0;
 const COMPACT_ADDRESS_PILL_W: f64 = 320.0;
 const COMPACT_TAB_PILL_W: f64 = 148.0;
 const COMPACT_ADD_BTN_W: f64 = 38.0;
@@ -54,6 +53,9 @@ const ICON_RELOAD: &str = "M 12.7,8 A 4.7,4.7 0 1 1 11.1,4.4 L 9.4,4.4 V 5.7 H 1
 // `plus`: thin-stroke plus.
 const ICON_PLUS: &str =
     "M 7.3,2.5 H 8.7 V 7.3 H 13.5 V 8.7 H 8.7 V 13.5 H 7.3 V 8.7 H 2.5 V 7.3 H 7.3 Z";
+// Centered 12x12 thin-stroke plus for the 24x24 URL capsule quick-bookmark button.
+const ICON_PLUS_12: &str =
+    "M 5.3,1.5 H 6.7 V 5.3 H 10.5 V 6.7 H 6.7 V 10.5 H 5.3 V 6.7 H 1.5 V 5.3 H 5.3 Z";
 // `square.and.arrow.up`: rounded square open at top with upward arrow.
 const ICON_SHARE: &str = "M 8,1.8 L 10.9,4.7 L 9.9,5.7 L 8.7,4.5 V 10.2 H 7.3 V 4.5 L 6.1,5.7 L 5.1,4.7 Z M 4.2,6.2 H 5.8 V 7.5 H 4.2 A 0.4,0.4 0 0 0 3.8,7.9 V 12.6 A 0.4,0.4 0 0 0 4.2,13.0 H 11.8 A 0.4,0.4 0 0 0 12.2,12.6 V 7.9 A 0.4,0.4 0 0 0 11.8,7.5 H 10.2 V 6.2 H 11.8 A 1.7,1.7 0 0 1 13.5,7.9 V 12.6 A 1.7,1.7 0 0 1 11.8,14.3 H 4.2 A 1.7,1.7 0 0 1 2.5,12.6 V 7.9 A 1.7,1.7 0 0 1 4.2,6.2 Z";
 // `square.on.square`: two overlapping rounded squares for Tab Overview / Split.
@@ -174,20 +176,18 @@ pub fn compute_drag_layout(
     } else {
         0.0
     };
-    let brand_width = if sidebar_open {
-        0.0
+    let brand_width = 0.0;
+    let sidebar_btn_w = if !sidebar_open && toolbar.is_visible(ToolbarItemId::Sidebar) {
+        48.0
     } else {
-        10.0 + BRAND_BADGE_W + 4.0
+        0.0
     };
-    let left_btn_count =
-        2 + usize::from(!sidebar_open && toolbar.is_visible(ToolbarItemId::Sidebar));
     let shield_w = if toolbar.is_visible(ToolbarItemId::PrivacyShield) {
-        64.0
+        70.0
     } else {
         0.0
     };
-    let left_controls_width =
-        brand_width + 2.0 + (left_btn_count as f64) * (TOOLBAR_BTN_W + 2.0) + shield_w + 4.0;
+    let left_controls_width = 14.0 + sidebar_btn_w + 80.0 + shield_w + 12.0;
 
     let mut right_btn_count = 1usize; // More / Browser Menu
     if downloads_visible {
@@ -245,22 +245,19 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let fwd_pulse = if pulse_kind == 2 { pulse_amt } else { 0.0 };
 
     let mut left_items: Vec<View> = Vec::new();
-    if !model.sidebar_visible {
-        left_items.push(brand_badge(model.is_private, light));
-        if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
-            left_items.push(floating_glass_pill(
-                accent_path_button(
-                    ICON_SIDEBAR,
-                    38.0,
-                    TOOLBAR_BTN_H,
-                    true,
-                    false,
-                    callbacks.on_sidebar,
-                ),
-                light,
+    if !model.sidebar_visible && model.toolbar.is_visible(ToolbarItemId::Sidebar) {
+        left_items.push(floating_glass_pill(
+            accent_path_button(
+                ICON_SIDEBAR,
+                38.0,
+                TOOLBAR_BTN_H,
+                true,
                 false,
-            ));
-        }
+                callbacks.on_sidebar,
+            ),
+            light,
+            false,
+        ));
     }
     let nav_pill = floating_glass_pill(
         StackPanel::new()
@@ -561,7 +558,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
         .border_brush(Brush::from(bar_border))
         .grid_row(0)
-        .grid_column(1)
+        .grid_column(0)
         .content(bar_grid)
         .into()
 }
@@ -600,8 +597,8 @@ fn build_address_pill(
             Button::new()
                 .min_width(0.0)
                 .min_height(0.0)
-                .width(28.0)
-                .height(26.0)
+                .width(24.0)
+                .height(24.0)
                 .style(ButtonStyle::Subtle)
                 .resource_overrides(zero_padding_overrides())
                 .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -609,9 +606,9 @@ fn build_address_pill(
                 .on_click(on_add_bookmark)
                 .content(
                     PathIcon::new()
-                        .data(ICON_PLUS)
-                        .width(13.0)
-                        .height(13.0)
+                        .data(ICON_PLUS_12)
+                        .width(12.0)
+                        .height(12.0)
                         .horizontal_alignment(HorizontalAlignment::Center)
                         .vertical_alignment(VerticalAlignment::Center),
                 )
@@ -962,47 +959,6 @@ fn drag_spacer(col: i32) -> View {
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .grid_column(col)
-        .into()
-}
-
-fn brand_badge(is_private: bool, light: bool) -> View {
-    let bg = if is_private {
-        Color::argb(0x36, 0x8E, 0x62, 0xFF)
-    } else if light {
-        Color::rgb(0xFF, 0xFF, 0xFF)
-    } else {
-        Color::argb(0x1C, 0xFF, 0xFF, 0xFF)
-    };
-    let border = if is_private {
-        Color::argb(0x66, 0xB8, 0x96, 0xFF)
-    } else if light {
-        Color::rgb(0xD2, 0xD2, 0xD7)
-    } else {
-        Color::argb(0x30, 0xFF, 0xFF, 0xFF)
-    };
-    let fg = if light {
-        Color::rgb(0x1D, 0x1D, 0x1F)
-    } else {
-        Color::rgb(0xF5, 0xF5, 0xF7)
-    };
-    Border::new()
-        .width(BRAND_BADGE_W)
-        .height(26.0)
-        .corner_radius(CornerRadius::uniform(8.0))
-        .background(Brush::from(bg))
-        .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(border))
-        .margin(Thickness::new(0.0, 0.0, 4.0, 0.0))
-        .vertical_alignment(VerticalAlignment::Center)
-        .content(
-            TextBlock::new()
-                .text("Chronos Navi")
-                .font_size(11.5)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .foreground(Brush::from(fg))
-                .horizontal_alignment(HorizontalAlignment::Center)
-                .vertical_alignment(VerticalAlignment::Center),
-        )
         .into()
 }
 

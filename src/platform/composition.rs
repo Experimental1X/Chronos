@@ -282,6 +282,28 @@ mod tests {
 
 /// Exact Apple-style cubic-bezier `(0.22, 1.0, 0.36, 1.0)` easing curve for
 /// smooth 60fps UI transitions (`200ms-240ms`).
+/// Evaluates Safari's smooth hero/sidebar ease-out `cubic-bezier(0.22, 1.0, 0.36, 1.0)`.
+pub fn safari_hero_ease(t: f64) -> f64 {
+    let x = t.clamp(0.0, 1.0);
+    if x <= 0.0 || x >= 1.0 {
+        return x;
+    }
+    let (p1x, p1y, p2x, p2y) = (0.22_f64, 1.0_f64, 0.36_f64, 1.0_f64);
+    let mut u = x;
+    for _ in 0..6 {
+        let inv = 1.0 - u;
+        let bx = 3.0 * inv * inv * u * p1x + 3.0 * inv * u * u * p2x + u * u * u;
+        let dbx =
+            3.0 * inv * inv * p1x + 6.0 * inv * u * (p2x - p1x) + 3.0 * u * u * (1.0 - p2x);
+        if dbx.abs() < 1e-6 {
+            break;
+        }
+        u = (u - (bx - x) / dbx).clamp(0.0, 1.0);
+    }
+    let inv = 1.0 - u;
+    (3.0 * inv * inv * u * p1y + 3.0 * inv * u * u * p2y + u * u * u).clamp(0.0, 1.0)
+}
+
 pub fn apple_cubic_bezier(t: f64) -> f64 {
     let x = t.clamp(0.0, 1.0);
     if x <= 0.0 {

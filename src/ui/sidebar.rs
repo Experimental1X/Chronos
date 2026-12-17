@@ -417,9 +417,11 @@ pub fn build(model: SidebarModel) -> View {
         Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     };
 
+    let slide_offset = -SIDEBAR_WIDTH_DIPS * (1.0 - anim);
     let sliding_panel = Border::new()
         .width(SIDEBAR_WIDTH_DIPS)
-        .opacity(anim)
+        .margin(Thickness::new(slide_offset, 0.0, 0.0, 0.0))
+        .opacity((anim * 1.15).clamp(0.0, 1.0))
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Stretch)
         .background(Brush::from(sidebar_bg))
@@ -428,7 +430,6 @@ pub fn build(model: SidebarModel) -> View {
         .content(sidebar_layout);
 
     Border::new()
-        .width(SIDEBAR_WIDTH_DIPS)
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Stretch)
         .grid_row(0)

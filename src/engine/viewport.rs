@@ -5,7 +5,7 @@
 //! compositor takes over the region; the placeholder below is what the shell
 //! renders until that happens.
 
-use windows_reactor::{Border, Brush, Color, ContentControl, TextBlock, View};
+use windows_reactor::{Border, Brush, Color, View};
 
 use crate::engine::bindings::NativeSurface;
 
@@ -76,17 +76,13 @@ impl ViewportHost {
     }
 }
 
-/// The placeholder rendered while no engine is attached.
-///
-/// It is deliberately neutral: a flat panel with a single line of text, so
-/// that the Mica backdrop does not leak through the content area.
-pub fn placeholder_view() -> View {
-    let label = TextBlock::new()
-        .text("Engine surface not attached")
-        .font_size(13.0)
-        .foreground(Brush::from(Color::rgb(0x8e, 0x8e, 0x93)));
-
-    Border::new()
-        .background(Brush::from(Color::rgb(0x1c, 0x1c, 0x1e)))
-        .content(label)
+/// The clean theme-matched backdrop rendered while a tab's native surface is
+/// initializing so there is never a placeholder text flash.
+pub fn placeholder_view(is_light: bool) -> View {
+    let bg = if is_light {
+        Color::rgb(0xF5, 0xF5, 0xF7)
+    } else {
+        Color::rgb(0x14, 0x16, 0x1C)
+    };
+    Border::new().background(Brush::from(bg)).into()
 }

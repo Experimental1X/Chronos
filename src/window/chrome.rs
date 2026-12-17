@@ -214,9 +214,9 @@ pub fn compute_top_bar_drag_rects(
         });
     }
 
-    // 3. Top & bottom glass margin strips above/below the 30 DIP controls.
-    let btn_top = ((bar_h - 30.0) * 0.5).max(top_y);
-    let btn_bottom = (bar_h - ((bar_h - 30.0) * 0.5)).min(bar_h);
+    // 3. Top & bottom glass margin strips above/below the 32 DIP controls.
+    let btn_top = ((bar_h - 32.0) * 0.5).max(top_y);
+    let btn_bottom = (bar_h - ((bar_h - 32.0) * 0.5)).min(bar_h);
     let margin_w = (right_limit - bar_left).max(0.0);
     if margin_w > 0.0 && btn_top > top_y {
         rects.push(Rect {
@@ -243,7 +243,7 @@ pub fn compute_top_bar_drag_rects(
     let center_w = center_right - center_left;
     if center_w > 0.0 {
         if layout.compact_mode {
-            let drag_start = (center_left + layout.compact_content_width).min(center_right);
+            let drag_start = (center_left + layout.compact_content_width + 12.0).min(center_right);
             let gap_w = center_right - drag_start;
             if gap_w > 4.0 {
                 rects.push(Rect {
@@ -254,7 +254,9 @@ pub fn compute_top_bar_drag_rects(
                 });
             }
         } else {
-            let pill_w = layout.separate_pill_width.min((center_w - 20.0).max(0.0));
+            // Reserve a 16 DIP safety buffer on each side of the URL capsule so
+            // WM_NCHITTEST never intercepts clicks on the '+' or Lock buttons.
+            let pill_w = (layout.separate_pill_width + 32.0).min(center_w);
             let side_gap = ((center_w - pill_w) * 0.5).max(0.0);
             if side_gap > 4.0 {
                 rects.push(Rect {

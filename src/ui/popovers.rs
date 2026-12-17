@@ -88,6 +88,13 @@ pub struct TabOverviewCard {
     pub on_close: Callback<()>,
 }
 
+pub struct TabOverviewHeroModel {
+    pub snapshot_path: Option<std::path::PathBuf>,
+    pub card_index: usize,
+    pub progress: f64,
+    pub entering: bool,
+}
+
 pub struct TabOverviewPopoverModel {
     pub anim_progress: f64,
     pub is_light: bool,
@@ -95,6 +102,8 @@ pub struct TabOverviewPopoverModel {
     pub total_tabs: usize,
     pub search_query: String,
     pub viewport_width_dips: f64,
+    pub viewport_height_dips: f64,
+    pub hero: Option<TabOverviewHeroModel>,
     pub split_active: bool,
     pub on_search_changed: Callback<String>,
     pub on_new_tab: Callback<()>,
@@ -836,6 +845,7 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .map(|card| tab_overview_card(card, model.is_light))
         .collect();
     all_cards.push(tab_overview_new_tab_card(model.is_light, model.on_new_tab));
+    let total_cards = all_cards.len();
 
     let mut grid_rows: Vec<(Key, View)> = Vec::new();
     let mut iter = all_cards.into_iter();
@@ -880,14 +890,93 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .row_spacing(16.0)
         .children((search_pill, scroll));
 
-    Border::new()
+    let overview_surface = Border::new()
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .opacity(anim)
         .background(Brush::from(pal.overview_bg))
         .padding(Thickness::new(28.0, 14.0, 28.0, 20.0))
-        .content(layout)
+        .content(layout);
+
+    let hero_overlay: View = if let Some(hero) = model.hero {
+        let vw = model.viewport_width_dips.max(320.0);
+        let vh = model.viewport_height_dips.max(240.0);
+        let (card_x, card_y, card_w, card_h) =
+            tab_overview_card_rect(vw, total_cards, hero.card_index);
+        let to_card = if hero.entering {
+            hero.progress.clamp(0.0, 1.0)
+        } else {
+            (1.0 - hero.progress.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+        };
+        let cur_x = card_x * to_card;
+        let cur_y = card_y * to_card;
+        let cur_w = (vw + (card_w - vw) * to_card).max(1.0);
+        let cur_h = (vh + (card_h - vh) * to_card).max(1.0);
+        let radius = 14.0 * to_card;
+        let hero_bg = if model.is_light {
+            Color::rgb(0xF5, 0xF5, 0xF7)
+        } else {
+            Color::rgb(0x14, 0x16, 0x1C)
+        };
+        let hero_content: View = if let Some(path) = hero.snapshot_path.as_ref()
+            && let Ok(img) = Image::new().source_file(path)
+        {
+            img.horizontal_alignment(HorizontalAlignment::Stretch)
+                .vertical_alignment(VerticalAlignment::Stretch)
+                .into()
+        } else {
+            Border::new().background(Brush::from(hero_bg)).into()
+        };
+        Border::new()
+            .width(cur_w)
+            .height(cur_h)
+            .margin(Thickness::new(cur_x, cur_y, 0.0, 0.0))
+            .horizontal_alignment(HorizontalAlignment::Left)
+            .vertical_alignment(VerticalAlignment::Top)
+            .corner_radius(CornerRadius::uniform(radius))
+            .background(Brush::from(hero_bg))
+            .border_thickness(Thickness::uniform(if to_card > 0.02 { 1.0 } else { 0.0 }))
+            .border_brush(Brush::from(Color::argb(0x55, 0x0A, 0x84, 0xFF)))
+            .content(hero_content)
+            .into()
+    } else {
+        View::empty()
+    };
+
+    Grid::new()
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .vertical_alignment(VerticalAlignment::Stretch)
+        .children((overview_surface, hero_overlay))
         .into()
+}
+
+fn tab_overview_card_rect(
+    viewport_w: f64,
+    total_cards: usize,
+    card_index: usize,
+) -> (f64, f64, f64, f64) {
+    const CARD_W: f64 = 260.0;
+    const CARD_H: f64 = 180.0;
+    const GAP: f64 = 18.0;
+    // padding_top (14) + search_pill (30) + row_spacing (16) + grid_margin_top (6)
+    const GRID_TOP: f64 = 66.0;
+    let usable_w = (viewport_w - 64.0).max(260.0);
+    let cols = if usable_w >= 880.0 {
+        4usize
+    } else {
+        ((usable_w + GAP) / CARD_W).floor().clamp(1.0, 4.0) as usize
+    };
+    let clamped_idx = card_index.min(total_cards.saturating_sub(1));
+    let row = clamped_idx / cols;
+    let col = clamped_idx % cols;
+    let row_start = row * cols;
+    let cards_in_row = total_cards.saturating_sub(row_start).min(cols).max(1);
+    let row_w = (cards_in_row as f64) * CARD_W + ((cards_in_row - 1) as f64) * GAP;
+    let inner_w = (viewport_w - 56.0).max(CARD_W);
+    let row_left = 28.0 + ((inner_w - row_w) * 0.5).max(0.0);
+    let x = row_left + (col as f64) * (CARD_W + GAP);
+    let y = GRID_TOP + (row as f64) * (CARD_H + GAP);
+    (x, y, CARD_W, CARD_H)
 }
 
 fn tab_overview_new_tab_card(is_light: bool, on_new_tab: Callback<()>) -> View {

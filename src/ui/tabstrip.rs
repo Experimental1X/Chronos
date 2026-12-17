@@ -205,7 +205,7 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
         .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
         .border_brush(Brush::from(strip_border))
         .grid_row(1)
-        .grid_column(1)
+        .grid_column(0)
         .content(strip_grid)
         .into()
 }

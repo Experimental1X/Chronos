@@ -2214,7 +2214,8 @@ pub fn configure_floating_popup_window(
                 ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
             }
 
-            let mut flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW;
+            const SWP_NOCOPYBITS: u32 = 0x0100;
+            let mut flags = SWP_FRAMECHANGED | SWP_NOCOPYBITS | SWP_SHOWWINDOW;
             if no_activate {
                 flags |= SWP_NOACTIVATE;
             }
@@ -2226,6 +2227,12 @@ pub fn configure_floating_popup_window(
                 width.max(120),
                 height.max(60),
                 flags,
+            );
+            RedrawWindow(
+                hwnd,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_REFRESH_CHILD,
             );
             if !no_activate {
                 let _ = SetForegroundWindow(hwnd);
@@ -2253,7 +2260,8 @@ pub fn reposition_floating_popup_window(
             return;
         }
         const HWND_TOPMOST: *mut core::ffi::c_void = (-1isize) as *mut core::ffi::c_void;
-        let mut flags = SWP_SHOWWINDOW;
+        const SWP_NOCOPYBITS: u32 = 0x0100;
+        let mut flags = SWP_NOCOPYBITS | SWP_SHOWWINDOW;
         if no_activate {
             flags |= SWP_NOACTIVATE;
         }
