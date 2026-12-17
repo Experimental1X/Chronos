@@ -263,12 +263,12 @@ pub fn build_interactive(
     let mut left_items: Vec<View> = Vec::new();
     if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
         let sb_btn: View = compact_button(36.0, 36.0, true, callbacks.on_sidebar)
+            .resource_overrides(zero_padding_fg_overrides(glyph_fg))
             .content(
                 PathIcon::new()
                     .data(ICON_SIDEBAR)
                     .width(15.0)
                     .height(15.0)
-                    .foreground(Brush::from(glyph_fg))
                     .horizontal_alignment(HorizontalAlignment::Center)
                     .vertical_alignment(VerticalAlignment::Center),
             )
@@ -637,7 +637,7 @@ fn build_address_pill(
                 .width(24.0)
                 .height(24.0)
                 .style(ButtonStyle::Subtle)
-                .resource_overrides(zero_padding_overrides())
+                .resource_overrides(zero_padding_fg_overrides(plus_fg))
                 .horizontal_content_alignment(HorizontalAlignment::Center)
                 .vertical_content_alignment(VerticalAlignment::Center)
                 .on_click(on_add_bookmark)
@@ -646,7 +646,6 @@ fn build_address_pill(
                         .data(ICON_PLUS_12)
                         .width(12.0)
                         .height(12.0)
-                        .foreground(Brush::from(plus_fg))
                         .horizontal_alignment(HorizontalAlignment::Center)
                         .vertical_alignment(VerticalAlignment::Center),
                 )
@@ -1047,6 +1046,17 @@ fn zero_padding_overrides() -> ResourceOverrides {
         "ButtonPadding",
         ResourceValue::Thickness(Thickness::uniform(0.0)),
     )
+}
+
+fn zero_padding_fg_overrides(fg: Color) -> ResourceOverrides {
+    ResourceOverrides::new()
+        .set(
+            "ButtonPadding",
+            ResourceValue::Thickness(Thickness::uniform(0.0)),
+        )
+        .set("ButtonForeground", fg)
+        .set("ButtonForegroundPointerOver", fg)
+        .set("ButtonForegroundPressed", fg)
 }
 
 fn compact_button(width: f64, height: f64, enabled: bool, on_click: Callback<()>) -> Button {
