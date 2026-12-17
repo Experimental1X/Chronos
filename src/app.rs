@@ -438,9 +438,13 @@ impl ChronosNaviApp {
         let thumb_dir = self.services.user_data_dir.join("Thumbnails");
         let out_path = thumb_dir.join(format!("tab_{tab_id}_{}.bmp", self.thumb_seq));
         if window::host::capture_window_thumbnail_bmp(hwnd, &out_path, 488, 264)
-            && let Some(old_path) = self.tabs.set_tab_thumbnail(tab_id, out_path)
+            && validate_bmp_snapshot(&out_path)
         {
-            let _ = std::fs::remove_file(old_path);
+            if let Some(old_path) = self.tabs.set_tab_thumbnail(tab_id, out_path) {
+                let _ = std::fs::remove_file(old_path);
+            }
+        } else {
+            let _ = std::fs::remove_file(&out_path);
         }
     }
 
@@ -448,6 +452,20 @@ impl ChronosNaviApp {
         let visible_ids = self.tabs.visible_tab_ids();
         for tid in visible_ids {
             self.capture_tab_thumbnail(tid);
+        }
+    }
+
+    fn capture_missing_tab_thumbnails(&mut self) {
+        let visible_ids = self.tabs.visible_tab_ids();
+        for tid in visible_ids {
+            let has_valid = self
+                .tabs
+                .tab_by_id(tid)
+                .and_then(|t| t.thumbnail_path.as_ref())
+                .is_some_and(|p| validate_bmp_snapshot(p));
+            if !has_valid {
+                self.capture_tab_thumbnail(tid);
+            }
         }
     }
 
@@ -667,24 +685,37 @@ impl ChronosNaviApp {
         ) {
             return;
         }
+        if let Some(tid) = select_tab {
+            self.tabs.switch_to(tid);
+            self.address_editing = false;
+            self.sync_address_from_active();
+        }
         let target_id = select_tab.unwrap_or_else(|| self.tabs.active_tab_id());
         let card_index = self.overview_card_index_for(target_id);
         self.clear_overview_phase();
-        let snapshot_path = self
-            .tabs
-            .tab_by_id(target_id)
-            .and_then(|t| t.thumbnail_path.clone())
-            .filter(|p| validate_bmp_snapshot(p));
         self.popover_anim_started = None;
         self.popover_anim = 1.0;
         self.overview_phase = Some(OverviewTransitionPhase::Exiting {
             started: Instant::now(),
-            target_tab: select_tab,
-            snapshot_path,
+            target_tab: None,
+            snapshot_path: None,
             cleanup_snapshot: false,
             card_index,
         });
         self.ensure_animation_loop(context);
+    }
+
+    fn is_native_topbar_flyout(kind: PopoverKind) -> bool {
+        matches!(
+            kind,
+            PopoverKind::PrivacyReport
+                | PopoverKind::AddBookmark
+                | PopoverKind::PageMenu
+                | PopoverKind::Downloads
+                | PopoverKind::ShareHandoff
+                | PopoverKind::VaultQuick
+                | PopoverKind::ActionsAndCustomize
+        )
     }
 
     fn open_add_bookmark(&mut self, context: &ComponentContext<Self>) {
@@ -695,10 +726,26 @@ impl ChronosNaviApp {
             .unwrap_or_default();
         self.bookmark_title_draft = title;
         self.bookmark_folder_index = 0;
-        self.set_popover(PopoverKind::AddBookmark, context);
+        if matches!(
+            self.active_popover,
+            PopoverKind::SearchSuggestions | PopoverKind::StartPageEdit
+        ) {
+            self.set_popover(PopoverKind::None, context);
+        }
     }
 
     fn set_popover(&mut self, next: PopoverKind, context: &ComponentContext<Self>) {
+        if Self::is_native_topbar_flyout(next) {
+            if matches!(
+                self.active_popover,
+                PopoverKind::SearchSuggestions | PopoverKind::StartPageEdit
+            ) {
+                self.active_popover = PopoverKind::None;
+                self.sync_floating_suggestions_popup(context);
+                self.sync_floating_toolbar_popover(context);
+            }
+            return;
+        }
         if self.active_popover == PopoverKind::TabOverview
             && next == PopoverKind::None
             && !matches!(
@@ -712,12 +759,11 @@ impl ChronosNaviApp {
             self.begin_close_tab_overview(None, context);
             return;
         }
-        let mut overview_enter_snap: Option<PathBuf> = None;
         let mut overview_enter_idx = 0usize;
         if next == PopoverKind::TabOverview && self.active_popover != PopoverKind::TabOverview {
             let active_id = self.tabs.active_tab_id();
-            overview_enter_snap = self.capture_transition_snapshot(active_id);
-            self.capture_visible_tab_thumbnails();
+            // Retain existing cached thumbnails; only capture tabs missing a valid bitmap.
+            self.capture_missing_tab_thumbnails();
             self.tab_overview_search.clear();
             overview_enter_idx = self.overview_card_index_for(active_id);
             // Auto-collapse sidebar so Tab Overview spans the full window cleanly.
@@ -732,41 +778,19 @@ impl ChronosNaviApp {
         }
         let was_floating = matches!(
             self.active_popover,
-            PopoverKind::Downloads
-                | PopoverKind::SearchSuggestions
-                | PopoverKind::PageMenu
-                | PopoverKind::ActionsAndCustomize
-                | PopoverKind::ShareHandoff
-                | PopoverKind::VaultQuick
-                | PopoverKind::PrivacyReport
-                | PopoverKind::AddBookmark
-                | PopoverKind::StartPageEdit
+            PopoverKind::SearchSuggestions | PopoverKind::StartPageEdit
         );
         let changed = self.active_popover != next;
         self.active_popover = next;
         if changed && next == PopoverKind::TabOverview {
             self.popover_anim = 0.0;
             self.popover_anim_started = None;
-            if overview_enter_snap.is_some() {
-                // Keep CEF visible for 1 frame while hero snapshot paints full-viewport.
-                self.overview_phase = Some(OverviewTransitionPhase::EnteringPendingPaint {
-                    started: Instant::now(),
-                    snapshot_path: overview_enter_snap,
-                    cleanup_snapshot: true,
-                    card_index: overview_enter_idx,
-                });
-            } else {
-                log_anim_debug(
-                    &self.services.user_data_dir,
-                    "tab overview enter: no live snapshot, animating with theme surface",
-                );
-                self.overview_phase = Some(OverviewTransitionPhase::Entering {
-                    started: Instant::now(),
-                    snapshot_path: None,
-                    cleanup_snapshot: false,
-                    card_index: overview_enter_idx,
-                });
-            }
+            self.overview_phase = Some(OverviewTransitionPhase::Entering {
+                started: Instant::now(),
+                snapshot_path: None,
+                cleanup_snapshot: false,
+                card_index: overview_enter_idx,
+            });
             self.ensure_animation_loop(context);
         } else if changed && next != PopoverKind::None {
             self.clear_overview_phase();
@@ -1437,10 +1461,13 @@ impl ChronosNaviApp {
                         }
                         self.load_bar_opacity = 1.0;
                         self.load_bar_fade_started = None;
-                    } else if self.load_bar_opacity > 0.01 {
-                        self.load_bar_progress = 1.0;
-                        self.load_bar_fade_started.get_or_insert_with(Instant::now);
-                        self.ensure_animation_loop(context);
+                    } else {
+                        if self.load_bar_opacity > 0.01 {
+                            self.load_bar_progress = 1.0;
+                            self.load_bar_fade_started.get_or_insert_with(Instant::now);
+                            self.ensure_animation_loop(context);
+                        }
+                        self.capture_tab_thumbnail(tab_id);
                     }
                 }
             }
@@ -1826,8 +1853,10 @@ impl ChronosNaviApp {
     }
 
     fn sync_floating_downloads_popup(&mut self, context: &ComponentContext<Self>) {
-        if self.active_popover != PopoverKind::Downloads {
-            self.close_floating_downloads_popup();
+        let _ = context;
+        self.close_floating_downloads_popup();
+        #[allow(unreachable_code)]
+        if true {
             return;
         }
         let is_light = self.services.snapshot_config().theme.is_light();
@@ -2303,6 +2332,10 @@ impl ChronosNaviApp {
     }
 
     fn sync_floating_toolbar_popover(&mut self, context: &ComponentContext<Self>) {
+        if self.active_popover != PopoverKind::StartPageEdit {
+            self.close_floating_toolbar_popover();
+            return;
+        }
         let Some(content) = self.build_floating_toolbar_content(self.active_popover) else {
             self.close_floating_toolbar_popover();
             return;
@@ -2642,6 +2675,7 @@ impl Component for ChronosNaviApp {
             load_progress_opacity: self.load_bar_opacity,
         };
 
+        let topbar_flyouts = self.build_topbar_flyouts(active_url, &site_report, &cfg, context);
         let top_bar = ui::topbar::build_interactive(
             &top_bar_model,
             ui::topbar::TopBarCallbacks {
@@ -2673,6 +2707,7 @@ impl Component for ChronosNaviApp {
                 on_close: context.message(Message::WindowClose),
                 compact_tabs,
             },
+            topbar_flyouts,
         );
 
         let group_items: Vec<ui::tabstrip::TabGroupItem> = self
@@ -2795,7 +2830,11 @@ impl Component for ChronosNaviApp {
             View::empty()
         };
 
-        let sidebar_offset = ui::sidebar::SIDEBAR_WIDTH_DIPS * self.sidebar_anim;
+        let sidebar_offset = if !self.sidebar_visible && self.sidebar_anim <= 0.01 {
+            0.0
+        } else {
+            ui::sidebar::SIDEBAR_WIDTH_DIPS * self.sidebar_anim
+        };
 
         let top_bar_wrap = Border::new()
             .grid_row(0)
@@ -3436,7 +3475,7 @@ impl Component for ChronosNaviApp {
                     }
                 }
 
-                // Tab Overview 280ms hero zoom Enter & Exit state machine.
+                // Tab Overview 180ms opacity + gentle inset transition with 220ms fallback guard.
                 match self.overview_phase.clone() {
                     Some(OverviewTransitionPhase::EnteringPendingPaint {
                         started,
@@ -3444,7 +3483,7 @@ impl Component for ChronosNaviApp {
                         cleanup_snapshot,
                         card_index,
                     }) => {
-                        if started.elapsed() >= Duration::from_millis(32) {
+                        if started.elapsed() >= Duration::from_millis(16) {
                             self.overview_phase = Some(OverviewTransitionPhase::Entering {
                                 started: Instant::now(),
                                 snapshot_path,
@@ -3460,9 +3499,10 @@ impl Component for ChronosNaviApp {
                         cleanup_snapshot,
                         ..
                     }) => {
-                        let t = (started.elapsed().as_secs_f64() / 0.28).clamp(0.0, 1.0);
+                        let elapsed = started.elapsed();
+                        let t = (elapsed.as_secs_f64() / 0.18).clamp(0.0, 1.0);
                         self.popover_anim = safari_hero_ease(t);
-                        if t >= 1.0 {
+                        if t >= 1.0 || elapsed >= Duration::from_millis(220) {
                             self.popover_anim = 1.0;
                             self.overview_phase = None;
                             if cleanup_snapshot && let Some(old) = snapshot_path {
@@ -3477,20 +3517,22 @@ impl Component for ChronosNaviApp {
                         cleanup_snapshot,
                         ..
                     }) => {
-                        let t = (started.elapsed().as_secs_f64() / 0.28).clamp(0.0, 1.0);
+                        let elapsed = started.elapsed();
+                        let t = (elapsed.as_secs_f64() / 0.18).clamp(0.0, 1.0);
                         self.popover_anim = (1.0 - safari_hero_ease(t)).clamp(0.0, 1.0);
-                        if t >= 1.0 {
+                        if t >= 1.0 || elapsed >= Duration::from_millis(220) {
                             if let Some(tid) = target_tab {
                                 self.tabs.switch_to(tid);
                                 self.address_editing = false;
                                 self.sync_address_from_active();
                             }
-                            self.overview_phase =
-                                Some(OverviewTransitionPhase::ExitingPendingCleanup {
-                                    started: Instant::now(),
-                                    snapshot_path,
-                                    cleanup_snapshot,
-                                });
+                            self.overview_phase = None;
+                            self.active_popover = PopoverKind::None;
+                            self.tab_overview_search.clear();
+                            self.popover_anim = 1.0;
+                            if cleanup_snapshot && let Some(old) = snapshot_path {
+                                let _ = std::fs::remove_file(old);
+                            }
                             need_viewport_sync = true;
                         }
                     }
@@ -3499,7 +3541,7 @@ impl Component for ChronosNaviApp {
                         snapshot_path,
                         cleanup_snapshot,
                     }) => {
-                        if started.elapsed() >= Duration::from_millis(48) {
+                        if started.elapsed() >= Duration::from_millis(32) {
                             self.overview_phase = None;
                             self.active_popover = PopoverKind::None;
                             self.tab_overview_search.clear();
@@ -3507,6 +3549,7 @@ impl Component for ChronosNaviApp {
                             if cleanup_snapshot && let Some(old) = snapshot_path {
                                 let _ = std::fs::remove_file(old);
                             }
+                            need_viewport_sync = true;
                         }
                     }
                     None => {
@@ -4099,6 +4142,252 @@ impl ChronosNaviApp {
         })
     }
 
+    fn build_topbar_flyouts(
+        &self,
+        active_url: &str,
+        site_report: &crate::privacy::SitePrivacyReport,
+        cfg: &crate::state::BrowserConfigData,
+        context: &mut ViewContext<Self>,
+    ) -> ui::topbar::TopBarFlyouts {
+        let is_light = cfg.theme.is_light();
+        let active_tab = self.tabs.active_tab();
+        let site_host = crate::privacy::extract_host(&active_url.to_ascii_lowercase())
+            .unwrap_or("Start Page")
+            .to_owned();
+        let clean_url = if active_url == START_PAGE_TOKEN {
+            String::new()
+        } else {
+            active_url.to_owned()
+        };
+
+        let privacy_report = ui::popovers::build_privacy_report(ui::popovers::PrivacyPopoverModel {
+            anim_progress: 1.0,
+            is_light,
+            site_host: site_host.clone(),
+            is_private: self.tabs.is_private_window(),
+            blocker_enabled: self.services.ledger.is_blocker_enabled(),
+            https_only_enabled: self.services.ledger.is_https_only_enabled(),
+            rule_count: self.services.blocker.rule_count(),
+            report: site_report.clone(),
+            on_toggle_blocker: context.callback(Message::TogglePrivacyBlocker),
+            on_toggle_https_only: context.callback(Message::ToggleHttpsOnly),
+            on_clear_stats: context.message(Message::ClearPrivacyStats),
+            on_close: context.message(Message::DismissOverlay),
+        });
+
+        let add_bookmark = ui::popovers::build_add_bookmark(ui::popovers::AddBookmarkPopoverModel {
+            anim_progress: 1.0,
+            is_light,
+            title_draft: if self.bookmark_title_draft.is_empty() {
+                active_tab
+                    .map(|t| t.display_title().to_owned())
+                    .unwrap_or_default()
+            } else {
+                self.bookmark_title_draft.clone()
+            },
+            url: clean_url.clone(),
+            folder_index: self.bookmark_folder_index,
+            on_title_changed: context.callback(Message::BookmarkTitleChanged),
+            on_folder_changed: context
+                .callback(|idx: Option<usize>| Message::BookmarkFolderChanged(idx.unwrap_or(0))),
+            on_cancel: context.message(Message::DismissOverlay),
+            on_add: context.message(Message::BookmarkConfirm),
+        });
+
+        let page_menu = ui::popovers::build_page_menu(ui::popovers::PageMenuPopoverModel {
+            anim_progress: 1.0,
+            is_light,
+            site_host: extract_clean_domain(active_url),
+            reader_active: active_tab.is_some_and(|t| t.reader_active),
+            zoom_percent: active_tab.map_or(100, |t| t.zoom_percent),
+            zapper_active: active_tab.is_some_and(|t| t.zapper_active),
+            on_toggle_reader: context.message(Message::ToggleReaderMode),
+            on_zoom_out: context.message(Message::ZoomOut),
+            on_zoom_reset: context.message(Message::ZoomReset),
+            on_zoom_in: context.message(Message::ZoomIn),
+            on_toggle_zapper: context.message(Message::ToggleDistractionZapper),
+            translation_target_label: cfg.translation_target_lang.display_name().to_owned(),
+            on_translate_page: context.message(Message::TranslateActivePage),
+            on_find_on_page: context.message(Message::FindOnPage),
+            on_restore_hidden: context.message(Message::RestoreHiddenItems),
+            on_website_settings: context.message(Message::OpenSettings(SettingsPane::Websites)),
+            on_close: context.message(Message::DismissOverlay),
+        });
+
+        let dl_items: Vec<ui::popovers::DownloadEntryView> = self
+            .build_floating_download_items()
+            .into_iter()
+            .map(|d| {
+                let id = d.id;
+                let has_path = !d.full_path.is_empty();
+                let path = d.full_path;
+                ui::popovers::DownloadEntryView {
+                    file_name: d.file_name,
+                    status_line: d.status_line,
+                    progress_fraction: d.progress_fraction,
+                    in_progress: d.in_progress,
+                    is_paused: d.is_paused,
+                    is_complete: d.is_complete,
+                    has_path,
+                    on_pause_resume: context.message(Message::DownloadPauseResume(id)),
+                    on_cancel: context.message(Message::DownloadCancel(id)),
+                    on_reveal: context.message(Message::DownloadReveal(path)),
+                }
+            })
+            .collect();
+        let downloads = ui::popovers::build_downloads_popover(ui::popovers::DownloadsPopoverModel {
+            anim_progress: 1.0,
+            is_light,
+            items: dl_items,
+            on_clear: context.message(Message::DownloadClearCompleted),
+            on_close: context.message(Message::DismissOverlay),
+        });
+
+        let share_title = active_tab
+            .map(|t| t.display_title().to_owned())
+            .unwrap_or_default();
+        let share_handoff =
+            ui::popovers::build_share_handoff(ui::popovers::ShareHandoffPopoverModel {
+                anim_progress: 1.0,
+                is_light,
+                title: share_title,
+                url: clean_url,
+                status_notice: self.share_notice.clone(),
+                on_native_share: context.message(Message::ShareNative),
+                on_copy_link: context.message(Message::ShareCopyLink),
+                on_add_bookmark: context.message(Message::OpenAddBookmark),
+                on_add_reading_list: context.message(Message::AddToReadingList),
+                on_save_shortcut: context.message(Message::ShareSaveShortcut),
+                on_close: context.message(Message::DismissOverlay),
+            });
+
+        let origin = vault::normalize_origin(active_url);
+        let vault_matches: Vec<ui::popovers::VaultQuickCredential> = self
+            .services
+            .vault
+            .find_for_url(active_url)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| {
+                let u = c.username.clone();
+                let pw = c.password;
+                ui::popovers::VaultQuickCredential {
+                    origin: c.origin,
+                    username: c.username,
+                    on_autofill: context.message(Message::AutofillCredential {
+                        username: u,
+                        password: pw,
+                    }),
+                }
+            })
+            .collect();
+        let vault_cards: Vec<ui::popovers::VaultQuickCard> = self
+            .services
+            .vault
+            .list_payment_cards()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|card| {
+                let masked = card.masked_number();
+                let expiry = format!("{}/{}", card.exp_month, card.exp_year);
+                ui::popovers::VaultQuickCard {
+                    label: card.label,
+                    masked,
+                    expiry,
+                    on_autofill: context.message(Message::AutofillPaymentCard {
+                        cardholder: card.cardholder,
+                        number: card.number,
+                        exp_month: card.exp_month,
+                        exp_year: card.exp_year,
+                        cvc: card.cvc,
+                    }),
+                }
+            })
+            .collect();
+        let vault_quick = ui::popovers::build_vault_quick(ui::popovers::VaultPopoverModel {
+            anim_progress: 1.0,
+            is_light,
+            status: self.services.vault.status(),
+            current_origin: if active_url == START_PAGE_TOKEN {
+                String::new()
+            } else {
+                origin
+            },
+            password_draft: self.vault_pw_draft.clone(),
+            new_username_draft: self.vault_new_user_draft.clone(),
+            new_password_draft: self.vault_new_pass_draft.clone(),
+            setup_enroll_hello: self.vault_setup_hello,
+            error_banner: self.vault_error.clone(),
+            matches: vault_matches,
+            cards: vault_cards,
+            on_password_changed: context.callback(Message::VaultMasterPasswordDraft),
+            on_toggle_setup_hello: context.callback(Message::VaultToggleSetupHello),
+            on_setup_vault: context.message(Message::VaultSetup),
+            on_unlock_password: context.message(Message::VaultUnlockPassword),
+            on_unlock_hello: context.message(Message::VaultUnlockHello),
+            on_new_username_changed: context.callback(Message::VaultNewUserDraft),
+            on_new_password_changed: context.callback(Message::VaultNewPassDraft),
+            on_save_credential: context.message(Message::VaultSaveCredential),
+            on_lock: context.message(Message::VaultLock),
+            on_open_passwords_settings: context
+                .message(Message::OpenSettings(SettingsPane::Passwords)),
+            on_close: context.message(Message::DismissOverlay),
+        });
+
+        let toolbar_toggles = [
+            (ToolbarItemId::Sidebar, "Show Sidebar Button"),
+            (ToolbarItemId::PrivacyShield, "Show Privacy Shield"),
+            (ToolbarItemId::Share, "Show Share Button"),
+            (ToolbarItemId::SplitView, "Show Split View Button"),
+            (ToolbarItemId::TabOverview, "Show Tab Overview Button"),
+            (ToolbarItemId::ReaderMode, "Show Reader Mode Button"),
+            (ToolbarItemId::Pip, "Show Picture-in-Picture Button"),
+            (ToolbarItemId::PasswordVault, "Show Passwords Vault Button"),
+        ]
+        .into_iter()
+        .map(|(id, label)| {
+            (
+                id,
+                label,
+                context.callback(move |enabled| Message::ToggleToolbarItem(id, enabled)),
+            )
+        })
+        .collect();
+        let browser_menu = ui::popovers::build_actions_customize(ui::popovers::ActionsPopoverModel {
+            anim_progress: 1.0,
+            is_light,
+            engine_connected: active_tab.is_some_and(|t| t.cef_window.is_some()),
+            tab_bar_mode: cfg.tab_bar_mode,
+            toolbar: cfg.toolbar,
+            policy_notice: self.policy_notice.clone(),
+            on_new_tab: context.message(Message::NewTab(None)),
+            on_duplicate_tab: context.message(Message::DuplicateActiveTab),
+            on_new_private_window: context.message(Message::NewPrivateWindow),
+            on_open_history: context.message(Message::OpenHistoryPanel),
+            on_open_bookmarks: context.message(Message::OpenBookmarksPanel),
+            on_open_downloads: context.message(Message::OpenDownloadsFolder),
+            on_toggle_tab_mode: context.message(Message::ToggleCompactMode),
+            on_toggle_split_view: context.message(Message::ToggleSplitView),
+            on_open_settings: context.message(Message::OpenSettings(SettingsPane::General)),
+            on_open_devtools: context.message(Message::OpenDevTools),
+            on_open_start_page: context
+                .message(Message::NavigateActive(START_PAGE_TOKEN.to_owned())),
+            toolbar_toggles,
+            on_reset_toolbar: context.message(Message::ResetToolbar),
+            on_close: context.message(Message::DismissOverlay),
+        });
+
+        ui::topbar::TopBarFlyouts {
+            privacy_report,
+            add_bookmark,
+            page_menu,
+            downloads,
+            share_handoff,
+            vault_quick,
+            browser_menu,
+        }
+    }
+
     fn build_active_popover(
         &self,
         _active_url: &str,
@@ -4141,55 +4430,6 @@ impl ChronosNaviApp {
                         self.window_size.width,
                         (self.window_size.height - cfg.tab_bar_mode.top_chrome_height()).max(240.0),
                     ));
-                let hero = match &self.overview_phase {
-                    Some(OverviewTransitionPhase::EnteringPendingPaint {
-                        snapshot_path,
-                        card_index,
-                        ..
-                    }) => Some(ui::popovers::TabOverviewHeroModel {
-                        snapshot_path: snapshot_path.clone(),
-                        card_index: *card_index,
-                        progress: 0.0,
-                        entering: true,
-                    }),
-                    Some(OverviewTransitionPhase::Entering {
-                        started,
-                        snapshot_path,
-                        card_index,
-                        ..
-                    }) => {
-                        let t = (started.elapsed().as_secs_f64() / 0.28).clamp(0.0, 1.0);
-                        Some(ui::popovers::TabOverviewHeroModel {
-                            snapshot_path: snapshot_path.clone(),
-                            card_index: *card_index,
-                            progress: safari_hero_ease(t),
-                            entering: true,
-                        })
-                    }
-                    Some(OverviewTransitionPhase::Exiting {
-                        started,
-                        snapshot_path,
-                        card_index,
-                        ..
-                    }) => {
-                        let t = (started.elapsed().as_secs_f64() / 0.28).clamp(0.0, 1.0);
-                        Some(ui::popovers::TabOverviewHeroModel {
-                            snapshot_path: snapshot_path.clone(),
-                            card_index: *card_index,
-                            progress: safari_hero_ease(t),
-                            entering: false,
-                        })
-                    }
-                    Some(OverviewTransitionPhase::ExitingPendingCleanup {
-                        snapshot_path, ..
-                    }) => Some(ui::popovers::TabOverviewHeroModel {
-                        snapshot_path: snapshot_path.clone(),
-                        card_index: 0,
-                        progress: 1.0,
-                        entering: false,
-                    }),
-                    None => None,
-                };
                 ui::popovers::build_tab_overview(ui::popovers::TabOverviewPopoverModel {
                     anim_progress: self.popover_anim,
                     is_light: cfg.theme.is_light(),
@@ -4198,7 +4438,7 @@ impl ChronosNaviApp {
                     search_query: self.tab_overview_search.clone(),
                     viewport_width_dips,
                     viewport_height_dips,
-                    hero,
+                    hero: None,
                     split_active: self.tabs.split_view().is_some(),
                     on_search_changed: context.callback(Message::TabOverviewSearchChanged),
                     on_new_tab: context.message(Message::NewTab(None)),

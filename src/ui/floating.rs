@@ -894,10 +894,8 @@ impl Component for FloatingSuggestionsWindow {
                     }
                 } else if let Some(win) = self.popup_hwnd {
                     if anchor_changed {
-                        let a = self.snapshot.anchor;
-                        host::reposition_floating_popup_window(
-                            win, a.x, a.y, a.width, a.height, true,
-                        );
+                        // Keep initial swapchain dimensions fixed after creation to avoid DWM stride shear.
+                        let _ = win;
                     }
                     if theme_changed {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);

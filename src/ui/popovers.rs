@@ -891,68 +891,25 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .row_spacing(16.0)
         .children((search_pill, scroll));
 
+    let _ = (&model.hero, tab_card_count, total_cards);
+    // Clean centered 180ms opacity + gentle 4% scale-in inset (zero stuck mid-scale hero snapshot).
+    let scale_inset_x = (model.viewport_width_dips.max(320.0) * 0.02) * (1.0 - anim);
+    let scale_inset_y = (model.viewport_height_dips.max(240.0) * 0.02) * (1.0 - anim);
     let overview_surface = Border::new()
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .opacity(anim)
+        .margin(Thickness::new(
+            scale_inset_x,
+            scale_inset_y,
+            scale_inset_x,
+            scale_inset_y,
+        ))
         .background(Brush::from(pal.overview_bg))
         .padding(Thickness::new(28.0, 14.0, 28.0, 20.0))
         .content(layout);
 
-    let hero_overlay: View = if let Some(hero) = model.hero {
-        let vw = model.viewport_width_dips.max(320.0);
-        let vh = model.viewport_height_dips.max(240.0);
-        let safe_idx = hero.card_index.min(tab_card_count.saturating_sub(1));
-        let (card_x, card_y, card_w, card_h) = tab_overview_card_rect(vw, total_cards, safe_idx);
-        let to_card = if hero.entering {
-            hero.progress.clamp(0.0, 1.0)
-        } else {
-            (1.0 - hero.progress.clamp(0.0, 1.0)).clamp(0.0, 1.0)
-        };
-        let cur_x = card_x * to_card;
-        let cur_y = card_y * to_card;
-        let cur_w = (vw + (card_w - vw) * to_card).max(1.0);
-        let cur_h = (vh + (card_h - vh) * to_card).max(1.0);
-        let radius = 14.0 * to_card;
-        let hero_bg = if model.is_light {
-            Color::rgb(0xF5, 0xF5, 0xF7)
-        } else {
-            Color::rgb(0x14, 0x16, 0x1C)
-        };
-        let hero_content: View = if let Some(path) = hero.snapshot_path.as_ref()
-            && let Ok(img) = Image::new().source_file(path)
-        {
-            img.horizontal_alignment(HorizontalAlignment::Stretch)
-                .vertical_alignment(VerticalAlignment::Stretch)
-                .into()
-        } else {
-            Border::new().background(Brush::from(hero_bg)).into()
-        };
-        Border::new()
-            .width(cur_w)
-            .height(cur_h)
-            .margin(Thickness::new(cur_x, cur_y, 0.0, 0.0))
-            .horizontal_alignment(HorizontalAlignment::Left)
-            .vertical_alignment(VerticalAlignment::Top)
-            .corner_radius(CornerRadius::uniform(radius))
-            .background(Brush::from(hero_bg))
-            .border_thickness(Thickness::uniform(if to_card > 0.04 && to_card < 0.96 {
-                1.0
-            } else {
-                0.0
-            }))
-            .border_brush(Brush::from(Color::argb(0x55, 0x0A, 0x84, 0xFF)))
-            .content(hero_content)
-            .into()
-    } else {
-        View::empty()
-    };
-
-    Grid::new()
-        .horizontal_alignment(HorizontalAlignment::Stretch)
-        .vertical_alignment(VerticalAlignment::Stretch)
-        .children((overview_surface, hero_overlay))
-        .into()
+    overview_surface.into()
 }
 
 fn tab_overview_card_rect(
@@ -1960,33 +1917,33 @@ fn wrap_popover_card(
 fn wrap_popover_card_with_width(
     rows: Vec<View>,
     _align: HorizontalAlignment,
-    _width: f64,
-    anim_progress: f64,
+    width: f64,
+    _anim_progress: f64,
     is_light: bool,
 ) -> View {
     let pal = PopoverPalette::for_theme(is_light);
-    let anim = anim_progress.clamp(0.0, 1.0);
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
         .map(|(i, v)| (Key::from(i), v))
         .collect();
     let scroll = ScrollViewer::new()
+        .max_height(520.0)
         .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
         .content(
             Border::new()
-                .padding(Thickness::new(0.0, 0.0, 4.0, 8.0))
+                .padding(Thickness::new(0.0, 0.0, 6.0, 6.0))
                 .content(StackPanel::new().spacing(8.0).keyed_children(keyed)),
         );
 
     Border::new()
-        .opacity(anim)
-        .corner_radius(CornerRadius::uniform(14.0))
+        .width(width)
+        .corner_radius(CornerRadius::uniform(12.0))
         .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(pal.card_border))
-        .padding(Thickness::uniform(14.0))
+        .padding(Thickness::uniform(12.0))
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .content(scroll)

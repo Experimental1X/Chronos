@@ -6,10 +6,11 @@
 
 use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
-    ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontWeight, Grid,
-    GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator, KeyAccelerators,
-    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, StackPanel, TextBlock,
-    TextBox, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
+    ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, Flyout, FlyoutExt,
+    FlyoutPlacement, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key,
+    KeyAccelerator, KeyAccelerators, LayoutControl, Orientation, PathIcon, ResourceOverrides,
+    ResourceValue, StackPanel, TextBlock, TextBox, TextTrimming, Thickness, VerticalAlignment, View,
+    ViewContext,
 };
 
 use crate::tabs::{TabBarMode, TabId, ToolbarConfig, ToolbarItemId};
@@ -161,6 +162,17 @@ pub struct TopBarCallbacks {
     pub compact_tabs: Vec<CompactTabEntry>,
 }
 
+/// Native WinUI 3 Flyout content views anchored directly to each toolbar button.
+pub struct TopBarFlyouts {
+    pub privacy_report: View,
+    pub add_bookmark: View,
+    pub page_menu: View,
+    pub downloads: View,
+    pub share_handoff: View,
+    pub vault_quick: View,
+    pub browser_menu: View,
+}
+
 /// Computes the exact DIP horizontal layout of the top bar so `WM_NCHITTEST`
 /// drag rectangles cover every empty glass area while keeping every button and
 /// the address `TextBox` interactive.
@@ -186,7 +198,7 @@ pub fn compute_drag_layout(
     };
     let left_controls_width = 14.0 + sidebar_btn_w + 80.0 + shield_w + 12.0;
 
-    let mut right_btn_count = 1usize; // More / Browser Menu
+    let mut right_btn_count = 2usize; // Always-present New Tab (+) + More / Browser Menu
     if downloads_visible {
         right_btn_count += 1;
     }
@@ -208,11 +220,11 @@ pub fn compute_drag_layout(
     if toolbar.is_visible(ToolbarItemId::PasswordVault) {
         right_btn_count += 1;
     }
-    // Right cluster: margin(4,6) + action buttons + divider(9) + 3 caption buttons(40) + spacing(2).
-    let right_controls_width = 10.0
-        + (right_btn_count as f64) * (TOOLBAR_BTN_W + 2.0)
+    // Right cluster: margins + glass pill borders/spacings + action buttons + divider + 3 caption buttons.
+    let right_controls_width = 56.0
+        + (right_btn_count as f64) * (TOOLBAR_BTN_W + 4.0)
         + 11.0
-        + 3.0 * (TOOLBAR_BTN_W + 2.0);
+        + 3.0 * (40.0 + 2.0);
 
     let inactive_tabs = total_tabs.saturating_sub(1);
     let compact_content_width = 6.0
@@ -235,23 +247,36 @@ pub fn compute_drag_layout(
 }
 
 /// Builds the live, interactive Liquid Glass top bar for Compact or Separate mode.
-pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> View {
+pub fn build_interactive(
+    model: &TopBarModel,
+    callbacks: TopBarCallbacks,
+    flyouts: TopBarFlyouts,
+) -> View {
     let light = model.is_light && !model.is_private;
+    let glyph_fg = if light {
+        Color::rgb(0x3A, 0x3A, 0x3C)
+    } else {
+        Color::rgb(0xE5, 0xE5, 0xEA)
+    };
     let (pulse_kind, pulse_amt) = model.nav_press_pulse;
     let back_pulse = if pulse_kind == 1 { pulse_amt } else { 0.0 };
     let fwd_pulse = if pulse_kind == 2 { pulse_amt } else { 0.0 };
 
     let mut left_items: Vec<View> = Vec::new();
     if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
+        let sb_btn: View = compact_button(36.0, 36.0, true, callbacks.on_sidebar)
+            .content(
+                PathIcon::new()
+                    .data(ICON_SIDEBAR)
+                    .width(15.0)
+                    .height(15.0)
+                    .foreground(Brush::from(glyph_fg))
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center),
+            )
+            .into();
         left_items.push(floating_glass_pill(
-            accent_path_button(
-                ICON_SIDEBAR,
-                38.0,
-                TOOLBAR_BTN_H,
-                true,
-                model.sidebar_visible,
-                callbacks.on_sidebar,
-            ),
+            wrap_active_tint(sb_btn, model.sidebar_visible),
             light,
             model.sidebar_visible,
         ));
@@ -286,12 +311,15 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     );
     left_items.push(nav_pill);
     if model.toolbar.is_visible(ToolbarItemId::PrivacyShield) {
+        let privacy_flyout =
+            Flyout::rich(flyouts.privacy_report).placement(FlyoutPlacement::BottomEdgeAlignedLeft);
         left_items.push(floating_glass_pill(
             privacy_shield_button(
                 model.blocked_site_count,
                 model.active_popover == PopoverKind::PrivacyReport,
                 light,
                 callbacks.on_privacy_shield,
+                privacy_flyout,
             ),
             light,
             model.active_popover == PopoverKind::PrivacyReport,
@@ -322,6 +350,8 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         callbacks.on_reload,
         callbacks.on_suggest_up,
         callbacks.on_suggest_down,
+        flyouts.add_bookmark,
+        flyouts.page_menu,
     );
 
     let center_region: View = if model.tab_bar_mode == TabBarMode::Compact {
@@ -359,6 +389,8 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
 
     let mut right_items: Vec<View> = Vec::new();
     if model.downloads_visible {
+        let dl_flyout =
+            Flyout::rich(flyouts.downloads).placement(FlyoutPlacement::BottomEdgeAlignedRight);
         right_items.push(downloads_progress_button(
             model.downloads_active,
             model.downloads_progress,
@@ -366,6 +398,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             model.active_popover == PopoverKind::Downloads,
             light,
             callbacks.on_downloads,
+            dl_flyout,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::SplitView) {
@@ -412,14 +445,16 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     if model.toolbar.is_visible(ToolbarItemId::PasswordVault) {
         let vault_on = model.vault_unlocked || model.active_popover == PopoverKind::VaultQuick;
+        let vault_flyout =
+            Flyout::rich(flyouts.vault_quick).placement(FlyoutPlacement::BottomEdgeAlignedRight);
         right_items.push(floating_glass_pill(
-            accent_path_button(
+            flyout_path_button(
                 ICON_KEY,
                 34.0,
                 TOOLBAR_BTN_H,
-                true,
                 vault_on,
                 callbacks.on_vault,
+                vault_flyout,
             ),
             light,
             vault_on,
@@ -429,15 +464,17 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     // Grouped Safari Liquid Glass Right Pill: Share | + (New Tab) | Tab Overview
     let mut grouped_right: Vec<(Key, View)> = Vec::new();
     if model.toolbar.is_visible(ToolbarItemId::Share) {
+        let share_flyout =
+            Flyout::rich(flyouts.share_handoff).placement(FlyoutPlacement::BottomEdgeAlignedRight);
         grouped_right.push((
             Key::from("grp-share"),
-            accent_path_button(
+            flyout_path_button(
                 ICON_SHARE,
                 34.0,
                 TOOLBAR_BTN_H,
-                true,
                 model.active_popover == PopoverKind::ShareHandoff,
                 callbacks.on_share,
+                share_flyout,
             ),
         ));
         grouped_right.push((Key::from("grp-div-1"), pill_divider(light)));
@@ -471,14 +508,16 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         false,
     ));
 
+    let menu_flyout =
+        Flyout::rich(flyouts.browser_menu).placement(FlyoutPlacement::BottomEdgeAlignedRight);
     right_items.push(floating_glass_pill(
-        accent_path_button(
+        flyout_path_button(
             ICON_MORE,
             34.0,
             TOOLBAR_BTN_H,
-            true,
             model.active_popover == PopoverKind::ActionsAndCustomize,
             callbacks.on_menu,
+            menu_flyout,
         ),
         light,
         model.active_popover == PopoverKind::ActionsAndCustomize,
@@ -572,8 +611,15 @@ fn build_address_pill(
     on_reload: Callback<()>,
     on_suggest_up: Callback<()>,
     on_suggest_down: Callback<()>,
+    add_bookmark_view: View,
+    page_menu_view: View,
 ) -> View {
     let _ = (on_suggest_up, on_suggest_down);
+    let plus_fg = if model.is_light && !model.is_private {
+        Color::rgb(0x3A, 0x3A, 0x3C)
+    } else {
+        Color::rgb(0xE5, 0xE5, 0xEA)
+    };
     let placeholder = if model.is_private {
         "Private Browsing — Search or enter website"
     } else {
@@ -583,6 +629,8 @@ fn build_address_pill(
     let unfocused_domain = !model.show_full_url && !model.address_editing && model.has_active_url;
     let mut leading_items: Vec<(Key, View)> = Vec::new();
     if model.has_active_url {
+        let bm_flyout =
+            Flyout::rich(add_bookmark_view).placement(FlyoutPlacement::BottomEdgeAlignedLeft);
         leading_items.push((
             Key::from("add-bookmark"),
             Button::new()
@@ -600,10 +648,11 @@ fn build_address_pill(
                         .data(ICON_PLUS_12)
                         .width(12.0)
                         .height(12.0)
+                        .foreground(Brush::from(plus_fg))
                         .horizontal_alignment(HorizontalAlignment::Center)
                         .vertical_alignment(VerticalAlignment::Center),
                 )
-                .into(),
+                .flyout_with(bm_flyout),
         ));
     } else {
         // Reserve fixed 24px space on the left so Lock/URL never jump horizontally.
@@ -698,9 +747,12 @@ fn build_address_pill(
             .into()
     };
 
+    let page_menu_flyout =
+        Flyout::rich(page_menu_view).placement(FlyoutPlacement::BottomEdgeAlignedRight);
     let page_menu_btn = page_menu_button(
         model.active_popover == PopoverKind::PageMenu || model.reader_active,
         on_page_menu,
+        page_menu_flyout,
     );
     let reload_pulse = if model.nav_press_pulse.0 == 3 {
         model.nav_press_pulse.1
@@ -917,10 +969,11 @@ fn build_compact_strip(
         .into()
 }
 
-fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
-    let btn = compact_button(38.0, 28.0, true, on_click)
+fn page_menu_button(active: bool, on_click: Callback<()>, flyout: Flyout) -> View {
+    let btn: View = compact_button(38.0, 28.0, true, on_click)
         .vertical_alignment(VerticalAlignment::Center)
-        .content(vector_icon(ICON_PAGE_MENU));
+        .content(vector_icon(ICON_PAGE_MENU))
+        .flyout_with(flyout);
     if active {
         Border::new()
             .corner_radius(CornerRadius::uniform(6.0))
@@ -931,11 +984,17 @@ fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
             .content(btn)
             .into()
     } else {
-        btn.into()
+        btn
     }
 }
 
-fn privacy_shield_button(blocked: u64, active: bool, light: bool, on_click: Callback<()>) -> View {
+fn privacy_shield_button(
+    blocked: u64,
+    active: bool,
+    light: bool,
+    on_click: Callback<()>,
+    flyout: Flyout,
+) -> View {
     let fg = if light {
         Color::rgb(0x1D, 0x1D, 0x1F)
     } else {
@@ -963,7 +1022,7 @@ fn privacy_shield_button(blocked: u64, active: bool, light: bool, on_click: Call
     let width = if blocked > 0 { 60.0 } else { 38.0 };
     let btn: View = compact_button(width, 28.0, true, on_click)
         .content(inner)
-        .into();
+        .flyout_with(flyout);
     wrap_active_tint(btn, active)
 }
 
@@ -1051,6 +1110,20 @@ fn accent_path_button(
     let view: View = compact_button(width, height, enabled, on_click)
         .content(vector_icon(data))
         .into();
+    wrap_active_tint(view, active)
+}
+
+fn flyout_path_button(
+    data: &str,
+    width: f64,
+    height: f64,
+    active: bool,
+    on_click: Callback<()>,
+    flyout: Flyout,
+) -> View {
+    let view: View = compact_button(width, height, true, on_click)
+        .content(vector_icon(data))
+        .flyout_with(flyout);
     wrap_active_tint(view, active)
 }
 
@@ -1157,6 +1230,7 @@ fn downloads_progress_button(
     popover_open: bool,
     light: bool,
     on_click: Callback<()>,
+    flyout: Flyout,
 ) -> View {
     let pct = progress.clamp(0.0, 1.0);
     let ring_alpha = if is_active { 0xFF } else { 0x66 };
@@ -1227,7 +1301,11 @@ fn downloads_progress_button(
         .border_brush(Brush::from(ring_color))
         .margin(Thickness::new(0.0, 0.0, 0.0, bounce_pad))
         .vertical_alignment(VerticalAlignment::Center)
-        .content(compact_button(TOOLBAR_BTN_W, TOOLBAR_BTN_H, true, on_click).content(inner))
+        .content(
+            compact_button(TOOLBAR_BTN_W, TOOLBAR_BTN_H, true, on_click)
+                .content(inner)
+                .flyout_with(flyout),
+        )
         .into()
 }
 
