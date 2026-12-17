@@ -23,8 +23,8 @@ use crate::engine::{
 };
 use crate::platform;
 use crate::state::{
-    AppServices, BookmarkFolder, CrossWindowCommand, START_PAGE_TOKEN, SearchEngine,
-    SettingsPane, default_user_data_dir,
+    AppServices, BookmarkFolder, CrossWindowCommand, START_PAGE_TOKEN, SearchEngine, SettingsPane,
+    default_user_data_dir,
 };
 use crate::tabs::{
     CloseTabOutcome, GroupId, TabBarMode, TabGroupColor, TabId, TabManager, ToolbarItemId,

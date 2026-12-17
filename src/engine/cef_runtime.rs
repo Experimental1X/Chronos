@@ -22,13 +22,25 @@ pub type WindowId = u64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineEvent {
     /// A tab's Chromium child `HWND` was created and attached.
-    TabCreated { tab_id: TabId, hwnd: NativeWindow },
+    TabCreated {
+        tab_id: TabId,
+        hwnd: NativeWindow,
+    },
     /// A tab's main frame URL changed.
-    AddressChanged { tab_id: TabId, url: String },
+    AddressChanged {
+        tab_id: TabId,
+        url: String,
+    },
     /// A tab's document title changed.
-    TitleChanged { tab_id: TabId, title: String },
+    TitleChanged {
+        tab_id: TabId,
+        title: String,
+    },
     /// A tab's loading progress changed (`0..=1000` mapped to `0.0..=1.0`).
-    LoadingProgress { tab_id: TabId, progress_milli: u16 },
+    LoadingProgress {
+        tab_id: TabId,
+        progress_milli: u16,
+    },
     /// Navigation loading state and history stack availability changed.
     LoadingStateChanged {
         tab_id: TabId,
@@ -37,16 +49,28 @@ pub enum EngineEvent {
         can_go_forward: bool,
     },
     /// A tab's main frame finished loading (`OnLoadEnd`).
-    LoadEnded { tab_id: TabId, url: String },
+    LoadEnded {
+        tab_id: TabId,
+        url: String,
+    },
     /// The Start Page right-click context menu requested deleting a bookmark.
-    DeleteBookmark { url: String },
+    DeleteBookmark {
+        url: String,
+    },
     OpenStartPageEdit,
     /// A link or popup requested a new tab inside the same window.
-    OpenTabRequested { url: String },
+    OpenTabRequested {
+        url: String,
+    },
     /// Apple-cloud authentication URL was blocked by offline vault policy.
-    AppleCloudBlocked { tab_id: TabId, url: String },
+    AppleCloudBlocked {
+        tab_id: TabId,
+        url: String,
+    },
     /// A global Safari keyboard shortcut was pressed while CEF held focus.
-    Shortcut { action: ShortcutAction },
+    Shortcut {
+        action: ShortcutAction,
+    },
     /// A CEF file download started, progressed, paused, completed, or canceled.
     DownloadUpdated(DownloadRecord),
 }
