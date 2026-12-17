@@ -28,6 +28,7 @@ pub const TOOLBAR_POPOVER_TITLE_PREFIX: &str = "ChronosNaviToolbarPopover";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FloatingAnchor {
+    pub owner_hwnd: Option<NativeWindow>,
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -40,6 +41,7 @@ pub struct FloatingAnchor {
 impl Default for FloatingAnchor {
     fn default() -> Self {
         Self {
+            owner_hwnd: None,
             x: 100,
             y: 100,
             width: 368,
@@ -526,6 +528,7 @@ impl Component for FloatingDownloadsWindow {
                     let a = self.snapshot.anchor;
                     host::configure_floating_popup_window(
                         win,
+                        a.owner_hwnd,
                         a.x,
                         a.y,
                         a.width,
@@ -880,6 +883,7 @@ impl Component for FloatingSuggestionsWindow {
                     let a = self.snapshot.anchor;
                     host::configure_floating_popup_window(
                         win,
+                        a.owner_hwnd,
                         a.x,
                         a.y,
                         a.width,
@@ -1692,6 +1696,7 @@ impl Component for FloatingToolbarPopoverWindow {
                     let a = self.snapshot.anchor;
                     host::configure_floating_popup_window(
                         win,
+                        a.owner_hwnd,
                         a.x,
                         a.y,
                         a.width,

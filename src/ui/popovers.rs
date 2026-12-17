@@ -892,19 +892,10 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .children((search_pill, scroll));
 
     let _ = (&model.hero, tab_card_count, total_cards);
-    // Clean centered 180ms opacity + gentle 4% scale-in inset (zero stuck mid-scale hero snapshot).
-    let scale_inset_x = (model.viewport_width_dips.max(320.0) * 0.02) * (1.0 - anim);
-    let scale_inset_y = (model.viewport_height_dips.max(240.0) * 0.02) * (1.0 - anim);
     let overview_surface = Border::new()
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .opacity(anim)
-        .margin(Thickness::new(
-            scale_inset_x,
-            scale_inset_y,
-            scale_inset_x,
-            scale_inset_y,
-        ))
         .background(Brush::from(pal.overview_bg))
         .padding(Thickness::new(28.0, 14.0, 28.0, 20.0))
         .content(layout);

@@ -6,11 +6,10 @@
 
 use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
-    ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, Flyout, FlyoutExt,
-    FlyoutPlacement, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key,
-    KeyAccelerator, KeyAccelerators, LayoutControl, Orientation, PathIcon, ResourceOverrides,
-    ResourceValue, StackPanel, TextBlock, TextBox, TextTrimming, Thickness, VerticalAlignment,
-    View, ViewContext,
+    ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontWeight, Grid,
+    GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator, KeyAccelerators,
+    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, StackPanel, TextBlock,
+    TextBox, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
 };
 
 use crate::tabs::{TabBarMode, TabId, ToolbarConfig, ToolbarItemId};
@@ -54,9 +53,6 @@ const ICON_RELOAD: &str = "M 12.7,8 A 4.7,4.7 0 1 1 11.1,4.4 L 9.4,4.4 V 5.7 H 1
 // `plus`: thin-stroke plus.
 const ICON_PLUS: &str =
     "M 7.3,2.5 H 8.7 V 7.3 H 13.5 V 8.7 H 8.7 V 13.5 H 7.3 V 8.7 H 2.5 V 7.3 H 7.3 Z";
-// Centered 12x12 thin-stroke plus for the 24x24 URL capsule quick-bookmark button.
-const ICON_PLUS_12: &str =
-    "M 5.3,1.5 H 6.7 V 5.3 H 10.5 V 6.7 H 6.7 V 10.5 H 5.3 V 6.7 H 1.5 V 5.3 H 5.3 Z";
 // `square.and.arrow.up`: rounded square open at top with upward arrow.
 const ICON_SHARE: &str = "M 8,1.8 L 10.9,4.7 L 9.9,5.7 L 8.7,4.5 V 10.2 H 7.3 V 4.5 L 6.1,5.7 L 5.1,4.7 Z M 4.2,6.2 H 5.8 V 7.5 H 4.2 A 0.4,0.4 0 0 0 3.8,7.9 V 12.6 A 0.4,0.4 0 0 0 4.2,13.0 H 11.8 A 0.4,0.4 0 0 0 12.2,12.6 V 7.9 A 0.4,0.4 0 0 0 11.8,7.5 H 10.2 V 6.2 H 11.8 A 1.7,1.7 0 0 1 13.5,7.9 V 12.6 A 1.7,1.7 0 0 1 11.8,14.3 H 4.2 A 1.7,1.7 0 0 1 2.5,12.6 V 7.9 A 1.7,1.7 0 0 1 4.2,6.2 Z";
 // `square.on.square`: two overlapping rounded squares for Tab Overview / Split.
@@ -162,17 +158,6 @@ pub struct TopBarCallbacks {
     pub compact_tabs: Vec<CompactTabEntry>,
 }
 
-/// Native WinUI 3 Flyout content views anchored directly to each toolbar button.
-pub struct TopBarFlyouts {
-    pub privacy_report: View,
-    pub add_bookmark: View,
-    pub page_menu: View,
-    pub downloads: View,
-    pub share_handoff: View,
-    pub vault_quick: View,
-    pub browser_menu: View,
-}
-
 /// Computes the exact DIP horizontal layout of the top bar so `WM_NCHITTEST`
 /// drag rectangles cover every empty glass area while keeping every button and
 /// the address `TextBox` interactive.
@@ -245,11 +230,7 @@ pub fn compute_drag_layout(
 }
 
 /// Builds the live, interactive Liquid Glass top bar for Compact or Separate mode.
-pub fn build_interactive(
-    model: &TopBarModel,
-    callbacks: TopBarCallbacks,
-    flyouts: TopBarFlyouts,
-) -> View {
+pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> View {
     let light = model.is_light && !model.is_private;
     let glyph_fg = if light {
         Color::rgb(0x3A, 0x3A, 0x3C)
@@ -309,15 +290,12 @@ pub fn build_interactive(
     );
     left_items.push(nav_pill);
     if model.toolbar.is_visible(ToolbarItemId::PrivacyShield) {
-        let privacy_flyout =
-            Flyout::rich(flyouts.privacy_report).placement(FlyoutPlacement::BottomEdgeAlignedLeft);
         left_items.push(floating_glass_pill(
             privacy_shield_button(
                 model.blocked_site_count,
                 model.active_popover == PopoverKind::PrivacyReport,
                 light,
                 callbacks.on_privacy_shield,
-                privacy_flyout,
             ),
             light,
             model.active_popover == PopoverKind::PrivacyReport,
@@ -348,8 +326,6 @@ pub fn build_interactive(
         callbacks.on_reload,
         callbacks.on_suggest_up,
         callbacks.on_suggest_down,
-        flyouts.add_bookmark,
-        flyouts.page_menu,
     );
 
     let center_region: View = if model.tab_bar_mode == TabBarMode::Compact {
@@ -387,8 +363,6 @@ pub fn build_interactive(
 
     let mut right_items: Vec<View> = Vec::new();
     if model.downloads_visible {
-        let dl_flyout =
-            Flyout::rich(flyouts.downloads).placement(FlyoutPlacement::BottomEdgeAlignedRight);
         right_items.push(downloads_progress_button(
             model.downloads_active,
             model.downloads_progress,
@@ -396,7 +370,6 @@ pub fn build_interactive(
             model.active_popover == PopoverKind::Downloads,
             light,
             callbacks.on_downloads,
-            dl_flyout,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::SplitView) {
@@ -443,16 +416,14 @@ pub fn build_interactive(
     }
     if model.toolbar.is_visible(ToolbarItemId::PasswordVault) {
         let vault_on = model.vault_unlocked || model.active_popover == PopoverKind::VaultQuick;
-        let vault_flyout =
-            Flyout::rich(flyouts.vault_quick).placement(FlyoutPlacement::BottomEdgeAlignedRight);
         right_items.push(floating_glass_pill(
-            flyout_path_button(
+            accent_path_button(
                 ICON_KEY,
                 34.0,
                 TOOLBAR_BTN_H,
+                true,
                 vault_on,
                 callbacks.on_vault,
-                vault_flyout,
             ),
             light,
             vault_on,
@@ -462,17 +433,15 @@ pub fn build_interactive(
     // Grouped Safari Liquid Glass Right Pill: Share | + (New Tab) | Tab Overview
     let mut grouped_right: Vec<(Key, View)> = Vec::new();
     if model.toolbar.is_visible(ToolbarItemId::Share) {
-        let share_flyout =
-            Flyout::rich(flyouts.share_handoff).placement(FlyoutPlacement::BottomEdgeAlignedRight);
         grouped_right.push((
             Key::from("grp-share"),
-            flyout_path_button(
+            accent_path_button(
                 ICON_SHARE,
                 34.0,
                 TOOLBAR_BTN_H,
+                true,
                 model.active_popover == PopoverKind::ShareHandoff,
                 callbacks.on_share,
-                share_flyout,
             ),
         ));
         grouped_right.push((Key::from("grp-div-1"), pill_divider(light)));
@@ -506,16 +475,14 @@ pub fn build_interactive(
         false,
     ));
 
-    let menu_flyout =
-        Flyout::rich(flyouts.browser_menu).placement(FlyoutPlacement::BottomEdgeAlignedRight);
     right_items.push(floating_glass_pill(
-        flyout_path_button(
+        accent_path_button(
             ICON_MORE,
             34.0,
             TOOLBAR_BTN_H,
+            true,
             model.active_popover == PopoverKind::ActionsAndCustomize,
             callbacks.on_menu,
-            menu_flyout,
         ),
         light,
         model.active_popover == PopoverKind::ActionsAndCustomize,
@@ -609,15 +576,8 @@ fn build_address_pill(
     on_reload: Callback<()>,
     on_suggest_up: Callback<()>,
     on_suggest_down: Callback<()>,
-    add_bookmark_view: View,
-    page_menu_view: View,
 ) -> View {
     let _ = (on_suggest_up, on_suggest_down);
-    let plus_fg = if model.is_light && !model.is_private {
-        Color::rgb(0x3A, 0x3A, 0x3C)
-    } else {
-        Color::rgb(0xE5, 0xE5, 0xEA)
-    };
     let placeholder = if model.is_private {
         "Private Browsing — Search or enter website"
     } else {
@@ -627,29 +587,11 @@ fn build_address_pill(
     let unfocused_domain = !model.show_full_url && !model.address_editing && model.has_active_url;
     let mut leading_items: Vec<(Key, View)> = Vec::new();
     if model.has_active_url {
-        let bm_flyout =
-            Flyout::rich(add_bookmark_view).placement(FlyoutPlacement::BottomEdgeAlignedLeft);
         leading_items.push((
             Key::from("add-bookmark"),
-            Button::new()
-                .min_width(0.0)
-                .min_height(0.0)
-                .width(24.0)
-                .height(24.0)
-                .style(ButtonStyle::Subtle)
-                .resource_overrides(zero_padding_fg_overrides(plus_fg))
-                .horizontal_content_alignment(HorizontalAlignment::Center)
-                .vertical_content_alignment(VerticalAlignment::Center)
-                .on_click(on_add_bookmark)
-                .content(
-                    PathIcon::new()
-                        .data(ICON_PLUS_12)
-                        .width(12.0)
-                        .height(12.0)
-                        .horizontal_alignment(HorizontalAlignment::Center)
-                        .vertical_alignment(VerticalAlignment::Center),
-                )
-                .flyout_with(bm_flyout),
+            compact_button(24.0, 24.0, true, on_add_bookmark)
+                .content(vector_icon(ICON_PLUS))
+                .into(),
         ));
     } else {
         // Reserve fixed 24px space on the left so Lock/URL never jump horizontally.
@@ -744,12 +686,9 @@ fn build_address_pill(
             .into()
     };
 
-    let page_menu_flyout =
-        Flyout::rich(page_menu_view).placement(FlyoutPlacement::BottomEdgeAlignedRight);
     let page_menu_btn = page_menu_button(
         model.active_popover == PopoverKind::PageMenu || model.reader_active,
         on_page_menu,
-        page_menu_flyout,
     );
     let reload_pulse = if model.nav_press_pulse.0 == 3 {
         model.nav_press_pulse.1
@@ -966,11 +905,11 @@ fn build_compact_strip(
         .into()
 }
 
-fn page_menu_button(active: bool, on_click: Callback<()>, flyout: Flyout) -> View {
+fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
     let btn: View = compact_button(38.0, 28.0, true, on_click)
         .vertical_alignment(VerticalAlignment::Center)
         .content(vector_icon(ICON_PAGE_MENU))
-        .flyout_with(flyout);
+        .into();
     if active {
         Border::new()
             .corner_radius(CornerRadius::uniform(6.0))
@@ -990,7 +929,6 @@ fn privacy_shield_button(
     active: bool,
     light: bool,
     on_click: Callback<()>,
-    flyout: Flyout,
 ) -> View {
     let fg = if light {
         Color::rgb(0x1D, 0x1D, 0x1F)
@@ -1019,7 +957,7 @@ fn privacy_shield_button(
     let width = if blocked > 0 { 60.0 } else { 38.0 };
     let btn: View = compact_button(width, 28.0, true, on_click)
         .content(inner)
-        .flyout_with(flyout);
+        .into();
     wrap_active_tint(btn, active)
 }
 
@@ -1118,20 +1056,6 @@ fn accent_path_button(
     let view: View = compact_button(width, height, enabled, on_click)
         .content(vector_icon(data))
         .into();
-    wrap_active_tint(view, active)
-}
-
-fn flyout_path_button(
-    data: &str,
-    width: f64,
-    height: f64,
-    active: bool,
-    on_click: Callback<()>,
-    flyout: Flyout,
-) -> View {
-    let view: View = compact_button(width, height, true, on_click)
-        .content(vector_icon(data))
-        .flyout_with(flyout);
     wrap_active_tint(view, active)
 }
 
@@ -1238,7 +1162,6 @@ fn downloads_progress_button(
     popover_open: bool,
     light: bool,
     on_click: Callback<()>,
-    flyout: Flyout,
 ) -> View {
     let pct = progress.clamp(0.0, 1.0);
     let ring_alpha = if is_active { 0xFF } else { 0x66 };
@@ -1309,11 +1232,7 @@ fn downloads_progress_button(
         .border_brush(Brush::from(ring_color))
         .margin(Thickness::new(0.0, 0.0, 0.0, bounce_pad))
         .vertical_alignment(VerticalAlignment::Center)
-        .content(
-            compact_button(TOOLBAR_BTN_W, TOOLBAR_BTN_H, true, on_click)
-                .content(inner)
-                .flyout_with(flyout),
-        )
+        .content(compact_button(TOOLBAR_BTN_W, TOOLBAR_BTN_H, true, on_click).content(inner))
         .into()
 }
 

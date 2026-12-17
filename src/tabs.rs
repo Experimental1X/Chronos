@@ -236,7 +236,7 @@ impl Default for ToolbarConfig {
             show_split_view: true,
             show_reader_mode: false,
             show_pip: false,
-            show_vault: false,
+            show_vault: true,
             show_share: true,
             show_tab_overview: true,
         }

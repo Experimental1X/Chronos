@@ -5,9 +5,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use windows_core::Interface;
 use windows_subset::Graphics::RectInt32;
 use winui3::Microsoft::UI::Input::{InputNonClientPointerSource, NonClientRegionKind};
 use winui3::Microsoft::UI::WindowId as WinUiWindowId;
+use winui3::Microsoft::UI::Windowing::{AppWindow, OverlappedPresenter};
 
 use crate::window::backdrop::{BackdropKind, apply_liquid_glass_frame};
 use crate::window::chrome::{
@@ -844,10 +846,11 @@ pub fn set_child_bounds(
     ensure_style_bits(window.as_raw(), WS_CLIPSIBLINGS | WS_CLIPCHILDREN);
     prepare_host_window_multi(parent, active_cefs, visible);
 
+    const SWP_NOCOPYBITS: u32 = 0x0100;
     let flags = if visible {
-        SWP_NOACTIVATE | SWP_SHOWWINDOW
+        SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_SHOWWINDOW
     } else {
-        SWP_NOZORDER | SWP_NOACTIVATE
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS
     };
     let insert_after = if visible {
         HWND_TOP
@@ -2136,10 +2139,14 @@ pub fn client_to_screen_point(window: NativeWindow, x: i32, y: i32) -> Option<(i
     }
 }
 
-/// Configures a secondary WinUI 3 window as a borderless, rounded, topmost
-/// floating popover that hovers cleanly above native CEF child HWNDs.
+/// Configures a secondary WinUI 3 window as a clean owned borderless `AppWindow`
+/// using `OverlappedPresenter` (`SetBorderAndTitleBar(false, false)`), zero
+/// `WS_EX_LAYERED` or `WS_POPUP` style mutation, so DirectComposition swapchain
+/// stride stays exact with zero 45-degree shear above CEF child HWNDs.
+#[allow(clippy::too_many_arguments)]
 pub fn configure_floating_popup_window(
     popup: NativeWindow,
+    owner: Option<NativeWindow>,
     x: i32,
     y: i32,
     width: i32,
@@ -2149,26 +2156,19 @@ pub fn configure_floating_popup_window(
 ) {
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (popup, x, y, width, height, no_activate, dark);
+        let _ = (popup, owner, x, y, width, height, no_activate, dark);
     }
     #[cfg(target_os = "windows")]
     {
         if !popup.is_valid() {
             return;
         }
+        const GWLP_HWNDPARENT: i32 = -8;
         const GWL_EXSTYLE: i32 = -20;
-        const WS_POPUP: isize = 0x8000_0000u32 as isize;
-        const WS_VISIBLE: isize = 0x1000_0000;
-        const WS_CAPTION: isize = 0x00C0_0000;
-        const WS_THICKFRAME: isize = 0x0004_0000;
-        const WS_SYSMENU: isize = 0x0008_0000;
-        const WS_MINIMIZEBOX: isize = 0x0002_0000;
-        const WS_MAXIMIZEBOX: isize = 0x0001_0000;
-        const WS_EX_TOPMOST: isize = 0x0000_0008;
         const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
         const WS_EX_APPWINDOW: isize = 0x0004_0000;
+        const WS_EX_LAYERED: isize = 0x0008_0000;
         const WS_EX_NOACTIVATE: isize = 0x0800_0000;
-        const HWND_TOPMOST: *mut core::ffi::c_void = (-1isize) as *mut core::ffi::c_void;
         const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
         const DWMWCP_ROUND: u32 = 2;
 
@@ -2187,26 +2187,38 @@ pub fn configure_floating_popup_window(
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
         }
 
-        const WS_EX_LAYERED: isize = 0x0008_0000;
         let hwnd = popup.as_raw();
         let final_w = width.max(120);
         let final_h = height.max(60);
-        // SAFETY: valid top-level popup HWND owned by this process.
-        unsafe {
-            // Keep WS_OVERLAPPED-compatible borderless frame via WM_NCCALCSIZE=0
-            // instead of yanking WS_POPUP over a WinUI DesktopWindowXamlSource,
-            // and never enable WS_EX_LAYERED so DComp swapchain stride stays exact.
-            install_popup_borderless_subclass(hwnd);
 
-            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-            let stripped = style
-                & !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-            let next_style = stripped | WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
-            SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
+        let window_id = WinUiWindowId {
+            Value: popup.as_isize() as usize as u64,
+        };
+        let app_window = AppWindow::GetFromWindowId(window_id).ok();
+        if let Some(ref aw) = app_window {
+            let _ = aw.SetIsShownInSwitchers(false);
+            if let Ok(presenter) = aw.Presenter()
+                && let Ok(overlapped) = presenter.cast::<OverlappedPresenter>()
+            {
+                let _ = overlapped.SetBorderAndTitleBar(false, false);
+                let _ = overlapped.SetIsResizable(false);
+                let _ = overlapped.SetIsAlwaysOnTop(true);
+                let _ = overlapped.SetIsMinimizable(false);
+                let _ = overlapped.SetIsMaximizable(false);
+            }
+        }
+
+        // SAFETY: valid top-level WinUI 3 HWND owned by this process.
+        unsafe {
+            if let Some(owner_win) = owner
+                && owner_win.is_valid()
+                && owner_win != popup
+            {
+                SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner_win.as_isize());
+            }
 
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let mut next_ex =
-                (ex & !(WS_EX_APPWINDOW | WS_EX_LAYERED)) | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            let mut next_ex = (ex & !(WS_EX_APPWINDOW | WS_EX_LAYERED)) | WS_EX_TOOLWINDOW;
             if no_activate {
                 next_ex |= WS_EX_NOACTIVATE;
             } else {
@@ -2222,32 +2234,35 @@ pub fn configure_floating_popup_window(
                 std::mem::size_of::<u32>() as u32,
             );
             set_window_dark_titlebar(popup, dark);
+        }
 
+        if let Some(ref aw) = app_window {
+            let _ = aw.MoveAndResize(RectInt32 {
+                X: x,
+                Y: y,
+                Width: final_w,
+                Height: final_h,
+            });
+        }
+
+        // SAFETY: valid top-level WinUI 3 HWND owned by this process.
+        unsafe {
             if no_activate {
                 install_noactivate_subclass(hwnd);
                 ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
-            }
-
-            const SWP_NOCOPYBITS: u32 = 0x0100;
-            let mut flags = SWP_FRAMECHANGED | SWP_NOCOPYBITS | SWP_SHOWWINDOW | SWP_NOACTIVATE;
-            SetWindowPos(hwnd, HWND_TOPMOST, x, y, final_w, final_h, flags);
-            sync_popup_bridge_children(hwnd, final_w, final_h);
-            RedrawWindow(
-                hwnd,
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                RDW_REFRESH_CHILD,
-            );
-            if !no_activate {
-                flags &= !SWP_NOACTIVATE;
-                let _ = flags;
+            } else {
+                if let Some(ref aw) = app_window {
+                    let _ = aw.Show();
+                } else {
+                    ShowWindow(hwnd, 5); // SW_SHOW
+                }
                 let _ = SetForegroundWindow(hwnd);
             }
         }
     }
 }
 
-/// Repositions and resizes an already-configured floating popup window.
+/// Repositions and resizes an already-configured floating popup window via `AppWindow`.
 pub fn reposition_floating_popup_window(
     popup: NativeWindow,
     x: i32,
@@ -2262,21 +2277,22 @@ pub fn reposition_floating_popup_window(
     }
     #[cfg(target_os = "windows")]
     {
+        let _ = no_activate;
         if !popup.is_valid() {
             return;
         }
-        const HWND_TOPMOST: *mut core::ffi::c_void = (-1isize) as *mut core::ffi::c_void;
-        const SWP_NOCOPYBITS: u32 = 0x0100;
-        let mut flags = SWP_NOCOPYBITS | SWP_SHOWWINDOW;
-        if no_activate {
-            flags |= SWP_NOACTIVATE;
-        }
         let final_w = width.max(120);
         let final_h = height.max(60);
-        // SAFETY: valid popup HWND.
-        unsafe {
-            SetWindowPos(popup.as_raw(), HWND_TOPMOST, x, y, final_w, final_h, flags);
-            sync_popup_bridge_children(popup.as_raw(), final_w, final_h);
+        let window_id = WinUiWindowId {
+            Value: popup.as_isize() as usize as u64,
+        };
+        if let Ok(aw) = AppWindow::GetFromWindowId(window_id) {
+            let _ = aw.MoveAndResize(RectInt32 {
+                X: x,
+                Y: y,
+                Width: final_w,
+                Height: final_h,
+            });
         }
     }
 }

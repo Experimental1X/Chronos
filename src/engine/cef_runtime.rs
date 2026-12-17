@@ -797,21 +797,33 @@ mod imp {
                 if !hwnd.is_valid() {
                     continue;
                 }
-                if visible
-                    && !overlay_open
-                    && let Some((_, spec)) = specs.iter().find(|(s, _)| *s == id)
-                {
-                    set_child_bounds(
-                        hwnd,
-                        parent,
-                        spec.x,
-                        spec.y,
-                        spec.width.max(1),
-                        spec.height.max(1),
-                        true,
-                        &active_cefs,
-                    );
-                    host.was_resized();
+                if let Some((_, spec)) = specs.iter().find(|(s, _)| *s == id) {
+                    if visible && !overlay_open {
+                        set_child_bounds(
+                            hwnd,
+                            parent,
+                            spec.x,
+                            spec.y,
+                            spec.width.max(1),
+                            spec.height.max(1),
+                            true,
+                            &active_cefs,
+                        );
+                        host.was_resized();
+                    } else {
+                        set_child_visible(hwnd, false);
+                        set_child_bounds(
+                            hwnd,
+                            parent,
+                            spec.x,
+                            spec.y,
+                            spec.width.max(1),
+                            spec.height.max(1),
+                            false,
+                            &[],
+                        );
+                        host.was_resized();
+                    }
                 } else {
                     let _ = bounds;
                     set_child_visible(hwnd, false);

@@ -404,30 +404,19 @@ pub fn build(model: SidebarModel) -> View {
         Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     };
 
-    let visible_w = (SIDEBAR_WIDTH_DIPS * anim).clamp(0.0, SIDEBAR_WIDTH_DIPS);
-    let slide_offset = visible_w - SIDEBAR_WIDTH_DIPS;
-    let sliding_panel = Border::new()
+    let inner_content = Border::new().opacity(anim).content(sidebar_layout);
+
+    Border::new()
         .width(SIDEBAR_WIDTH_DIPS)
-        .margin(Thickness::new(slide_offset, 0.0, 0.0, 0.0))
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Stretch)
         .background(Brush::from(sidebar_bg))
         .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
         .border_brush(Brush::from(sidebar_border))
-        .content(sidebar_layout);
-
-    // ScrollViewer with disabled scrollbars clips child content strictly to `visible_w`,
-    // preventing sidebar text from ever bleeding across the webpage during motion.
-    ScrollViewer::new()
-        .width(visible_w)
-        .horizontal_alignment(HorizontalAlignment::Left)
-        .vertical_alignment(VerticalAlignment::Stretch)
-        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Hidden)
-        .vertical_scroll_bar_visibility(ScrollBarVisibility::Disabled)
         .grid_row(1)
         .grid_row_span(2)
         .grid_column(0)
-        .content(sliding_panel)
+        .content(inner_content)
         .into()
 }
 
