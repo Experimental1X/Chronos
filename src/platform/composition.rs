@@ -293,8 +293,7 @@ pub fn safari_hero_ease(t: f64) -> f64 {
     for _ in 0..6 {
         let inv = 1.0 - u;
         let bx = 3.0 * inv * inv * u * p1x + 3.0 * inv * u * u * p2x + u * u * u;
-        let dbx =
-            3.0 * inv * inv * p1x + 6.0 * inv * u * (p2x - p1x) + 3.0 * u * u * (1.0 - p2x);
+        let dbx = 3.0 * inv * inv * p1x + 6.0 * inv * u * (p2x - p1x) + 3.0 * u * u * (1.0 - p2x);
         if dbx.abs() < 1e-6 {
             break;
         }
