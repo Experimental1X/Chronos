@@ -718,7 +718,9 @@ impl ChronosNaviApp {
         let mut overview_enter_idx = 0usize;
         if next == PopoverKind::TabOverview && self.active_popover != PopoverKind::TabOverview {
             let active_id = self.tabs.active_tab_id();
-            // Retain existing cached thumbnails; only capture tabs missing a valid bitmap.
+            // Always capture a fresh bitmap for the active tab (so dynamic pages like
+            // YouTube replace stale loading skeletons), while keeping other tabs cached.
+            self.capture_tab_thumbnail(active_id);
             self.capture_missing_tab_thumbnails();
             self.tab_overview_search.clear();
             overview_enter_idx = self.overview_card_index_for(active_id);
@@ -2060,15 +2062,25 @@ impl ChronosNaviApp {
 
     fn compute_toolbar_popover_anchor(&self, kind: PopoverKind) -> FloatingAnchor {
         let cfg = self.services.snapshot_config();
+        let has_shareable_url = self
+            .tabs
+            .active_tab()
+            .is_some_and(|t| !t.url.is_empty() && t.url != START_PAGE_TOKEN);
         let (width_dips, height_dips) = match kind {
-            PopoverKind::PageMenu => (336.0, 410.0),
-            PopoverKind::ActionsAndCustomize => (360.0, 560.0),
-            PopoverKind::ShareHandoff => (348.0, 535.0),
-            PopoverKind::VaultQuick => (368.0, 455.0),
-            PopoverKind::PrivacyReport => (360.0, 450.0),
-            PopoverKind::AddBookmark => (340.0, 296.0),
-            PopoverKind::StartPageEdit => (320.0, 446.0),
-            _ => (348.0, 420.0),
+            PopoverKind::PageMenu => (336.0, 348.0),
+            PopoverKind::ActionsAndCustomize => (360.0, 648.0),
+            PopoverKind::ShareHandoff => {
+                if has_shareable_url {
+                    (348.0, 448.0)
+                } else {
+                    (348.0, 260.0)
+                }
+            }
+            PopoverKind::VaultQuick => (368.0, 384.0),
+            PopoverKind::PrivacyReport => (360.0, 344.0),
+            PopoverKind::AddBookmark => (340.0, 264.0),
+            PopoverKind::StartPageEdit => (320.0, 392.0),
+            _ => (348.0, 360.0),
         };
         let Some(parent) = self.native_window else {
             return FloatingAnchor {
@@ -2086,6 +2098,8 @@ impl ChronosNaviApp {
         let (client_w_dips, client_h_dips) = window::host::client_rect_pixels(parent)
             .map(|(cw, ch)| (cw as f64 / scale, ch as f64 / scale))
             .unwrap_or((self.window_size.width, self.window_size.height));
+        let max_avail_h = (client_h_dips - cfg.tab_bar_mode.top_bar_height() - 16.0).max(220.0);
+        let height_dips = height_dips.min(max_avail_h);
 
         let drag = ui::topbar::compute_drag_layout(
             cfg.tab_bar_mode,
@@ -2636,6 +2650,7 @@ impl Component for ChronosNaviApp {
             ui::topbar::TopBarCallbacks {
                 address_ref: self.address_ref.clone(),
                 on_sidebar: context.message(Message::ToggleSidebar),
+                on_create_group: context.message(Message::CreateGroupForActiveTab),
                 on_back: context.message(Message::GoBack),
                 on_forward: context.message(Message::GoForward),
                 on_reload: context.message(Message::Reload),

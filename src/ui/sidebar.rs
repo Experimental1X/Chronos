@@ -19,9 +19,6 @@ const ICON_SMALL_CLOSE: &str = "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,
 const ICON_GLOBE: &str = "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
 const ICON_BOOKMARK: &str = "M 4,2.2 H 12 A 1,1 0 0 1 13,3.2 V 14 L 8,11.2 L 3,14 V 3.2 A 1,1 0 0 1 4,2.2 Z M 4.4,3.6 V 11.6 L 8,9.6 L 11.6,11.6 V 3.6 Z";
 const ICON_HISTORY: &str = "M 8,2.2 A 5.8,5.8 0 1 0 13.8,8 A 5.8,5.8 0 0 0 8,2.2 Z M 8,3.6 A 4.4,4.4 0 1 1 3.6,8 A 4.4,4.4 0 0 1 8,3.6 Z M 7.3,4.8 H 8.7 V 7.8 L 10.8,9.1 L 10.1,10.2 L 7.3,8.5 Z";
-// Safari Golden Gate `sidebar.left`: rounded rectangle with left pane containing 3 tiny horizontal lines.
-// Safari Golden Gate `plus.square.on.square`: overlapping rounded squares with a `+` inside.
-const ICON_TAB_GROUP: &str = "M 3.2,1.6 H 9.2 A 1.6,1.6 0 0 1 10.8,3.2 V 4.4 H 9.5 V 3.2 A 0.3,0.3 0 0 0 9.2,2.9 H 3.2 A 0.3,0.3 0 0 0 2.9,3.2 V 9.2 A 0.3,0.3 0 0 0 3.2,9.5 H 4.4 V 10.8 H 3.2 A 1.6,1.6 0 0 1 1.6,9.2 V 3.2 A 1.6,1.6 0 0 1 3.2,1.6 Z M 6.8,5.2 H 12.8 A 1.6,1.6 0 0 1 14.4,6.8 V 12.8 A 1.6,1.6 0 0 1 12.8,14.4 H 6.8 A 1.6,1.6 0 0 1 5.2,12.8 V 6.8 A 1.6,1.6 0 0 1 6.8,5.2 Z M 6.8,6.5 A 0.3,0.3 0 0 0 6.5,6.8 V 12.8 A 0.3,0.3 0 0 0 6.8,13.1 H 12.8 A 0.3,0.3 0 0 0 13.1,12.8 V 6.8 A 0.3,0.3 0 0 0 12.8,6.5 Z M 9.25,7.6 H 10.35 V 9.25 H 12.0 V 10.35 H 10.35 V 12.0 H 9.25 V 10.35 H 7.6 V 9.25 H 9.25 Z";
 
 #[derive(Debug, Clone)]
 pub struct SidebarTabEntry {
@@ -90,7 +87,7 @@ pub fn build(model: SidebarModel) -> View {
         return View::empty();
     }
 
-    let _ = model.on_toggle_sidebar;
+    let _ = (model.on_toggle_sidebar, model.on_create_group);
     let light = model.is_light && !model.is_private;
     let primary_fg = if light {
         Color::rgb(0x1D, 0x1D, 0x1F)
@@ -109,36 +106,12 @@ pub fn build(model: SidebarModel) -> View {
         "Chronos Navi"
     };
 
-    let header_actions = StackPanel::new()
-        .orientation(Orientation::Horizontal)
-        .spacing(0.0)
-        .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(1)
-        .children((Button::new()
-            .min_width(0.0)
-            .min_height(0.0)
-            .width(38.0)
-            .height(30.0)
-            .style(ButtonStyle::Subtle)
-            .resource_overrides(zero_padding())
-            .horizontal_content_alignment(HorizontalAlignment::Center)
-            .vertical_content_alignment(VerticalAlignment::Center)
-            .on_click(model.on_create_group)
-            .content(vector_icon(ICON_TAB_GROUP)),));
-
-    let header_row: View = Grid::new()
-        .columns([GridLength::Star(1.0), GridLength::Auto])
+    let header_row: View = TextBlock::new()
+        .text(header_title)
+        .font_size(14.0)
+        .font_weight(FontWeight::SEMI_BOLD)
+        .foreground(Brush::from(primary_fg))
         .margin(Thickness::new(2.0, 4.0, 0.0, 4.0))
-        .children((
-            TextBlock::new()
-                .text(header_title)
-                .font_size(14.0)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .foreground(Brush::from(primary_fg))
-                .vertical_alignment(VerticalAlignment::Center)
-                .grid_column(0),
-            header_actions,
-        ))
         .into();
 
     let mut rows: Vec<View> = vec![

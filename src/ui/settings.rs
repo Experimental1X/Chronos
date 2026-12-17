@@ -246,7 +246,7 @@ impl Component for SettingsWindow {
         context.window_visuals(
             WindowVisuals::new()
                 .backdrop(WindowBackdrop::Acrylic)
-                .client_size(1080.0, 700.0)
+                .client_size(940.0, 560.0)
                 .theme(cfg.theme.to_window_theme()),
         );
         context.window_title("Navi Settings");
@@ -304,8 +304,8 @@ impl Component for SettingsWindow {
                 let btn = Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(86.0)
-                    .height(54.0)
+                    .width(76.0)
+                    .height(52.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(zero_padding_overrides())
                     .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -450,6 +450,7 @@ impl Component for SettingsWindow {
                     .width(88.0)
                     .height(30.0)
                     .style(ButtonStyle::Accent)
+                    .resource_overrides(safari_blue_accent_overrides())
                     .grid_column(2)
                     .on_click(context.message(SettingsMessage::CloseWindow))
                     .content(TextBlock::new().text("Done").font_size(12.0)),
@@ -475,7 +476,7 @@ impl Component for SettingsWindow {
             self.native_window = host::claim_matching_window("Navi Settings");
             if let Some(win) = self.native_window {
                 let is_light = self.services.snapshot_config().theme.is_light();
-                host::set_window_dark_titlebar(win, !is_light);
+                host::configure_settings_window(win, !is_light);
             }
         }
 
@@ -1732,6 +1733,7 @@ impl SettingsWindow {
                         .height(32.0)
                         .horizontal_alignment(HorizontalAlignment::Stretch)
                         .style(ButtonStyle::Accent)
+                        .resource_overrides(safari_blue_accent_overrides())
                         .grid_column(0)
                         .on_click(context.message(SettingsMessage::ExportTabsSession))
                         .content(
@@ -1785,6 +1787,7 @@ impl SettingsWindow {
                     Button::new()
                         .height(30.0)
                         .style(ButtonStyle::Accent)
+                        .resource_overrides(safari_blue_accent_overrides())
                         .on_click(context.message(SettingsMessage::SelectPane(
                             SettingsPane::Passwords,
                         )))
@@ -1861,6 +1864,7 @@ impl SettingsWindow {
                             Button::new()
                                 .height(32.0)
                                 .style(ButtonStyle::Accent)
+                                .resource_overrides(safari_blue_accent_overrides())
                                 .grid_column(4)
                                 .on_click(context.message(SettingsMessage::SavePaymentCard))
                                 .content(TextBlock::new().text("Save Card").font_size(12.0)),
@@ -1968,6 +1972,7 @@ impl SettingsWindow {
                             Button::new()
                                 .height(32.0)
                                 .style(ButtonStyle::Accent)
+                                .resource_overrides(safari_blue_accent_overrides())
                                 .grid_column(2)
                                 .on_click(context.message(SettingsMessage::GenerateEmailAlias))
                                 .content(
@@ -2096,6 +2101,7 @@ impl SettingsWindow {
                     Button::new()
                         .height(32.0)
                         .style(ButtonStyle::Accent)
+                        .resource_overrides(safari_blue_accent_overrides())
                         .on_click(context.message(SettingsMessage::SetupVault))
                         .content(TextBlock::new().text("Initialize Vault").font_size(12.0))
                         .into(),
@@ -2116,6 +2122,7 @@ impl SettingsWindow {
                     Button::new()
                         .height(32.0)
                         .style(ButtonStyle::Accent)
+                        .resource_overrides(safari_blue_accent_overrides())
                         .on_click(context.message(SettingsMessage::UnlockWithPassword))
                         .content(TextBlock::new().text("Unlock Vault").font_size(12.0))
                         .into(),
@@ -2191,6 +2198,7 @@ impl SettingsWindow {
                     Button::new()
                         .height(30.0)
                         .style(ButtonStyle::Accent)
+                        .resource_overrides(safari_blue_accent_overrides())
                         .on_click(context.message(SettingsMessage::SaveCredential))
                         .content(TextBlock::new().text("Save Credential").font_size(12.0))
                         .into(),
@@ -2241,6 +2249,7 @@ impl SettingsWindow {
                             Button::new()
                                 .height(32.0)
                                 .style(ButtonStyle::Accent)
+                                .resource_overrides(safari_blue_accent_overrides())
                                 .grid_column(2)
                                 .on_click(context.message(SettingsMessage::EnrollPasskey))
                                 .content(TextBlock::new().text("Enroll Passkey").font_size(12.0)),
@@ -2336,6 +2345,7 @@ impl SettingsWindow {
                                 .height(30.0)
                                 .horizontal_alignment(HorizontalAlignment::Stretch)
                                 .style(ButtonStyle::Accent)
+                                .resource_overrides(safari_blue_accent_overrides())
                                 .grid_column(0)
                                 .on_click(context.message(SettingsMessage::ExportEncryptedVault))
                                 .content(
@@ -2886,6 +2896,7 @@ impl SettingsWindow {
                             Button::new()
                                 .height(32.0)
                                 .style(ButtonStyle::Accent)
+                                .resource_overrides(safari_blue_accent_overrides())
                                 .on_click(context.message(SettingsMessage::AddNotifyWatcher))
                                 .grid_column(1)
                                 .content(TextBlock::new().text("Track Page").font_size(12.0)),
@@ -3271,6 +3282,7 @@ impl SettingsWindow {
                     Button::new()
                         .height(30.0)
                         .style(ButtonStyle::Accent)
+                        .resource_overrides(safari_blue_accent_overrides())
                         .horizontal_alignment(HorizontalAlignment::Center)
                         .on_click(context.message(SettingsMessage::ReloadExtensions))
                         .content(
@@ -3347,6 +3359,7 @@ impl SettingsWindow {
                 } else {
                     ButtonStyle::Subtle
                 })
+                .resource_overrides(safari_blue_accent_overrides())
                 .on_click(context.message(SettingsMessage::SwitchProfile(pid)))
                 .grid_column(2)
                 .content(
@@ -3402,6 +3415,7 @@ impl SettingsWindow {
                     Button::new()
                         .height(32.0)
                         .style(ButtonStyle::Accent)
+                        .resource_overrides(safari_blue_accent_overrides())
                         .on_click(context.message(SettingsMessage::CreateProfile))
                         .grid_column(1)
                         .content(TextBlock::new().text("Create Profile").font_size(12.0)),
@@ -3528,6 +3542,16 @@ fn zero_padding_overrides() -> ResourceOverrides {
         "ButtonPadding",
         ResourceValue::Thickness(Thickness::uniform(0.0)),
     )
+}
+
+fn safari_blue_accent_overrides() -> ResourceOverrides {
+    ResourceOverrides::new()
+        .set("AccentButtonBackground", Color::rgb(0x00, 0x7A, 0xFF))
+        .set("AccentButtonBackgroundPointerOver", Color::rgb(0x0A, 0x84, 0xFF))
+        .set("AccentButtonBackgroundPressed", Color::rgb(0x00, 0x62, 0xCC))
+        .set("AccentButtonForeground", Color::rgb(0xFF, 0xFF, 0xFF))
+        .set("AccentButtonForegroundPointerOver", Color::rgb(0xFF, 0xFF, 0xFF))
+        .set("AccentButtonForegroundPressed", Color::rgb(0xFF, 0xFF, 0xFF))
 }
 
 fn stack_cards(cards: Vec<View>) -> View {

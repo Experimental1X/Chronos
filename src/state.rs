@@ -806,6 +806,8 @@ pub struct BrowserConfigData {
     pub microphone_permission: SitePermissionPolicy,
     pub location_permission: SitePermissionPolicy,
     pub toolbar: ToolbarConfig,
+    #[serde(default)]
+    pub toolbar_vault_migrated: bool,
     pub show_favorites_on_start: bool,
     pub show_suggestions_on_start: bool,
     pub show_privacy_on_start: bool,
@@ -870,6 +872,7 @@ impl Default for BrowserConfigData {
             microphone_permission: SitePermissionPolicy::Ask,
             location_permission: SitePermissionPolicy::Ask,
             toolbar: ToolbarConfig::default(),
+            toolbar_vault_migrated: true,
             show_favorites_on_start: true,
             show_suggestions_on_start: false,
             show_privacy_on_start: true,
@@ -916,6 +919,11 @@ impl BrowserConfigData {
         };
         let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
         deduplicate_bookmarks(&mut cfg.bookmarks);
+        if !cfg.toolbar_vault_migrated {
+            cfg.toolbar.show_vault = true;
+            cfg.toolbar_vault_migrated = true;
+            cfg.save_to_dir(user_data_dir);
+        }
         cfg.glass_tint = cfg.glass_tint.clamp(0.0, 1.0);
         cfg.version = 1;
         cfg

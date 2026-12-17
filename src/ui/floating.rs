@@ -120,6 +120,7 @@ pub struct FloatingDownloadsWindow {
     on_action: Arc<dyn Fn(FloatingDownloadsAction) + Send + Sync>,
     snapshot: FloatingDownloadsState,
     popup_hwnd: Option<NativeWindow>,
+    popup_shown: bool,
     opened_at: Instant,
     closed: bool,
 }
@@ -137,6 +138,7 @@ impl Component for FloatingDownloadsWindow {
             on_action: Arc::clone(&input.on_action),
             snapshot,
             popup_hwnd: None,
+            popup_shown: false,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -537,17 +539,22 @@ impl Component for FloatingDownloadsWindow {
                         !self.snapshot.is_light,
                     );
                     self.popup_hwnd = Some(win);
+                    self.popup_shown = false;
                 } else if let Some(win) = self.popup_hwnd {
+                    if theme_changed {
+                        host::set_window_dark_titlebar(win, !self.snapshot.is_light);
+                    }
                     if anchor_changed {
                         let a = self.snapshot.anchor;
                         host::reposition_floating_popup_window(
                             win, a.x, a.y, a.width, a.height, false,
                         );
-                    }
-                    if theme_changed {
-                        host::set_window_dark_titlebar(win, !self.snapshot.is_light);
-                    }
-                    if self.opened_at.elapsed() >= Duration::from_millis(280)
+                        self.popup_shown = false;
+                    } else if !self.popup_shown {
+                        host::show_floating_popup_window(win, false);
+                        self.popup_shown = true;
+                        self.opened_at = Instant::now();
+                    } else if self.opened_at.elapsed() >= Duration::from_millis(280)
                         && (!host::is_window_foreground(win) || host::is_escape_key_down())
                     {
                         self.closed = true;
@@ -643,6 +650,7 @@ pub struct FloatingSuggestionsWindow {
     on_action: Arc<dyn Fn(FloatingSuggestionsAction) + Send + Sync>,
     snapshot: FloatingSuggestionsState,
     popup_hwnd: Option<NativeWindow>,
+    popup_shown: bool,
     opened_at: Instant,
     closed: bool,
 }
@@ -660,6 +668,7 @@ impl Component for FloatingSuggestionsWindow {
             on_action: Arc::clone(&input.on_action),
             snapshot,
             popup_hwnd: None,
+            popup_shown: false,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -892,10 +901,7 @@ impl Component for FloatingSuggestionsWindow {
                         !self.snapshot.is_light,
                     );
                     self.popup_hwnd = Some(win);
-                    if let Some(owner) = self.snapshot.owner_window {
-                        host::set_foreground_window(owner);
-                        (self.on_action)(FloatingSuggestionsAction::RefocusAddressBar);
-                    }
+                    self.popup_shown = false;
                 } else if let Some(win) = self.popup_hwnd {
                     if anchor_changed {
                         // Keep initial swapchain dimensions fixed after creation to avoid DWM stride shear.
@@ -904,7 +910,15 @@ impl Component for FloatingSuggestionsWindow {
                     if theme_changed {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
                     }
-                    if let Some(owner) = self.snapshot.owner_window {
+                    if !self.popup_shown {
+                        host::show_floating_popup_window(win, true);
+                        self.popup_shown = true;
+                        self.opened_at = Instant::now();
+                        if let Some(owner) = self.snapshot.owner_window {
+                            host::set_foreground_window(owner);
+                            (self.on_action)(FloatingSuggestionsAction::RefocusAddressBar);
+                        }
+                    } else if let Some(owner) = self.snapshot.owner_window {
                         if host::is_window_foreground(win) {
                             host::set_foreground_window(owner);
                             (self.on_action)(FloatingSuggestionsAction::RefocusAddressBar);
@@ -1137,6 +1151,7 @@ pub struct FloatingToolbarPopoverWindow {
     on_action: Arc<dyn Fn(FloatingToolbarAction) + Send + Sync>,
     snapshot: FloatingToolbarPopoverState,
     popup_hwnd: Option<NativeWindow>,
+    popup_shown: bool,
     opened_at: Instant,
     closed: bool,
 }
@@ -1154,6 +1169,7 @@ impl Component for FloatingToolbarPopoverWindow {
             on_action: Arc::clone(&input.on_action),
             snapshot,
             popup_hwnd: None,
+            popup_shown: false,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -1705,17 +1721,22 @@ impl Component for FloatingToolbarPopoverWindow {
                         !self.snapshot.is_light,
                     );
                     self.popup_hwnd = Some(win);
+                    self.popup_shown = false;
                 } else if let Some(win) = self.popup_hwnd {
+                    if theme_changed {
+                        host::set_window_dark_titlebar(win, !self.snapshot.is_light);
+                    }
                     if anchor_changed {
                         let a = self.snapshot.anchor;
                         host::reposition_floating_popup_window(
                             win, a.x, a.y, a.width, a.height, false,
                         );
-                    }
-                    if theme_changed {
-                        host::set_window_dark_titlebar(win, !self.snapshot.is_light);
-                    }
-                    if !hello_busy
+                        self.popup_shown = false;
+                    } else if !self.popup_shown {
+                        host::show_floating_popup_window(win, false);
+                        self.popup_shown = true;
+                        self.opened_at = Instant::now();
+                    } else if !hello_busy
                         && self.opened_at.elapsed() >= Duration::from_millis(280)
                         && (!host::is_window_foreground(win) || host::is_escape_key_down())
                     {

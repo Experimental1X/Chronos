@@ -2169,8 +2169,12 @@ pub fn configure_floating_popup_window(
         const WS_EX_APPWINDOW: isize = 0x0004_0000;
         const WS_EX_LAYERED: isize = 0x0008_0000;
         const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+        const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
         const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWA_BORDER_COLOR: u32 = 34;
         const DWMWCP_ROUND: u32 = 2;
+        const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+        const SW_HIDE: i32 = 0;
 
         #[link(name = "dwmapi")]
         unsafe extern "system" {
@@ -2183,13 +2187,26 @@ pub fn configure_floating_popup_window(
         }
         #[link(name = "user32")]
         unsafe extern "system" {
-            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
         }
 
         let hwnd = popup.as_raw();
         let final_w = width.max(120);
         let final_h = height.max(60);
+
+        // Hide immediately before changing presenter/DWM/size so DWM never warps
+        // or renders an intermediate frame with a curved shear or white border.
+        // SAFETY: valid top-level WinUI 3 HWND owned by this process.
+        unsafe {
+            let disable_transitions: u32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&disable_transitions as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            ShowWindow(hwnd, SW_HIDE);
+        }
 
         let window_id = WinUiWindowId {
             Value: popup.as_isize() as usize as u64,
@@ -2233,7 +2250,17 @@ pub fn configure_floating_popup_window(
                 (&corner as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
+            let border_none = DWMWA_COLOR_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                (&border_none as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
             set_window_dark_titlebar(popup, dark);
+            if no_activate {
+                install_noactivate_subclass(hwnd);
+            }
         }
 
         if let Some(ref aw) = app_window {
@@ -2244,11 +2271,34 @@ pub fn configure_floating_popup_window(
                 Height: final_h,
             });
         }
+    }
+}
 
+/// Reveals a floating popup window after WinUI has painted one clean frame at
+/// its final physical size.
+pub fn show_floating_popup_window(popup: NativeWindow, no_activate: bool) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (popup, no_activate);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !popup.is_valid() {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+        }
+        let hwnd = popup.as_raw();
+        let window_id = WinUiWindowId {
+            Value: popup.as_isize() as usize as u64,
+        };
+        let app_window = AppWindow::GetFromWindowId(window_id).ok();
         // SAFETY: valid top-level WinUI 3 HWND owned by this process.
         unsafe {
             if no_activate {
-                install_noactivate_subclass(hwnd);
                 ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
             } else {
                 if let Some(ref aw) = app_window {
@@ -2262,7 +2312,31 @@ pub fn configure_floating_popup_window(
     }
 }
 
-/// Repositions and resizes an already-configured floating popup window via `AppWindow`.
+/// Hides a floating popup window prior to repositioning/resizing so DWM never
+/// displays an intermediate resized swapchain frame.
+pub fn hide_floating_popup_window(popup: NativeWindow) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = popup;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !popup.is_valid() {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+        }
+        // SAFETY: valid top-level WinUI 3 HWND owned by this process.
+        unsafe {
+            ShowWindow(popup.as_raw(), 0); // SW_HIDE
+        }
+    }
+}
+
+/// Repositions and resizes an already-configured floating popup window via `AppWindow`
+/// while hidden so DWM never shears or warps the popup.
 pub fn reposition_floating_popup_window(
     popup: NativeWindow,
     x: i32,
@@ -2281,6 +2355,7 @@ pub fn reposition_floating_popup_window(
         if !popup.is_valid() {
             return;
         }
+        hide_floating_popup_window(popup);
         let final_w = width.max(120);
         let final_h = height.max(60);
         let window_id = WinUiWindowId {
@@ -2293,6 +2368,120 @@ pub fn reposition_floating_popup_window(
                 Width: final_w,
                 Height: final_h,
             });
+        }
+    }
+}
+
+/// Configures the standalone Navi Settings window with DWM transitions disabled
+/// (preventing open/close warp glitches), matching dark/light titlebar, and
+/// clamped to the current monitor work area so the footer is never clipped.
+pub fn configure_settings_window(window: NativeWindow, dark: bool) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, dark);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+        const MONITOR_DEFAULTTONEAREST: u32 = 2;
+
+        #[repr(C)]
+        struct MonitorInfo {
+            cb_size: u32,
+            rc_monitor: WinRect,
+            rc_work: WinRect,
+            dw_flags: u32,
+        }
+
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: *mut core::ffi::c_void,
+                attribute: u32,
+                pv_attribute: *const core::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MonitorFromWindow(
+                hwnd: *mut core::ffi::c_void,
+                flags: u32,
+            ) -> *mut core::ffi::c_void;
+            fn GetMonitorInfoW(hmonitor: *mut core::ffi::c_void, lpmi: *mut MonitorInfo) -> i32;
+            fn GetWindowRect(hwnd: *mut core::ffi::c_void, rect: *mut WinRect) -> i32;
+        }
+
+        let hwnd = window.as_raw();
+        // SAFETY: valid top-level HWND owned by this process.
+        unsafe {
+            let disable_transitions: u32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&disable_transitions as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            set_window_dark_titlebar(window, dark);
+
+            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MonitorInfo {
+                cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+                rc_monitor: WinRect {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                },
+                rc_work: WinRect {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                },
+                dw_flags: 0,
+            };
+            let mut wr = WinRect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if !hmon.is_null()
+                && GetMonitorInfoW(hmon, &mut mi) != 0
+                && GetWindowRect(hwnd, &mut wr) != 0
+            {
+                let work_w = (mi.rc_work.right - mi.rc_work.left).max(400);
+                let work_h = (mi.rc_work.bottom - mi.rc_work.top).max(360);
+                let cur_w = (wr.right - wr.left).max(400);
+                let cur_h = (wr.bottom - wr.top).max(360);
+                let clamped_w = cur_w.min(work_w - 32);
+                let clamped_h = cur_h.min(work_h - 32);
+                let max_x = (mi.rc_work.right - clamped_w - 16).max(mi.rc_work.left);
+                let max_y = (mi.rc_work.bottom - clamped_h - 16).max(mi.rc_work.top);
+                let clamped_x = wr.left.clamp(mi.rc_work.left + 16, max_x);
+                let clamped_y = wr.top.clamp(mi.rc_work.top + 16, max_y);
+                if clamped_w != cur_w
+                    || clamped_h != cur_h
+                    || clamped_x != wr.left
+                    || clamped_y != wr.top
+                {
+                    let window_id = WinUiWindowId {
+                        Value: window.as_isize() as usize as u64,
+                    };
+                    if let Ok(aw) = AppWindow::GetFromWindowId(window_id) {
+                        let _ = aw.MoveAndResize(RectInt32 {
+                            X: clamped_x,
+                            Y: clamped_y,
+                            Width: clamped_w,
+                            Height: clamped_h,
+                        });
+                    }
+                }
+            }
         }
     }
 }

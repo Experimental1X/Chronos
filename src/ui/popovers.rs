@@ -582,6 +582,7 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
                                         Button::new()
                                             .height(26.0)
                                             .style(ButtonStyle::Accent)
+                                            .resource_overrides(safari_blue_accent_overrides())
                                             .grid_column(1)
                                             .on_click(cred.on_autofill)
                                             .content(
@@ -631,6 +632,7 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
                                         Button::new()
                                             .height(26.0)
                                             .style(ButtonStyle::Accent)
+                                            .resource_overrides(safari_blue_accent_overrides())
                                             .grid_column(1)
                                             .on_click(card.on_autofill)
                                             .content(
@@ -1116,6 +1118,8 @@ fn tab_overview_card(tab: TabOverviewCard, is_light: bool) -> View {
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .vertical_alignment(VerticalAlignment::Stretch)
             .into()
+    } else if display_domain == "Start Page" && !tab.is_private {
+        miniature_start_page_preview(is_light)
     } else {
         let initial = display_domain
             .chars()
@@ -1204,6 +1208,120 @@ fn tab_overview_card(tab: TabOverviewCard, is_light: bool) -> View {
             Grid::new()
                 .rows([GridLength::Auto, GridLength::Star(1.0)])
                 .children((header, preview_slot)),
+        )
+        .into()
+}
+
+fn miniature_start_page_preview(is_light: bool) -> View {
+    let title_fg = if is_light {
+        Color::rgb(0x1D, 0x1D, 0x1F)
+    } else {
+        Color::rgb(0xEC, 0xEC, 0xF0)
+    };
+    let sub_fg = if is_light {
+        Color::rgb(0x6E, 0x6E, 0x73)
+    } else {
+        Color::rgb(0x8E, 0x8E, 0x93)
+    };
+    let card_bg = if is_light {
+        Color::argb(0xCC, 0xFF, 0xFF, 0xFF)
+    } else {
+        Color::argb(0x1E, 0xFF, 0xFF, 0xFF)
+    };
+    let card_border = if is_light {
+        Color::argb(0x88, 0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x28, 0xFF, 0xFF, 0xFF)
+    };
+
+    let mini_tile = |glyph: &str, bg: Color, label: &str| -> View {
+        StackPanel::new()
+            .spacing(3.0)
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .children((
+                Border::new()
+                    .width(26.0)
+                    .height(26.0)
+                    .corner_radius(CornerRadius::uniform(7.0))
+                    .background(Brush::from(bg))
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .content(
+                        TextBlock::new()
+                            .text(glyph)
+                            .font_size(11.0)
+                            .font_weight(FontWeight::BOLD)
+                            .foreground(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF)))
+                            .horizontal_alignment(HorizontalAlignment::Center)
+                            .vertical_alignment(VerticalAlignment::Center),
+                    ),
+                TextBlock::new()
+                    .text(label)
+                    .font_size(8.0)
+                    .foreground(Brush::from(sub_fg))
+                    .horizontal_alignment(HorizontalAlignment::Center),
+            ))
+            .into()
+    };
+
+    let fav_row = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(12.0)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .children((
+            mini_tile("A", Color::rgb(0x3A, 0x3A, 0x3C), "Apple"),
+            mini_tile("G", Color::rgb(0x24, 0x29, 0x2F), "GitHub"),
+            mini_tile("Y", Color::rgb(0xFF, 0x2D, 0x20), "YouTube"),
+            mini_tile("W", Color::rgb(0x00, 0x7A, 0xFF), "Wiki"),
+        ));
+
+    let privacy_pill = Border::new()
+        .corner_radius(CornerRadius::uniform(8.0))
+        .background(Brush::from(card_bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(card_border))
+        .padding(Thickness::new(10.0, 6.0, 10.0, 6.0))
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(8.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((
+                    Border::new()
+                        .width(16.0)
+                        .height(16.0)
+                        .corner_radius(CornerRadius::uniform(4.0))
+                        .background(Brush::from(Color::argb(0x38, 0x30, 0xD1, 0x58))),
+                    StackPanel::new().spacing(2.0).children((
+                        TextBlock::new()
+                            .text("Privacy Report")
+                            .font_size(9.0)
+                            .font_weight(FontWeight::SEMI_BOLD)
+                            .foreground(Brush::from(title_fg)),
+                        TextBlock::new()
+                            .text("Trackers prevented from profiling you")
+                            .font_size(7.5)
+                            .foreground(Brush::from(sub_fg)),
+                    )),
+                )),
+        );
+
+    Border::new()
+        .padding(Thickness::new(16.0, 12.0, 16.0, 10.0))
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .vertical_alignment(VerticalAlignment::Stretch)
+        .content(
+            StackPanel::new()
+                .spacing(9.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((
+                    TextBlock::new()
+                        .text("Favorites")
+                        .font_size(9.5)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .foreground(Brush::from(title_fg)),
+                    fav_row,
+                    privacy_pill,
+                )),
         )
         .into()
 }
@@ -1303,6 +1421,7 @@ pub fn build_add_bookmark(model: AddBookmarkPopoverModel) -> View {
                 .min_width(84.0)
                 .height(30.0)
                 .style(ButtonStyle::Accent)
+                .resource_overrides(safari_blue_accent_overrides())
                 .grid_column(2)
                 .on_click(model.on_add)
                 .content(TextBlock::new().text("Add").font_size(12.0)),
@@ -1919,7 +2038,7 @@ fn wrap_popover_card_with_width(
         .map(|(i, v)| (Key::from(i), v))
         .collect();
     let scroll = ScrollViewer::new()
-        .max_height(520.0)
+        .max_height(640.0)
         .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
         .content(
@@ -1946,6 +2065,16 @@ fn zero_padding_overrides() -> ResourceOverrides {
         "ButtonPadding",
         ResourceValue::Thickness(Thickness::uniform(0.0)),
     )
+}
+
+fn safari_blue_accent_overrides() -> ResourceOverrides {
+    ResourceOverrides::new()
+        .set("AccentButtonBackground", Color::rgb(0x00, 0x7A, 0xFF))
+        .set("AccentButtonBackgroundPointerOver", Color::rgb(0x0A, 0x84, 0xFF))
+        .set("AccentButtonBackgroundPressed", Color::rgb(0x00, 0x62, 0xCC))
+        .set("AccentButtonForeground", Color::rgb(0xFF, 0xFF, 0xFF))
+        .set("AccentButtonForegroundPointerOver", Color::rgb(0xFF, 0xFF, 0xFF))
+        .set("AccentButtonForegroundPressed", Color::rgb(0xFF, 0xFF, 0xFF))
 }
 
 fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
@@ -2009,14 +2138,25 @@ fn stat_row(label: &str, detail: &str, value: u64) -> View {
         .content(
             Grid::new()
                 .columns([GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(12.0)
                 .children((
-                    StackPanel::new().grid_column(0).children((
-                        TextBlock::new().text(label).font_size(12.0),
-                        TextBlock::new()
-                            .text(detail)
-                            .font_size(10.0)
-                            .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93))),
-                    )),
+                    StackPanel::new()
+                        .spacing(1.0)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .grid_column(0)
+                        .children((
+                            TextBlock::new()
+                                .text(label)
+                                .font_size(12.0)
+                                .max_lines(1)
+                                .text_trimming(TextTrimming::CharacterEllipsis),
+                            TextBlock::new()
+                                .text(detail)
+                                .font_size(10.0)
+                                .max_lines(1)
+                                .text_trimming(TextTrimming::CharacterEllipsis)
+                                .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93))),
+                        )),
                     TextBlock::new()
                         .text(value.to_string())
                         .font_size(18.0)
@@ -2031,12 +2171,14 @@ fn stat_row(label: &str, detail: &str, value: u64) -> View {
 fn toggle_row(label: &str, is_on: bool, on_toggled: Callback<bool>) -> View {
     Grid::new()
         .columns([GridLength::Star(1.0), GridLength::Auto])
+        .column_spacing(10.0)
         .vertical_alignment(VerticalAlignment::Center)
         .children((
             TextBlock::new()
                 .text(label)
                 .font_size(12.0)
                 .vertical_alignment(VerticalAlignment::Center)
+                .max_lines(2)
                 .text_wrapping(TextWrapping::Wrap)
                 .grid_column(0),
             ToggleSwitch::new()
@@ -2066,6 +2208,7 @@ fn accent_action_btn(label: &str, on_click: Callback<()>) -> View {
     Button::new()
         .height(32.0)
         .style(ButtonStyle::Accent)
+        .resource_overrides(safari_blue_accent_overrides())
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .on_click(on_click)
         .content(TextBlock::new().text(label).font_size(12.0))
