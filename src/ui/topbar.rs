@@ -9,8 +9,8 @@ use windows_reactor::{
     ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, Flyout, FlyoutExt,
     FlyoutPlacement, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key,
     KeyAccelerator, KeyAccelerators, LayoutControl, Orientation, PathIcon, ResourceOverrides,
-    ResourceValue, StackPanel, TextBlock, TextBox, TextTrimming, Thickness, VerticalAlignment, View,
-    ViewContext,
+    ResourceValue, StackPanel, TextBlock, TextBox, TextTrimming, Thickness, VerticalAlignment,
+    View, ViewContext,
 };
 
 use crate::tabs::{TabBarMode, TabId, ToolbarConfig, ToolbarItemId};
@@ -221,10 +221,8 @@ pub fn compute_drag_layout(
         right_btn_count += 1;
     }
     // Right cluster: margins + glass pill borders/spacings + action buttons + divider + 3 caption buttons.
-    let right_controls_width = 56.0
-        + (right_btn_count as f64) * (TOOLBAR_BTN_W + 4.0)
-        + 11.0
-        + 3.0 * (40.0 + 2.0);
+    let right_controls_width =
+        56.0 + (right_btn_count as f64) * (TOOLBAR_BTN_W + 4.0) + 11.0 + 3.0 * (40.0 + 2.0);
 
     let inactive_tabs = total_tabs.saturating_sub(1);
     let compact_content_width = 6.0
