@@ -839,6 +839,7 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         ((usable_w + 18.0) / 260.0).floor().clamp(1.0, 4.0) as usize
     };
 
+    let tab_card_count = model.tabs.len();
     let mut all_cards: Vec<View> = model
         .tabs
         .into_iter()
@@ -901,8 +902,8 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
     let hero_overlay: View = if let Some(hero) = model.hero {
         let vw = model.viewport_width_dips.max(320.0);
         let vh = model.viewport_height_dips.max(240.0);
-        let (card_x, card_y, card_w, card_h) =
-            tab_overview_card_rect(vw, total_cards, hero.card_index);
+        let safe_idx = hero.card_index.min(tab_card_count.saturating_sub(1));
+        let (card_x, card_y, card_w, card_h) = tab_overview_card_rect(vw, total_cards, safe_idx);
         let to_card = if hero.entering {
             hero.progress.clamp(0.0, 1.0)
         } else {
@@ -935,7 +936,11 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
             .vertical_alignment(VerticalAlignment::Top)
             .corner_radius(CornerRadius::uniform(radius))
             .background(Brush::from(hero_bg))
-            .border_thickness(Thickness::uniform(if to_card > 0.02 { 1.0 } else { 0.0 }))
+            .border_thickness(Thickness::uniform(if to_card > 0.04 && to_card < 0.96 {
+                1.0
+            } else {
+                0.0
+            }))
             .border_brush(Brush::from(Color::argb(0x55, 0x0A, 0x84, 0xFF)))
             .content(hero_content)
             .into()

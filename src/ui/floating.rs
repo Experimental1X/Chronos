@@ -143,25 +143,22 @@ impl Component for FloatingDownloadsWindow {
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
         let is_light = self.snapshot.is_light;
         context.window_title(self.window_title.clone());
-        let theme = if is_light {
-            WindowTheme::Light
-        } else {
-            WindowTheme::Dark
-        };
-        let visuals = if self.popup_hwnd.is_none() {
-            WindowVisuals::new()
-                .backdrop(WindowBackdrop::Acrylic)
-                .client_size(
-                    self.snapshot.anchor.width_dips,
-                    self.snapshot.anchor.height_dips,
-                )
-                .theme(theme)
-        } else {
-            WindowVisuals::new()
-                .backdrop(WindowBackdrop::Acrylic)
-                .theme(theme)
-        };
-        context.window_visuals(visuals);
+        if self.popup_hwnd.is_none() {
+            let theme = if is_light {
+                WindowTheme::Light
+            } else {
+                WindowTheme::Dark
+            };
+            context.window_visuals(
+                WindowVisuals::new()
+                    .backdrop(WindowBackdrop::None)
+                    .client_size(
+                        self.snapshot.anchor.width_dips,
+                        self.snapshot.anchor.height_dips,
+                    )
+                    .theme(theme),
+            );
+        }
 
         let card_bg = if is_light {
             Color::argb(0xF6, 0xF5, 0xF5, 0xF7)
@@ -668,25 +665,22 @@ impl Component for FloatingSuggestionsWindow {
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
         let is_light = self.snapshot.is_light;
         context.window_title(self.window_title.clone());
-        let theme = if is_light {
-            WindowTheme::Light
-        } else {
-            WindowTheme::Dark
-        };
-        let visuals = if self.popup_hwnd.is_none() {
-            WindowVisuals::new()
-                .backdrop(WindowBackdrop::Acrylic)
-                .client_size(
-                    self.snapshot.anchor.width_dips,
-                    self.snapshot.anchor.height_dips,
-                )
-                .theme(theme)
-        } else {
-            WindowVisuals::new()
-                .backdrop(WindowBackdrop::Acrylic)
-                .theme(theme)
-        };
-        context.window_visuals(visuals);
+        if self.popup_hwnd.is_none() {
+            let theme = if is_light {
+                WindowTheme::Light
+            } else {
+                WindowTheme::Dark
+            };
+            context.window_visuals(
+                WindowVisuals::new()
+                    .backdrop(WindowBackdrop::None)
+                    .client_size(
+                        self.snapshot.anchor.width_dips,
+                        self.snapshot.anchor.height_dips,
+                    )
+                    .theme(theme),
+            );
+        }
 
         let card_bg = if is_light {
             Color::argb(0xF8, 0xF5, 0xF5, 0xF7)
@@ -1166,25 +1160,22 @@ impl Component for FloatingToolbarPopoverWindow {
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
         let is_light = self.snapshot.is_light;
         context.window_title(self.window_title.clone());
-        let theme = if is_light {
-            WindowTheme::Light
-        } else {
-            WindowTheme::Dark
-        };
-        let visuals = if self.popup_hwnd.is_none() {
-            WindowVisuals::new()
-                .backdrop(WindowBackdrop::Acrylic)
-                .client_size(
-                    self.snapshot.anchor.width_dips,
-                    self.snapshot.anchor.height_dips,
-                )
-                .theme(theme)
-        } else {
-            WindowVisuals::new()
-                .backdrop(WindowBackdrop::Acrylic)
-                .theme(theme)
-        };
-        context.window_visuals(visuals);
+        if self.popup_hwnd.is_none() {
+            let theme = if is_light {
+                WindowTheme::Light
+            } else {
+                WindowTheme::Dark
+            };
+            context.window_visuals(
+                WindowVisuals::new()
+                    .backdrop(WindowBackdrop::None)
+                    .client_size(
+                        self.snapshot.anchor.width_dips,
+                        self.snapshot.anchor.height_dips,
+                    )
+                    .theme(theme),
+            );
+        }
 
         let caret = Border::new()
             .horizontal_alignment(HorizontalAlignment::Right)
@@ -1600,7 +1591,7 @@ impl Component for FloatingToolbarPopoverWindow {
         };
 
         let fade = crate::platform::composition::safari_hero_ease(
-            self.opened_at.elapsed().as_secs_f64() / 0.16,
+            self.opened_at.elapsed().as_secs_f64() / 0.14,
         );
         let is_bottom_caret = matches!(
             self.snapshot.content,

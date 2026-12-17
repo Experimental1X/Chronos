@@ -858,6 +858,10 @@ pub fn set_child_bounds(
     // SAFETY: `window` is a live child HWND; `HWND_TOP` + `SWP_SHOWWINDOW` ensures
     // WinUI's `DesktopChildSiteBridge` does not occlude the Chromium surface.
     unsafe {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+        }
         SetWindowPos(
             window.as_raw(),
             insert_after,
@@ -868,6 +872,7 @@ pub fn set_child_bounds(
             flags,
         );
         if visible {
+            let _ = ShowWindow(window.as_raw(), SW_SHOW);
             RedrawWindow(
                 window.as_raw(),
                 std::ptr::null(),
@@ -875,7 +880,7 @@ pub fn set_child_bounds(
                 RDW_REFRESH_CHILD,
             );
         } else {
-            ShowWindowAsync(window.as_raw(), SW_HIDE);
+            let _ = ShowWindow(window.as_raw(), SW_HIDE);
         }
     }
 }
@@ -2182,17 +2187,26 @@ pub fn configure_floating_popup_window(
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
         }
 
+        const WS_EX_LAYERED: isize = 0x0008_0000;
         let hwnd = popup.as_raw();
+        let final_w = width.max(120);
+        let final_h = height.max(60);
         // SAFETY: valid top-level popup HWND owned by this process.
         unsafe {
+            // Keep WS_OVERLAPPED-compatible borderless frame via WM_NCCALCSIZE=0
+            // instead of yanking WS_POPUP over a WinUI DesktopWindowXamlSource,
+            // and never enable WS_EX_LAYERED so DComp swapchain stride stays exact.
+            install_popup_borderless_subclass(hwnd);
+
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
             let stripped = style
                 & !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-            let next_style = stripped | WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
+            let next_style = stripped | WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
             SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
 
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let mut next_ex = (ex & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            let mut next_ex =
+                (ex & !(WS_EX_APPWINDOW | WS_EX_LAYERED)) | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
             if no_activate {
                 next_ex |= WS_EX_NOACTIVATE;
             } else {
@@ -2215,19 +2229,9 @@ pub fn configure_floating_popup_window(
             }
 
             const SWP_NOCOPYBITS: u32 = 0x0100;
-            let mut flags = SWP_FRAMECHANGED | SWP_NOCOPYBITS | SWP_SHOWWINDOW;
-            if no_activate {
-                flags |= SWP_NOACTIVATE;
-            }
-            SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                x,
-                y,
-                width.max(120),
-                height.max(60),
-                flags,
-            );
+            let mut flags = SWP_FRAMECHANGED | SWP_NOCOPYBITS | SWP_SHOWWINDOW | SWP_NOACTIVATE;
+            SetWindowPos(hwnd, HWND_TOPMOST, x, y, final_w, final_h, flags);
+            sync_popup_bridge_children(hwnd, final_w, final_h);
             RedrawWindow(
                 hwnd,
                 std::ptr::null(),
@@ -2235,6 +2239,8 @@ pub fn configure_floating_popup_window(
                 RDW_REFRESH_CHILD,
             );
             if !no_activate {
+                flags &= !SWP_NOACTIVATE;
+                let _ = flags;
                 let _ = SetForegroundWindow(hwnd);
             }
         }
@@ -2265,6 +2271,8 @@ pub fn reposition_floating_popup_window(
         if no_activate {
             flags |= SWP_NOACTIVATE;
         }
+        let final_w = width.max(120);
+        let final_h = height.max(60);
         // SAFETY: valid popup HWND.
         unsafe {
             SetWindowPos(
@@ -2272,12 +2280,113 @@ pub fn reposition_floating_popup_window(
                 HWND_TOPMOST,
                 x,
                 y,
-                width.max(120),
-                height.max(60),
+                final_w,
+                final_h,
                 flags,
             );
+            sync_popup_bridge_children(popup.as_raw(), final_w, final_h);
         }
     }
+}
+
+#[cfg(target_os = "windows")]
+thread_local! {
+    static POPUP_BORDERLESS_PROCS: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn sync_popup_bridge_children(parent: *mut core::ffi::c_void, width: i32, height: i32) {
+    struct PopupChildBounds {
+        parent: *mut core::ffi::c_void,
+        width: i32,
+        height: i32,
+    }
+    unsafe extern "system" fn resize_child(
+        hwnd: *mut core::ffi::c_void,
+        l_param: isize,
+    ) -> i32 {
+        let info = unsafe { &*(l_param as *const PopupChildBounds) };
+        if unsafe { GetParent(hwnd) } == info.parent {
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    info.width.max(1),
+                    info.height.max(1),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+        1
+    }
+    let info = PopupChildBounds {
+        parent,
+        width,
+        height,
+    };
+    unsafe {
+        EnumChildWindows(parent, Some(resize_child), (&raw const info) as isize);
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn install_popup_borderless_subclass(hwnd: *mut core::ffi::c_void) {
+    let key = hwnd as isize;
+    let already = POPUP_BORDERLESS_PROCS.with(|cell| cell.borrow().contains_key(&key));
+    if already {
+        return;
+    }
+    let prev = unsafe {
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_WNDPROC,
+            popup_borderless_wndproc as *const () as usize as isize,
+        )
+    };
+    if prev != 0 {
+        POPUP_BORDERLESS_PROCS.with(|cell| {
+            cell.borrow_mut().insert(key, prev);
+        });
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn popup_borderless_wndproc(
+    hwnd: *mut core::ffi::c_void,
+    msg: u32,
+    w_param: usize,
+    l_param: isize,
+) -> isize {
+    let key = hwnd as isize;
+    let prev = POPUP_BORDERLESS_PROCS.with(|cell| cell.borrow().get(&key).copied());
+    let Some(prev_proc) = prev else {
+        return 0;
+    };
+    if msg == WM_NCCALCSIZE && w_param != 0 {
+        return 0;
+    }
+    if msg == WM_NCDESTROY {
+        POPUP_BORDERLESS_PROCS.with(|cell| {
+            cell.borrow_mut().remove(&key);
+        });
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev_proc);
+        }
+    }
+    let res = unsafe { CallWindowProcW(prev_proc, hwnd, msg, w_param, l_param) };
+    if msg == WM_SIZE && w_param != SIZE_MINIMIZED {
+        let mut rect = WinRect::default();
+        if unsafe { GetClientRect(hwnd, &mut rect) } != 0 {
+            let cw = (rect.right - rect.left).max(1);
+            let ch = (rect.bottom - rect.top).max(1);
+            unsafe {
+                sync_popup_bridge_children(hwnd, cw, ch);
+            }
+        }
+    }
+    res
 }
 
 /// Returns `true` when `window` (or a direct child island of `window`) is the

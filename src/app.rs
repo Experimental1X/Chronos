@@ -397,9 +397,22 @@ pub struct ChronosNaviApp {
     events_rx: Arc<Mutex<Receiver<EngineEvent>>>,
     composition: Arc<Mutex<Option<platform::composition::CompositionContext>>>,
     devtools_pending: bool,
+    pending_cef_resync: Option<Instant>,
 }
 
 static NEXT_GLOBAL_TAB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn validate_bmp_snapshot(path: &std::path::Path) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    if bytes.len() <= 1024 || bytes.len() < 26 || &bytes[0..2] != b"BM" {
+        return false;
+    }
+    let width = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
+    let height = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]);
+    width > 0 && height != 0
+}
 
 fn alloc_tab_id() -> TabId {
     NEXT_GLOBAL_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -450,6 +463,7 @@ impl ChronosNaviApp {
             || !self.tab_open_anims.is_empty()
             || self.closing_tab_anim.is_some()
             || self.nav_press_pulse.is_some()
+            || self.pending_cef_resync.is_some()
     }
 
     fn tab_width_factor(&self, id: TabId) -> f64 {
@@ -488,14 +502,13 @@ impl ChronosNaviApp {
         let cap_w = (vw.round() as u32).clamp(480, 1280);
         let cap_h = (vh.round() as u32).clamp(320, 800);
         if window::host::capture_window_thumbnail_bmp(hwnd, &path, cap_w, cap_h) {
-            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            if size > 1024 {
+            if validate_bmp_snapshot(&path) {
                 return Some(path);
             }
             let _ = std::fs::remove_file(&path);
             log_anim_debug(
                 &self.services.user_data_dir,
-                &format!("snapshot rejected (size={size} <= 1024) for tab {tab_id}"),
+                &format!("snapshot rejected (invalid or empty BMP) for tab {tab_id}"),
             );
         } else {
             log_anim_debug(
@@ -606,6 +619,37 @@ impl ChronosNaviApp {
             .unwrap_or(0)
     }
 
+    fn clear_overview_phase(&mut self) {
+        if let Some(prev) = self.overview_phase.take() {
+            let cleanup_path = match prev {
+                OverviewTransitionPhase::EnteringPendingPaint {
+                    snapshot_path,
+                    cleanup_snapshot: true,
+                    ..
+                }
+                | OverviewTransitionPhase::Entering {
+                    snapshot_path,
+                    cleanup_snapshot: true,
+                    ..
+                }
+                | OverviewTransitionPhase::Exiting {
+                    snapshot_path,
+                    cleanup_snapshot: true,
+                    ..
+                }
+                | OverviewTransitionPhase::ExitingPendingCleanup {
+                    snapshot_path,
+                    cleanup_snapshot: true,
+                    ..
+                } => snapshot_path,
+                _ => None,
+            };
+            if let Some(old) = cleanup_path {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    }
+
     fn begin_close_tab_overview(
         &mut self,
         select_tab: Option<TabId>,
@@ -625,11 +669,12 @@ impl ChronosNaviApp {
         }
         let target_id = select_tab.unwrap_or_else(|| self.tabs.active_tab_id());
         let card_index = self.overview_card_index_for(target_id);
+        self.clear_overview_phase();
         let snapshot_path = self
             .tabs
             .tab_by_id(target_id)
             .and_then(|t| t.thumbnail_path.clone())
-            .filter(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) > 1024);
+            .filter(|p| validate_bmp_snapshot(p));
         self.popover_anim_started = None;
         self.popover_anim = 1.0;
         self.overview_phase = Some(OverviewTransitionPhase::Exiting {
@@ -683,8 +728,20 @@ impl ChronosNaviApp {
             self.sidebar_anim_started = None;
             self.sidebar_transition_phase = None;
             self.pending_sidebar_visible = None;
-            self.overview_phase = None;
+            self.clear_overview_phase();
         }
+        let was_floating = matches!(
+            self.active_popover,
+            PopoverKind::Downloads
+                | PopoverKind::SearchSuggestions
+                | PopoverKind::PageMenu
+                | PopoverKind::ActionsAndCustomize
+                | PopoverKind::ShareHandoff
+                | PopoverKind::VaultQuick
+                | PopoverKind::PrivacyReport
+                | PopoverKind::AddBookmark
+                | PopoverKind::StartPageEdit
+        );
         let changed = self.active_popover != next;
         self.active_popover = next;
         if changed && next == PopoverKind::TabOverview {
@@ -712,14 +769,17 @@ impl ChronosNaviApp {
             }
             self.ensure_animation_loop(context);
         } else if changed && next != PopoverKind::None {
-            self.overview_phase = None;
+            self.clear_overview_phase();
             self.popover_anim = 0.0;
             self.popover_anim_started = Some(Instant::now());
             self.ensure_animation_loop(context);
         } else if changed {
-            self.overview_phase = None;
+            self.clear_overview_phase();
             self.popover_anim = 1.0;
             self.popover_anim_started = None;
+            if was_floating {
+                self.pending_cef_resync = Some(Instant::now());
+            }
         }
         if self.is_animating() {
             self.ensure_animation_loop(context);
@@ -1149,6 +1209,7 @@ impl ChronosNaviApp {
                 "Navi Settings",
                 DOWNLOADS_POPUP_TITLE_PREFIX,
                 SUGGESTIONS_POPUP_TITLE_PREFIX,
+                TOOLBAR_POPOVER_TITLE_PREFIX,
             ]);
             if let Some(win) = claimed {
                 let top_h = self
@@ -1822,9 +1883,50 @@ impl ChronosNaviApp {
         let _ = context.open_window(View::component::<FloatingDownloadsWindow>(input));
     }
 
-    fn compute_suggestions_anchor(&self, item_count: usize) -> FloatingAnchor {
+    fn compute_url_capsule_rect(&self, client_w_dips: f64) -> (f64, f64) {
         let cfg = self.services.snapshot_config();
-        let height_dips = (34.0 + (item_count as f64) * 44.0).clamp(84.0, 368.0);
+        let drag = ui::topbar::compute_drag_layout(
+            cfg.tab_bar_mode,
+            &cfg.toolbar,
+            self.sidebar_visible,
+            self.tabs.tabs().len(),
+            !self.downloads.is_empty(),
+        );
+        let center_w = (client_w_dips - drag.left_controls_width - drag.right_controls_width)
+            .max(260.0);
+        if drag.compact_mode {
+            let strip_w = drag.compact_content_width.min(center_w);
+            let strip_x = drag.left_controls_width + ((center_w - strip_w) * 0.5).max(0.0);
+            let active_idx = self
+                .tabs
+                .tabs()
+                .iter()
+                .position(|t| t.id == self.tabs.active_tab_id())
+                .unwrap_or(0);
+            let pill_w = 360.0_f64.min((center_w - 16.0).max(240.0));
+            let min_x = drag.left_controls_width + 6.0;
+            let max_x = (client_w_dips - drag.right_controls_width - pill_w - 6.0).max(min_x);
+            let pill_x = (strip_x + 6.0 + (active_idx as f64) * 178.0).clamp(min_x, max_x);
+            (pill_x, pill_w)
+        } else {
+            let pill_w = drag.separate_pill_width.min((center_w - 16.0).max(260.0));
+            let pill_x = drag.left_controls_width + ((center_w - pill_w) * 0.5).max(0.0);
+            (pill_x, pill_w)
+        }
+    }
+
+    fn compute_suggestions_anchor(&self, items: &[FloatingSuggestionItem]) -> FloatingAnchor {
+        let cfg = self.services.snapshot_config();
+        let mut content_h = 20.0_f64;
+        let mut last_section = "";
+        for (idx, item) in items.iter().enumerate() {
+            if item.section != last_section {
+                last_section = item.section;
+                content_h += if idx == 0 { 18.0 } else { 24.0 };
+            }
+            content_h += if item.subtitle.is_empty() { 38.0 } else { 46.0 };
+        }
+        let height_dips = content_h.clamp(68.0, 420.0);
         let Some(parent) = self.native_window else {
             return FloatingAnchor {
                 x: 240,
@@ -1840,14 +1942,9 @@ impl ChronosNaviApp {
         let client_w_dips = window::host::client_rect_pixels(parent)
             .map(|(cw, _)| cw as f64 / scale)
             .unwrap_or(self.window_size.width);
-        let left_bound = if self.sidebar_visible {
-            ui::sidebar::SIDEBAR_WIDTH_DIPS + 16.0
-        } else {
-            16.0
-        };
-        let width_dips = 540.0_f64.min((client_w_dips - left_bound - 24.0).max(280.0));
-        let max_left = (client_w_dips - width_dips - 12.0).max(left_bound);
-        let left_dips = ((client_w_dips - width_dips) * 0.5).clamp(left_bound, max_left);
+        let (pill_x, pill_w) = self.compute_url_capsule_rect(client_w_dips);
+        let width_dips = pill_w.clamp(280.0, (client_w_dips - 24.0).max(280.0));
+        let left_dips = pill_x.clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0));
         let top_dips = cfg.tab_bar_mode.top_bar_height() + 4.0;
         let (sx, sy) = window::host::client_to_screen_point(
             parent,
@@ -1902,7 +1999,7 @@ impl ChronosNaviApp {
                 },
             )
             .collect();
-        let anchor = self.compute_suggestions_anchor(items.len());
+        let anchor = self.compute_suggestions_anchor(&items);
         let is_light = cfg.theme.is_light();
         let top_bar_px = self
             .native_window
@@ -2002,11 +2099,14 @@ impl ChronosNaviApp {
             .map(|(cw, ch)| (cw as f64 / scale, ch as f64 / scale))
             .unwrap_or((self.window_size.width, self.window_size.height));
 
-        let left_bound = if self.sidebar_visible {
-            ui::sidebar::SIDEBAR_WIDTH_DIPS + 8.0
-        } else {
-            8.0
-        };
+        let drag = ui::topbar::compute_drag_layout(
+            cfg.tab_bar_mode,
+            &cfg.toolbar,
+            self.sidebar_visible,
+            self.tabs.tabs().len(),
+            !self.downloads.is_empty(),
+        );
+        let (pill_x, pill_w) = self.compute_url_capsule_rect(client_w_dips);
         let caption_w = 136.0; // Minimize / Maximize / Close + right padding
         let menu_center = (client_w_dips - caption_w - 20.0).max(40.0);
         let right_pill_w = if cfg.toolbar.is_visible(ToolbarItemId::Share) {
@@ -2021,23 +2121,18 @@ impl ChronosNaviApp {
             PopoverKind::ActionsAndCustomize => menu_center,
             PopoverKind::ShareHandoff => share_center,
             PopoverKind::VaultQuick => vault_center,
-            PopoverKind::PageMenu => {
-                // Center URL pill sits midway between left and right toolbars; aA is near its right edge.
-                let avail_mid = (left_bound + (client_w_dips - caption_w - 200.0)) * 0.5;
-                (avail_mid + 215.0).clamp(left_bound + 60.0, client_w_dips - 80.0)
+            PopoverKind::PageMenu => (pill_x + pill_w - 50.0).clamp(40.0, client_w_dips - 40.0),
+            PopoverKind::PrivacyReport => {
+                (drag.left_controls_width - 42.0).clamp(40.0, client_w_dips - 80.0)
             }
-            PopoverKind::PrivacyReport => (left_bound + 218.0).min(client_w_dips - 80.0),
-            PopoverKind::AddBookmark => {
-                let avail_mid = (left_bound + (client_w_dips - caption_w - 200.0)) * 0.5;
-                avail_mid.clamp(left_bound + 120.0, client_w_dips - 180.0)
-            }
+            PopoverKind::AddBookmark => (pill_x + 20.0).clamp(40.0, client_w_dips - 80.0),
             _ => menu_center,
         };
 
         let left_dips = match kind {
             PopoverKind::PrivacyReport => (target_center_dips - 36.0)
                 .clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0)),
-            PopoverKind::AddBookmark => (target_center_dips - width_dips * 0.5)
+            PopoverKind::AddBookmark => (target_center_dips - 32.0)
                 .clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0)),
             PopoverKind::StartPageEdit => (client_w_dips - width_dips - 22.0).max(12.0),
             _ => (target_center_dips - width_dips + 36.0)
@@ -2386,6 +2481,7 @@ impl Component for ChronosNaviApp {
             events_rx,
             composition: Arc::new(Mutex::new(None)),
             devtools_pending: input.options.dev_tools && !input.is_private,
+            pending_cef_resync: None,
         };
         for bm in &cfg.bookmarks {
             app.request_favicon(&bm.url, context);
@@ -2699,40 +2795,24 @@ impl Component for ChronosNaviApp {
             View::empty()
         };
 
-        let bar_left_margin = ui::sidebar::SIDEBAR_WIDTH_DIPS * self.sidebar_anim;
-        let main_left_margin = match self.sidebar_transition_phase {
-            Some(SidebarTransitionPhase::PendingPaint(_) | SidebarTransitionPhase::Animating) => {
-                if self.sidebar_anim_start_visible {
-                    ui::sidebar::SIDEBAR_WIDTH_DIPS
-                } else {
-                    0.0
-                }
-            }
-            _ => {
-                if self.sidebar_visible {
-                    ui::sidebar::SIDEBAR_WIDTH_DIPS
-                } else {
-                    0.0
-                }
-            }
-        };
+        let sidebar_offset = ui::sidebar::SIDEBAR_WIDTH_DIPS * self.sidebar_anim;
 
         let top_bar_wrap = Border::new()
             .grid_row(0)
             .grid_column(0)
-            .margin(Thickness::new(bar_left_margin, 0.0, 0.0, 0.0))
+            .margin(Thickness::new(0.0, 0.0, 0.0, 0.0))
             .content(top_bar);
         let tab_strip_wrap = Border::new()
             .grid_row(1)
             .grid_column(0)
-            .margin(Thickness::new(bar_left_margin, 0.0, 0.0, 0.0))
+            .margin(Thickness::new(sidebar_offset, 0.0, 0.0, 0.0))
             .content(tab_strip);
 
         let main_pane = Grid::new()
             .element_ref(&self.viewport_ref)
             .grid_row(2)
             .grid_column(0)
-            .margin(Thickness::new(main_left_margin, 0.0, 0.0, 0.0))
+            .margin(Thickness::new(sidebar_offset, 0.0, 0.0, 0.0))
             .children((viewport_placeholder, transition_overlay, popover_view));
 
         let row0_h = cfg.tab_bar_mode.top_bar_height();
@@ -2791,17 +2871,19 @@ impl Component for ChronosNaviApp {
                     if let Some((_, _, _, _, target)) = items.get(sel).cloned() {
                         self.suggestion_selected = None;
                         self.address_editing = false;
-                        self.set_popover(PopoverKind::None, context);
                         match target {
                             SuggestionTarget::Navigate(u) => {
+                                self.set_popover(PopoverKind::None, context);
                                 let id = self.tabs.active_tab_id();
                                 self.navigate_tab(id, &u, context);
                             }
                             SuggestionTarget::SwitchTab(tid) => {
-                                if self.tabs.switch_to(tid) {
-                                    self.sync_address_from_active();
-                                    self.sync_viewports(context);
-                                }
+                                self.tabs.switch_to(tid);
+                                self.sync_address_from_active();
+                                self.set_popover(PopoverKind::None, context);
+                                self.pending_cef_resync = Some(Instant::now());
+                                self.ensure_animation_loop(context);
+                                self.sync_viewports(context);
                             }
                         }
                         return;
@@ -3223,17 +3305,19 @@ impl Component for ChronosNaviApp {
             Message::ActivateSuggestion(target) => {
                 self.address_editing = false;
                 self.suggestion_selected = None;
-                self.set_popover(PopoverKind::None, context);
                 match target {
                     SuggestionTarget::Navigate(u) => {
+                        self.set_popover(PopoverKind::None, context);
                         let id = self.tabs.active_tab_id();
                         self.navigate_tab(id, &u, context);
                     }
                     SuggestionTarget::SwitchTab(tid) => {
-                        if self.tabs.switch_to(tid) {
-                            self.sync_address_from_active();
-                            self.sync_viewports(context);
-                        }
+                        self.tabs.switch_to(tid);
+                        self.sync_address_from_active();
+                        self.set_popover(PopoverKind::None, context);
+                        self.pending_cef_resync = Some(Instant::now());
+                        self.ensure_animation_loop(context);
+                        self.sync_viewports(context);
                     }
                 }
             }
@@ -3306,7 +3390,7 @@ impl Component for ChronosNaviApp {
                 // PendingPaint (1 frame) -> Animating (200ms) -> PendingCleanup (1 frame).
                 if let Some(SidebarTransitionPhase::PendingPaint(started)) =
                     self.sidebar_transition_phase
-                    && started.elapsed() >= Duration::from_millis(24)
+                    && started.elapsed() >= Duration::from_millis(32)
                 {
                     if let Some(target_vis) = self.pending_sidebar_visible.take() {
                         self.sidebar_visible = target_vis;
@@ -3320,7 +3404,7 @@ impl Component for ChronosNaviApp {
                 let target_sidebar = if self.sidebar_visible { 1.0 } else { 0.0 };
                 let prev_sidebar = self.sidebar_anim;
                 if let Some(started) = self.sidebar_anim_started {
-                    let t = (started.elapsed().as_secs_f64() / 0.22).clamp(0.0, 1.0);
+                    let t = (started.elapsed().as_secs_f64() / 0.20).clamp(0.0, 1.0);
                     let eased = safari_hero_ease(t);
                     self.sidebar_anim =
                         self.sidebar_anim_from + (target_sidebar - self.sidebar_anim_from) * eased;
@@ -3341,7 +3425,7 @@ impl Component for ChronosNaviApp {
                     need_viewport_sync = true;
                 } else if let Some(SidebarTransitionPhase::PendingCleanup(started)) =
                     self.sidebar_transition_phase
-                    && started.elapsed() >= Duration::from_millis(24)
+                    && started.elapsed() >= Duration::from_millis(48)
                 {
                     self.sidebar_transition_phase = None;
                     if let Some(done) = self.viewport_transition.take()
@@ -3360,7 +3444,7 @@ impl Component for ChronosNaviApp {
                         cleanup_snapshot,
                         card_index,
                     }) => {
-                        if started.elapsed() >= Duration::from_millis(24) {
+                        if started.elapsed() >= Duration::from_millis(32) {
                             self.overview_phase = Some(OverviewTransitionPhase::Entering {
                                 started: Instant::now(),
                                 snapshot_path,
@@ -3415,7 +3499,7 @@ impl Component for ChronosNaviApp {
                         snapshot_path,
                         cleanup_snapshot,
                     }) => {
-                        if started.elapsed() >= Duration::from_millis(24) {
+                        if started.elapsed() >= Duration::from_millis(48) {
                             self.overview_phase = None;
                             self.active_popover = PopoverKind::None;
                             self.tab_overview_search.clear();
@@ -3491,6 +3575,13 @@ impl Component for ChronosNaviApp {
                     self.closing_tab_anim = None;
                     self.finish_close_tab(closing_id, context);
                     need_viewport_sync = false;
+                }
+
+                if let Some(started) = self.pending_cef_resync
+                    && started.elapsed() >= Duration::from_millis(48)
+                {
+                    self.pending_cef_resync = None;
+                    need_viewport_sync = true;
                 }
 
                 if need_viewport_sync {

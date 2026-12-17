@@ -30,7 +30,7 @@ const TEMPLATE: &str = include_str!("xaml/TopBar.xaml");
 /// Button dimensions sized so 16x16 vector `PathIcon` paths render with zero
 /// clipping under WinUI 3's default `ButtonPadding` (11, 5, 11, 6).
 const TOOLBAR_BTN_W: f64 = 40.0;
-const TOOLBAR_BTN_H: f64 = 30.0;
+const TOOLBAR_BTN_H: f64 = 34.0;
 const COMPACT_ADDRESS_PILL_W: f64 = 320.0;
 const COMPACT_TAB_PILL_W: f64 = 148.0;
 const COMPACT_ADD_BTN_W: f64 = 38.0;
@@ -171,13 +171,10 @@ pub fn compute_drag_layout(
     total_tabs: usize,
     downloads_visible: bool,
 ) -> TopBarDragLayout {
-    let sidebar_width = if sidebar_open {
-        crate::ui::sidebar::SIDEBAR_WIDTH_DIPS
-    } else {
-        0.0
-    };
+    let _ = sidebar_open;
+    let sidebar_width = 0.0;
     let brand_width = 0.0;
-    let sidebar_btn_w = if !sidebar_open && toolbar.is_visible(ToolbarItemId::Sidebar) {
+    let sidebar_btn_w = if toolbar.is_visible(ToolbarItemId::Sidebar) {
         48.0
     } else {
         0.0
@@ -245,18 +242,18 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let fwd_pulse = if pulse_kind == 2 { pulse_amt } else { 0.0 };
 
     let mut left_items: Vec<View> = Vec::new();
-    if !model.sidebar_visible && model.toolbar.is_visible(ToolbarItemId::Sidebar) {
+    if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
         left_items.push(floating_glass_pill(
             accent_path_button(
                 ICON_SIDEBAR,
                 38.0,
                 TOOLBAR_BTN_H,
                 true,
-                false,
+                model.sidebar_visible,
                 callbacks.on_sidebar,
             ),
             light,
-            false,
+            model.sidebar_visible,
         ));
     }
     let nav_pill = floating_glass_pill(
@@ -583,14 +580,8 @@ fn build_address_pill(
         "Search or enter website name"
     };
 
-    let mut leading_items: Vec<(Key, View)> = vec![(
-        Key::from("lock"),
-        Border::new()
-            .margin(Thickness::new(4.0, 0.0, 2.0, 0.0))
-            .vertical_alignment(VerticalAlignment::Center)
-            .content(vector_icon(ICON_LOCK))
-            .into(),
-    )];
+    let unfocused_domain = !model.show_full_url && !model.address_editing && model.has_active_url;
+    let mut leading_items: Vec<(Key, View)> = Vec::new();
     if model.has_active_url {
         leading_items.push((
             Key::from("add-bookmark"),
@@ -612,6 +603,22 @@ fn build_address_pill(
                         .horizontal_alignment(HorizontalAlignment::Center)
                         .vertical_alignment(VerticalAlignment::Center),
                 )
+                .into(),
+        ));
+    } else {
+        // Reserve fixed 24px space on the left so Lock/URL never jump horizontally.
+        leading_items.push((
+            Key::from("add-bookmark-spacer"),
+            Border::new().width(24.0).height(24.0).into(),
+        ));
+    }
+    if !unfocused_domain {
+        leading_items.push((
+            Key::from("lock"),
+            Border::new()
+                .margin(Thickness::new(2.0, 0.0, 2.0, 0.0))
+                .vertical_alignment(VerticalAlignment::Center)
+                .content(vector_icon(ICON_LOCK))
                 .into(),
         ));
     }
@@ -646,43 +653,50 @@ fn build_address_pill(
     } else {
         Color::rgb(0xF5, 0xF5, 0xF7)
     };
-    let address_center: View =
-        if !model.show_full_url && !model.address_editing && model.has_active_url {
-            Button::new()
-                .min_width(0.0)
-                .min_height(0.0)
-                .height(28.0)
-                .horizontal_alignment(HorizontalAlignment::Stretch)
-                .horizontal_content_alignment(HorizontalAlignment::Left)
-                .vertical_alignment(VerticalAlignment::Center)
-                .style(ButtonStyle::Subtle)
-                .resource_overrides(zero_padding_overrides())
-                .on_click(on_begin_address_edit)
-                .grid_column(1)
-                .content(
-                    TextBlock::new()
-                        .text(model.url.clone())
-                        .font_size(13.0)
-                        .foreground(Brush::from(primary_fg))
-                        .max_lines(1)
-                        .text_trimming(TextTrimming::CharacterEllipsis)
-                        .margin(Thickness::new(4.0, 0.0, 4.0, 0.0))
-                        .vertical_alignment(VerticalAlignment::Center),
-                )
-                .into()
-        } else {
-            TextBox::new()
-                .element_ref(address_ref)
-                .text(model.url.clone())
-                .placeholder_text(placeholder)
-                .background(Brush::from(Color::argb(0, 0, 0, 0)))
-                .border_thickness(Thickness::uniform(0.0))
-                .vertical_alignment(VerticalAlignment::Center)
-                .horizontal_alignment(HorizontalAlignment::Stretch)
-                .on_text_changed(on_address_changed)
-                .grid_column(1)
-                .into()
-        };
+    let address_center: View = if unfocused_domain {
+        let centered_label = StackPanel::new()
+            .orientation(Orientation::Horizontal)
+            .spacing(6.0)
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                Border::new()
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .content(vector_icon(ICON_LOCK)),
+                TextBlock::new()
+                    .text(model.url.clone())
+                    .font_size(13.0)
+                    .foreground(Brush::from(primary_fg))
+                    .max_lines(1)
+                    .text_trimming(TextTrimming::CharacterEllipsis)
+                    .vertical_alignment(VerticalAlignment::Center),
+            ));
+        Button::new()
+            .min_width(0.0)
+            .min_height(0.0)
+            .height(28.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .horizontal_content_alignment(HorizontalAlignment::Center)
+            .vertical_alignment(VerticalAlignment::Center)
+            .style(ButtonStyle::Subtle)
+            .resource_overrides(zero_padding_overrides())
+            .on_click(on_begin_address_edit)
+            .grid_column(1)
+            .content(centered_label)
+            .into()
+    } else {
+        TextBox::new()
+            .element_ref(address_ref)
+            .text(model.url.clone())
+            .placeholder_text(placeholder)
+            .background(Brush::from(Color::argb(0, 0, 0, 0)))
+            .border_thickness(Thickness::uniform(0.0))
+            .vertical_alignment(VerticalAlignment::Center)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .on_text_changed(on_address_changed)
+            .grid_column(1)
+            .into()
+    };
 
     let page_menu_btn = page_menu_button(
         model.active_popover == PopoverKind::PageMenu || model.reader_active,
@@ -1040,20 +1054,49 @@ fn accent_path_button(
     wrap_active_tint(view, active)
 }
 
+fn close_caption_overrides() -> ResourceOverrides {
+    ResourceOverrides::new()
+        .set("ButtonPadding", ResourceValue::Thickness(Thickness::uniform(0.0)))
+        .set(
+            "ButtonBackground",
+            ResourceValue::Brush(Brush::from(Color::argb(0, 0, 0, 0))),
+        )
+        .set(
+            "ButtonBackgroundPointerOver",
+            ResourceValue::Brush(Brush::from(Color::rgb(0xE8, 0x11, 0x23))),
+        )
+        .set(
+            "ButtonBackgroundPressed",
+            ResourceValue::Brush(Brush::from(Color::rgb(0xC4, 0x2B, 0x1C))),
+        )
+        .set(
+            "ButtonForegroundPointerOver",
+            ResourceValue::Brush(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF))),
+        )
+        .set(
+            "ButtonForegroundPressed",
+            ResourceValue::Brush(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF))),
+        )
+}
+
 fn caption_path_button(data: &str, is_close: bool, on_click: Callback<()>) -> View {
-    let btn: View = compact_button(40.0, TOOLBAR_BTN_H, true, on_click)
-        .content(vector_icon(data))
-        .into();
     if !is_close {
-        return btn;
+        return compact_button(40.0, TOOLBAR_BTN_H, true, on_click)
+            .content(vector_icon(data))
+            .into();
     }
-    Border::new()
+    Button::new()
+        .min_width(0.0)
+        .min_height(0.0)
+        .width(40.0)
+        .height(TOOLBAR_BTN_H)
         .corner_radius(CornerRadius::uniform(8.0))
-        .background(Brush::from(Color::argb(0x22, 0xE8, 0x11, 0x23)))
-        .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x44, 0xE8, 0x11, 0x23)))
-        .vertical_alignment(VerticalAlignment::Center)
-        .content(btn)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(close_caption_overrides())
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
+        .on_click(on_click)
+        .content(vector_icon(data))
         .into()
 }
 
@@ -1062,8 +1105,10 @@ fn wrap_active_tint(child: View, active: bool) -> View {
         return child;
     }
     Border::new()
-        .corner_radius(CornerRadius::uniform(8.0))
-        .background(Brush::from(Color::argb(0x30, 0x0A, 0x84, 0xFF)))
+        .height(TOOLBAR_BTN_H - 4.0)
+        .margin(Thickness::new(2.0, 2.0, 2.0, 2.0))
+        .corner_radius(CornerRadius::uniform(15.0))
+        .background(Brush::from(Color::argb(0x36, 0x0A, 0x84, 0xFF)))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(Color::argb(0x66, 0x5A, 0xAD, 0xFF)))
         .vertical_alignment(VerticalAlignment::Center)
@@ -1219,8 +1264,8 @@ fn floating_glass_pill(content: View, light: bool, active: bool) -> View {
         Color::argb(0x30, 0xFF, 0xFF, 0xFF)
     };
     Border::new()
-        .height(TOOLBAR_BTN_H)
-        .corner_radius(CornerRadius::uniform(15.0))
+        .height(36.0)
+        .corner_radius(CornerRadius::uniform(18.0))
         .background(Brush::from(bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(border))
