@@ -924,12 +924,7 @@ fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
     }
 }
 
-fn privacy_shield_button(
-    blocked: u64,
-    active: bool,
-    light: bool,
-    on_click: Callback<()>,
-) -> View {
+fn privacy_shield_button(blocked: u64, active: bool, light: bool, on_click: Callback<()>) -> View {
     let fg = if light {
         Color::rgb(0x1D, 0x1D, 0x1F)
     } else {
