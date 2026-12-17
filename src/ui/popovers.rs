@@ -2070,11 +2070,23 @@ fn zero_padding_overrides() -> ResourceOverrides {
 fn safari_blue_accent_overrides() -> ResourceOverrides {
     ResourceOverrides::new()
         .set("AccentButtonBackground", Color::rgb(0x00, 0x7A, 0xFF))
-        .set("AccentButtonBackgroundPointerOver", Color::rgb(0x0A, 0x84, 0xFF))
-        .set("AccentButtonBackgroundPressed", Color::rgb(0x00, 0x62, 0xCC))
+        .set(
+            "AccentButtonBackgroundPointerOver",
+            Color::rgb(0x0A, 0x84, 0xFF),
+        )
+        .set(
+            "AccentButtonBackgroundPressed",
+            Color::rgb(0x00, 0x62, 0xCC),
+        )
         .set("AccentButtonForeground", Color::rgb(0xFF, 0xFF, 0xFF))
-        .set("AccentButtonForegroundPointerOver", Color::rgb(0xFF, 0xFF, 0xFF))
-        .set("AccentButtonForegroundPressed", Color::rgb(0xFF, 0xFF, 0xFF))
+        .set(
+            "AccentButtonForegroundPointerOver",
+            Color::rgb(0xFF, 0xFF, 0xFF),
+        )
+        .set(
+            "AccentButtonForegroundPressed",
+            Color::rgb(0xFF, 0xFF, 0xFF),
+        )
 }
 
 fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
