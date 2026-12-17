@@ -46,7 +46,8 @@ impl PopoverKind {
             | Self::TabOverview
             | Self::SearchSuggestions
             | Self::Downloads
-            | Self::AddBookmark => 0.0,
+            | Self::AddBookmark
+            | Self::StartPageEdit => 0.0,
             Self::PrivacyReport
             | Self::PageMenu
             | Self::VaultQuick
@@ -1234,18 +1235,11 @@ pub fn build_add_bookmark(model: AddBookmarkPopoverModel) -> View {
         .on_selection_changed(model.on_folder_changed);
 
     let title_input = Grid::new()
-        .key_accelerators(KeyAccelerators::new([
-            KeyAccelerator::new(
-                AcceleratorKey::Enter,
-                AcceleratorModifiers::None,
-                model.on_add.clone(),
-            ),
-            KeyAccelerator::new(
-                AcceleratorKey::Escape,
-                AcceleratorModifiers::None,
-                model.on_cancel.clone(),
-            ),
-        ]))
+        .key_accelerators(KeyAccelerators::new([KeyAccelerator::new(
+            AcceleratorKey::Enter,
+            AcceleratorModifiers::None,
+            model.on_add.clone(),
+        )]))
         .children((TextBox::new()
             .text(model.title_draft)
             .placeholder_text("Bookmark title")
