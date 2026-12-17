@@ -40,6 +40,7 @@ pub enum EngineEvent {
     LoadEnded { tab_id: TabId, url: String },
     /// The Start Page right-click context menu requested deleting a bookmark.
     DeleteBookmark { url: String },
+    OpenStartPageEdit,
     /// A link or popup requested a new tab inside the same window.
     OpenTabRequested { url: String },
     /// Apple-cloud authentication URL was blocked by offline vault policy.
@@ -1433,6 +1434,11 @@ mod imp {
                                 url: percent_decode_url(encoded),
                             },
                         );
+                        return ReturnValue::CANCEL;
+                    }
+                    if url.starts_with("chronos-action://open-start-edit") {
+                        self.shared
+                            .emit(self.window_id, EngineEvent::OpenStartPageEdit);
                         return ReturnValue::CANCEL;
                     }
                     if let GuardDecision::Redirect { .. } = policy::evaluate(&url) {

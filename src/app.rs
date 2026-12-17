@@ -23,8 +23,8 @@ use crate::engine::{
 };
 use crate::platform;
 use crate::state::{
-    AppServices, BookmarkEntry, BookmarkFolder, CrossWindowCommand, START_PAGE_TOKEN, SearchEngine,
-    SettingsPane, default_bookmarks, default_user_data_dir,
+    AppServices, BookmarkFolder, CrossWindowCommand, START_PAGE_TOKEN, SearchEngine,
+    SettingsPane, default_user_data_dir,
 };
 use crate::tabs::{
     CloseTabOutcome, GroupId, TabBarMode, TabGroupColor, TabId, TabManager, ToolbarItemId,
@@ -183,6 +183,13 @@ pub enum Message {
     BookmarkFolderChanged(usize),
     BookmarkConfirm,
     DeleteBookmark(String),
+    ToggleStartFavorites(bool),
+    ToggleStartSuggestions(bool),
+    ToggleStartPrivacy(bool),
+    ToggleStartReadingList(bool),
+    ToggleStartRecentlyClosed(bool),
+    ToggleStartBackground(bool),
+    SelectStartBackground(String),
     TogglePip,
     GoBack,
     GoForward,
@@ -1109,8 +1116,7 @@ impl ChronosNaviApp {
                     service.label(),
                     action
                 ));
-                self.active_popover = PopoverKind::VaultQuick;
-                self.sync_viewports(context);
+                self.set_popover(PopoverKind::VaultQuick, context);
             }
         }
     }
@@ -1258,6 +1264,9 @@ impl ChronosNaviApp {
                 self.services.remove_bookmark(&url);
                 self.reload_start_page_if_active();
             }
+            EngineEvent::OpenStartPageEdit => {
+                self.set_popover(PopoverKind::StartPageEdit, context);
+            }
             EngineEvent::OpenTabRequested { url } => {
                 self.open_new_tab(Some(&url), context);
             }
@@ -1265,8 +1274,7 @@ impl ChronosNaviApp {
                 self.policy_notice = Some(format!(
                     "Blocked cloud credential request to {url}. Use Chronos Navi's offline vault."
                 ));
-                self.active_popover = PopoverKind::VaultQuick;
-                self.sync_viewports(context);
+                self.set_popover(PopoverKind::VaultQuick, context);
             }
             EngineEvent::Shortcut { action } => {
                 self.handle_shortcut(action, context);
@@ -1813,7 +1821,8 @@ impl ChronosNaviApp {
             PopoverKind::ShareHandoff => (348.0, 535.0),
             PopoverKind::VaultQuick => (368.0, 455.0),
             PopoverKind::PrivacyReport => (360.0, 450.0),
-            PopoverKind::AddBookmark => (340.0, 260.0),
+            PopoverKind::AddBookmark => (340.0, 296.0),
+            PopoverKind::StartPageEdit => (320.0, 446.0),
             _ => (348.0, 420.0),
         };
         let Some(parent) = self.native_window else {
@@ -1828,9 +1837,9 @@ impl ChronosNaviApp {
             };
         };
         let scale = self.effective_scale(parent);
-        let client_w_dips = window::host::client_rect_pixels(parent)
-            .map(|(cw, _)| cw as f64 / scale)
-            .unwrap_or(self.window_size.width);
+        let (client_w_dips, client_h_dips) = window::host::client_rect_pixels(parent)
+            .map(|(cw, ch)| (cw as f64 / scale, ch as f64 / scale))
+            .unwrap_or((self.window_size.width, self.window_size.height));
 
         let left_bound = if self.sidebar_visible {
             ui::sidebar::SIDEBAR_WIDTH_DIPS + 8.0
@@ -1869,12 +1878,20 @@ impl ChronosNaviApp {
                 .clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0)),
             PopoverKind::AddBookmark => (target_center_dips - width_dips * 0.5)
                 .clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0)),
+            PopoverKind::StartPageEdit => (client_w_dips - width_dips - 22.0).max(12.0),
             _ => (target_center_dips - width_dips + 36.0)
                 .clamp(12.0, (client_w_dips - width_dips - 12.0).max(12.0)),
         };
-        let top_dips = cfg.tab_bar_mode.top_bar_height() + 2.0;
-        let caret_right_margin_dips =
-            (left_dips + width_dips - target_center_dips - 7.0).clamp(18.0, width_dips - 32.0);
+        let top_dips = if kind == PopoverKind::StartPageEdit {
+            (client_h_dips - height_dips - 64.0).max(cfg.tab_bar_mode.top_bar_height() + 8.0)
+        } else {
+            cfg.tab_bar_mode.top_bar_height() + 2.0
+        };
+        let caret_right_margin_dips = if kind == PopoverKind::StartPageEdit {
+            28.0
+        } else {
+            (left_dips + width_dips - target_center_dips - 7.0).clamp(18.0, width_dips - 32.0)
+        };
 
         let (sx, sy) = window::host::client_to_screen_point(
             parent,
@@ -2016,6 +2033,15 @@ impl ChronosNaviApp {
                     folder_index: self.bookmark_folder_index,
                 })
             }
+            PopoverKind::StartPageEdit => Some(FloatingToolbarContent::StartPageEdit {
+                show_favorites: cfg.show_favorites_on_start,
+                show_suggestions: cfg.show_suggestions_on_start,
+                show_privacy: cfg.show_privacy_on_start,
+                show_reading_list: cfg.show_reading_list_on_start,
+                show_recently_closed: cfg.show_recently_closed_on_start,
+                show_background: cfg.show_start_page_background,
+                selected_background: cfg.start_page_background,
+            }),
             _ => None,
         }
     }
@@ -2822,6 +2848,7 @@ impl Component for ChronosNaviApp {
                     self.request_favicon(&url, context);
                     self.share_notice = Some("Added to Reading List.".to_owned());
                 }
+                self.sync_floating_toolbar_popover(context);
             }
             Message::BookmarkTitleChanged(title) => {
                 self.bookmark_title_draft = title;
@@ -2850,6 +2877,49 @@ impl Component for ChronosNaviApp {
             }
             Message::DeleteBookmark(url) => {
                 self.services.remove_bookmark(&url);
+                self.reload_start_page_if_active();
+            }
+            Message::ToggleStartFavorites(enabled) => {
+                let _ = self.services.update_config(|cfg| {
+                    cfg.show_favorites_on_start = enabled;
+                });
+                self.reload_start_page_if_active();
+            }
+            Message::ToggleStartSuggestions(enabled) => {
+                let _ = self.services.update_config(|cfg| {
+                    cfg.show_suggestions_on_start = enabled;
+                });
+                self.reload_start_page_if_active();
+            }
+            Message::ToggleStartPrivacy(enabled) => {
+                let _ = self.services.update_config(|cfg| {
+                    cfg.show_privacy_on_start = enabled;
+                });
+                self.reload_start_page_if_active();
+            }
+            Message::ToggleStartReadingList(enabled) => {
+                let _ = self.services.update_config(|cfg| {
+                    cfg.show_reading_list_on_start = enabled;
+                });
+                self.reload_start_page_if_active();
+            }
+            Message::ToggleStartRecentlyClosed(enabled) => {
+                let _ = self.services.update_config(|cfg| {
+                    cfg.show_recently_closed_on_start = enabled;
+                });
+                self.reload_start_page_if_active();
+            }
+            Message::ToggleStartBackground(enabled) => {
+                let _ = self.services.update_config(|cfg| {
+                    cfg.show_start_page_background = enabled;
+                });
+                self.reload_start_page_if_active();
+            }
+            Message::SelectStartBackground(bg) => {
+                let _ = self.services.update_config(|cfg| {
+                    cfg.show_start_page_background = true;
+                    cfg.start_page_background = bg;
+                });
                 self.reload_start_page_if_active();
             }
             Message::TogglePip => {
@@ -3307,6 +3377,27 @@ impl Component for ChronosNaviApp {
                                 Message::ToggleHttpsOnly(v)
                             }
                             FloatingToolbarAction::ClearPrivacyStats => Message::ClearPrivacyStats,
+                            FloatingToolbarAction::ToggleStartFavorites(v) => {
+                                Message::ToggleStartFavorites(v)
+                            }
+                            FloatingToolbarAction::ToggleStartSuggestions(v) => {
+                                Message::ToggleStartSuggestions(v)
+                            }
+                            FloatingToolbarAction::ToggleStartPrivacy(v) => {
+                                Message::ToggleStartPrivacy(v)
+                            }
+                            FloatingToolbarAction::ToggleStartReadingList(v) => {
+                                Message::ToggleStartReadingList(v)
+                            }
+                            FloatingToolbarAction::ToggleStartRecentlyClosed(v) => {
+                                Message::ToggleStartRecentlyClosed(v)
+                            }
+                            FloatingToolbarAction::ToggleStartBackground(v) => {
+                                Message::ToggleStartBackground(v)
+                            }
+                            FloatingToolbarAction::SelectStartBackground(bg) => {
+                                Message::SelectStartBackground(bg)
+                            }
                             FloatingToolbarAction::Dismiss => Message::DismissOverlay,
                         };
                         self.update(msg, context);
@@ -3831,15 +3922,7 @@ fn engine_url_for(
     user_data_dir: Option<&std::path::Path>,
 ) -> String {
     if normalized == START_PAGE_TOKEN || normalized.is_empty() {
-        return start_page_data_url_with_bookmarks(
-            blocked_total,
-            is_private,
-            cfg.show_favorites_on_start,
-            cfg.show_privacy_on_start,
-            cfg.theme.is_light(),
-            &cfg.bookmarks,
-            user_data_dir,
-        );
+        return start_page_data_url_with_config(blocked_total, is_private, cfg, user_data_dir);
     }
     normalized.to_owned()
 }
@@ -3903,16 +3986,15 @@ pub fn start_page_data_url(
     show_privacy: bool,
     is_light: bool,
 ) -> String {
-    let defaults = default_bookmarks();
-    start_page_data_url_with_bookmarks(
-        blocked_total,
-        is_private,
-        show_favorites,
-        show_privacy,
-        is_light,
-        &defaults,
-        None,
-    )
+    let mut cfg = crate::state::BrowserConfigData::default();
+    cfg.show_favorites_on_start = show_favorites;
+    cfg.show_privacy_on_start = show_privacy;
+    cfg.theme = if is_light {
+        crate::state::ThemePreference::Light
+    } else {
+        crate::state::ThemePreference::Dark
+    };
+    start_page_data_url_with_config(blocked_total, is_private, &cfg, None)
 }
 
 fn escape_html_attr(s: &str) -> String {
@@ -3998,15 +4080,19 @@ fn load_cached_favicon_data_uri(
     None
 }
 
-fn start_page_data_url_with_bookmarks(
+fn start_page_data_url_with_config(
     blocked_total: u64,
     is_private: bool,
-    show_favorites: bool,
-    show_privacy: bool,
-    is_light: bool,
-    bookmarks: &[BookmarkEntry],
+    cfg: &crate::state::BrowserConfigData,
     user_data_dir: Option<&std::path::Path>,
 ) -> String {
+    let show_favorites = cfg.show_favorites_on_start;
+    let show_suggestions = cfg.show_suggestions_on_start;
+    let show_privacy = cfg.show_privacy_on_start;
+    let show_reading_list = cfg.show_reading_list_on_start;
+    let show_recently_closed = cfg.show_recently_closed_on_start;
+    let is_light = cfg.theme.is_light();
+    let bookmarks = &cfg.bookmarks;
     let fav_palette = [
         "linear-gradient(145deg,#ff2d20,#cc0000)",
         "linear-gradient(145deg,#ff6a3d,#de5833)",
@@ -4122,10 +4208,22 @@ fn start_page_data_url_with_bookmarks(
         )
     };
 
+    let page_bg_resolved: String = if !is_private
+        && cfg.show_start_page_background
+        && !cfg.start_page_background.trim().is_empty()
+    {
+        cfg.start_page_background.trim().to_owned()
+    } else {
+        page_bg.to_owned()
+    };
+    let page_bg = page_bg_resolved.as_str();
     let fav_checked = if show_favorites { "checked" } else { "" };
     let priv_checked = if show_privacy { "checked" } else { "" };
     let fav_hidden = if show_favorites { "" } else { " hidden" };
+    let sug_hidden = if show_suggestions { "" } else { " hidden" };
     let priv_hidden = if show_privacy { "" } else { " hidden" };
+    let read_hidden = if show_reading_list { "" } else { " hidden" };
+    let closed_hidden = if show_recently_closed { "" } else { " hidden" };
     let private_banner = if is_private {
         r#"<div class="private-banner">
       <div class="pb-title">Private Browsing Enabled</div>
@@ -4305,17 +4403,17 @@ fn start_page_data_url_with_bookmarks(
       </div>
     </section>
 
-    <section id="sec-suggestions" class="section hidden">
+    <section id="sec-suggestions" class="section{sug_hidden}">
       <div class="sec-head"><h2 class="sec-title">Suggestions</h2></div>
       <div class="info-card">Frequently visited sites and smart suggestions appear here as you browse.</div>
     </section>
 
-    <section id="sec-reading" class="section hidden">
+    <section id="sec-reading" class="section{read_hidden}">
       <div class="sec-head"><h2 class="sec-title">Reading List</h2></div>
       <div class="info-card">Save articles from the sidebar to read them later offline in Reader View.</div>
     </section>
 
-    <section id="sec-closed" class="section">
+    <section id="sec-closed" class="section{closed_hidden}">
       <div class="sec-head">
         <h2 class="sec-title">Recently Closed Tabs</h2>
         <button id="clear-closed-btn" class="link-btn" type="button">Clear All</button>
@@ -4359,7 +4457,7 @@ fn start_page_data_url_with_bookmarks(
       const pop = document.getElementById('edit-popover');
       editBtn.addEventListener('click', function(e) {{
         e.stopPropagation();
-        pop.classList.toggle('open');
+        window.location.href = 'chronos-action://open-start-edit';
       }});
       document.addEventListener('click', function(e) {{
         if (!pop.contains(e.target) && e.target !== editBtn) pop.classList.remove('open');

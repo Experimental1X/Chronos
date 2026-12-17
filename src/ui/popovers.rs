@@ -4,11 +4,12 @@
 //! - Safari Actions & Customize Toolbar popover.
 
 use windows_reactor::{
-    Border, Brush, Button, ButtonStyle, Callback, ChildrenControl, Color, ComboBox, ContentControl,
-    CornerRadius, FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key,
-    LayoutControl, Orientation, PasswordBox, PasswordRevealMode, PathIcon, ResourceOverrides,
-    ResourceValue, ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming,
-    TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View,
+    AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
+    ChildrenControl, Color, ComboBox, ContentControl, CornerRadius, FontWeight, Grid, GridChildExt,
+    GridLength, HorizontalAlignment, Image, Key, KeyAccelerator, KeyAccelerators, LayoutControl,
+    Orientation, PasswordBox, PasswordRevealMode, PathIcon, ResourceOverrides, ResourceValue,
+    ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming, TextWrapping,
+    Thickness, ToggleSwitch, VerticalAlignment, View,
 };
 
 use crate::privacy::SitePrivacyReport;
@@ -34,6 +35,7 @@ pub enum PopoverKind {
     Downloads,
     SearchSuggestions,
     AddBookmark,
+    StartPageEdit,
 }
 
 impl PopoverKind {
@@ -1186,12 +1188,12 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
         );
     }
 
+    rows.push(action_btn("Add Bookmark...", model.on_add_bookmark));
+    rows.push(action_btn("Add to Reading List", model.on_add_reading_list));
     rows.push(accent_action_btn(
         "Windows Native Share",
         model.on_native_share,
     ));
-    rows.push(action_btn("Add Bookmark...", model.on_add_bookmark));
-    rows.push(action_btn("Add to Reading List", model.on_add_reading_list));
     rows.push(action_btn("Copy Page Link", model.on_copy_link));
     rows.push(action_btn(
         "Save .url Shortcut to Downloads",
@@ -1231,11 +1233,24 @@ pub fn build_add_bookmark(model: AddBookmarkPopoverModel) -> View {
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .on_selection_changed(model.on_folder_changed);
 
-    let title_input = TextBox::new()
-        .text(model.title_draft)
-        .placeholder_text("Bookmark title")
-        .horizontal_alignment(HorizontalAlignment::Stretch)
-        .on_text_changed(model.on_title_changed);
+    let title_input = Grid::new()
+        .key_accelerators(KeyAccelerators::new([
+            KeyAccelerator::new(
+                AcceleratorKey::Enter,
+                AcceleratorModifiers::None,
+                model.on_add.clone(),
+            ),
+            KeyAccelerator::new(
+                AcceleratorKey::Escape,
+                AcceleratorModifiers::None,
+                model.on_cancel.clone(),
+            ),
+        ]))
+        .children((TextBox::new()
+            .text(model.title_draft)
+            .placeholder_text("Bookmark title")
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .on_text_changed(model.on_title_changed),));
 
     let footer = Grid::new()
         .columns([GridLength::Star(1.0), GridLength::Auto, GridLength::Auto])
@@ -1273,6 +1288,115 @@ pub fn build_add_bookmark(model: AddBookmarkPopoverModel) -> View {
             .into(),
         title_input.into(),
         footer.into(),
+    ];
+
+    wrap_popover_card(
+        rows,
+        HorizontalAlignment::Right,
+        model.anim_progress,
+        model.is_light,
+    )
+}
+
+pub struct StartPageEditPopoverModel {
+    pub anim_progress: f64,
+    pub is_light: bool,
+    pub show_favorites: bool,
+    pub show_suggestions: bool,
+    pub show_privacy: bool,
+    pub show_reading_list: bool,
+    pub show_recently_closed: bool,
+    pub show_background: bool,
+    pub on_toggle_favorites: Callback<bool>,
+    pub on_toggle_suggestions: Callback<bool>,
+    pub on_toggle_privacy: Callback<bool>,
+    pub on_toggle_reading_list: Callback<bool>,
+    pub on_toggle_recently_closed: Callback<bool>,
+    pub on_toggle_background: Callback<bool>,
+    pub background_swatches: Vec<(Color, bool, Callback<()>)>,
+    pub on_close: Callback<()>,
+}
+
+pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
+    let pal = PopoverPalette::for_theme(model.is_light);
+    let mut swatches: Vec<(Key, View)> = Vec::new();
+    for (idx, (col, active, on_click)) in model.background_swatches.into_iter().enumerate() {
+        let border_col = if active {
+            Color::rgb(0x00, 0x7A, 0xFF)
+        } else {
+            pal.inner_border
+        };
+        let swatch = Border::new()
+            .width(36.0)
+            .height(36.0)
+            .corner_radius(CornerRadius::uniform(8.0))
+            .border_thickness(Thickness::uniform(if active { 2.0 } else { 1.0 }))
+            .border_brush(Brush::from(border_col))
+            .background(Brush::from(col))
+            .content(
+                Button::new()
+                    .min_width(0.0)
+                    .min_height(0.0)
+                    .width(34.0)
+                    .height(34.0)
+                    .style(ButtonStyle::Subtle)
+                    .resource_overrides(zero_padding_overrides())
+                    .on_click(on_click),
+            )
+            .into();
+        swatches.push((Key::from(idx), swatch));
+    }
+
+    let swatch_row = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(8.0)
+        .margin(Thickness::new(0.0, 4.0, 0.0, 0.0))
+        .keyed_children(swatches);
+
+    let rows: Vec<View> = vec![
+        popover_header(
+            "Customize Start Page",
+            "Saved automatically to settings.json",
+            model.on_close,
+        ),
+        TextBlock::new()
+            .text("Drag to Reorder")
+            .font_size(11.0)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .foreground(Brush::from(pal.secondary_fg))
+            .into(),
+        toggle_row("Favorites", model.show_favorites, model.on_toggle_favorites),
+        toggle_row(
+            "Suggestions",
+            model.show_suggestions,
+            model.on_toggle_suggestions,
+        ),
+        toggle_row(
+            "Privacy Report",
+            model.show_privacy,
+            model.on_toggle_privacy,
+        ),
+        toggle_row(
+            "Reading List",
+            model.show_reading_list,
+            model.on_toggle_reading_list,
+        ),
+        toggle_row(
+            "Recently Closed Tabs",
+            model.show_recently_closed,
+            model.on_toggle_recently_closed,
+        ),
+        Border::new()
+            .height(1.0)
+            .background(Brush::from(pal.inner_border))
+            .margin(Thickness::new(0.0, 2.0, 0.0, 2.0))
+            .into(),
+        toggle_row(
+            "Background Image",
+            model.show_background,
+            model.on_toggle_background,
+        ),
+        swatch_row.into(),
     ];
 
     wrap_popover_card(
@@ -1821,9 +1945,10 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
             Button::new()
                 .min_width(0.0)
                 .min_height(0.0)
-                .width(40.0)
+                .width(28.0)
                 .height(28.0)
                 .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding_overrides())
                 .horizontal_content_alignment(HorizontalAlignment::Center)
                 .vertical_content_alignment(VerticalAlignment::Center)
                 .grid_column(1)
@@ -1831,8 +1956,10 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
                 .content(
                     PathIcon::new()
                         .data("M 3.9,2.8 L 8,6.9 L 12.1,2.8 L 13.2,3.9 L 9.1,8 L 13.2,12.1 L 12.1,13.2 L 8,9.1 L 3.9,13.2 L 2.8,12.1 L 6.9,8 L 2.8,3.9 Z")
-                        .width(16.0)
-                        .height(16.0),
+                        .width(14.0)
+                        .height(14.0)
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .vertical_alignment(VerticalAlignment::Center),
                 ),
         ))
         .into()

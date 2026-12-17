@@ -212,8 +212,8 @@ impl Component for FloatingDownloadsWindow {
                 Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(38.0)
-                    .height(30.0)
+                    .width(28.0)
+                    .height(28.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(zero_padding())
                     .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -309,8 +309,8 @@ impl Component for FloatingDownloadsWindow {
                         Button::new()
                             .min_width(0.0)
                             .min_height(0.0)
-                            .width(36.0)
-                            .height(30.0)
+                            .width(28.0)
+                            .height(28.0)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding())
                             .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -333,8 +333,8 @@ impl Component for FloatingDownloadsWindow {
                         Button::new()
                             .min_width(0.0)
                             .min_height(0.0)
-                            .width(36.0)
-                            .height(30.0)
+                            .width(28.0)
+                            .height(28.0)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding())
                             .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -359,8 +359,8 @@ impl Component for FloatingDownloadsWindow {
                         Button::new()
                             .min_width(0.0)
                             .min_height(0.0)
-                            .width(36.0)
-                            .height(30.0)
+                            .width(28.0)
+                            .height(28.0)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding())
                             .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -1008,6 +1008,15 @@ pub enum FloatingToolbarContent {
         url: String,
         folder_index: usize,
     },
+    StartPageEdit {
+        show_favorites: bool,
+        show_suggestions: bool,
+        show_privacy: bool,
+        show_reading_list: bool,
+        show_recently_closed: bool,
+        show_background: bool,
+        selected_background: String,
+    },
 }
 
 impl Default for FloatingToolbarContent {
@@ -1085,6 +1094,13 @@ pub enum FloatingToolbarAction {
     TogglePrivacyBlocker(bool),
     ToggleHttpsOnly(bool),
     ClearPrivacyStats,
+    ToggleStartFavorites(bool),
+    ToggleStartSuggestions(bool),
+    ToggleStartPrivacy(bool),
+    ToggleStartReadingList(bool),
+    ToggleStartRecentlyClosed(bool),
+    ToggleStartBackground(bool),
+    SelectStartBackground(String),
     Dismiss,
 }
 
@@ -1476,21 +1492,130 @@ impl Component for FloatingToolbarPopoverWindow {
                     FloatingToolbarAction::BookmarkConfirm,
                 )),
             }),
+            FloatingToolbarContent::StartPageEdit {
+                show_favorites,
+                show_suggestions,
+                show_privacy,
+                show_reading_list,
+                show_recently_closed,
+                show_background,
+                selected_background,
+            } => {
+                let presets: [(&str, Color); 6] = [
+                    ("", Color::rgb(0x2C, 0x2C, 0x30)),
+                    (
+                        "linear-gradient(145deg,#dbeafe,#ede9fe,#fce7f3)",
+                        Color::rgb(0xDB, 0xEA, 0xFE),
+                    ),
+                    (
+                        "linear-gradient(145deg,#ffedd5,#fed7aa,#fecaca)",
+                        Color::rgb(0xFE, 0xD7, 0xAA),
+                    ),
+                    (
+                        "linear-gradient(145deg,#cffafe,#bfdbfe,#c7d2fe)",
+                        Color::rgb(0xBF, 0xDB, 0xFE),
+                    ),
+                    (
+                        "linear-gradient(145deg,#1e293b,#0f172a)",
+                        Color::rgb(0x1E, 0x29, 0x3B),
+                    ),
+                    (
+                        "linear-gradient(145deg,#3b0764,#1e1b4b,#0f172a)",
+                        Color::rgb(0x3B, 0x07, 0x64),
+                    ),
+                ];
+                let swatches = presets
+                    .into_iter()
+                    .map(|(css, col)| {
+                        let active = selected_background == css;
+                        let cb = context.message(FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::SelectStartBackground(css.to_owned()),
+                        ));
+                        (col, active, cb)
+                    })
+                    .collect();
+                popovers::build_start_page_edit(popovers::StartPageEditPopoverModel {
+                    anim_progress: 1.0,
+                    is_light,
+                    show_favorites: *show_favorites,
+                    show_suggestions: *show_suggestions,
+                    show_privacy: *show_privacy,
+                    show_reading_list: *show_reading_list,
+                    show_recently_closed: *show_recently_closed,
+                    show_background: *show_background,
+                    on_toggle_favorites: context.callback(|v| {
+                        FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::ToggleStartFavorites(v),
+                        )
+                    }),
+                    on_toggle_suggestions: context.callback(|v| {
+                        FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::ToggleStartSuggestions(v),
+                        )
+                    }),
+                    on_toggle_privacy: context.callback(|v| {
+                        FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::ToggleStartPrivacy(v),
+                        )
+                    }),
+                    on_toggle_reading_list: context.callback(|v| {
+                        FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::ToggleStartReadingList(v),
+                        )
+                    }),
+                    on_toggle_recently_closed: context.callback(|v| {
+                        FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::ToggleStartRecentlyClosed(v),
+                        )
+                    }),
+                    on_toggle_background: context.callback(|v| {
+                        FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::ToggleStartBackground(v),
+                        )
+                    }),
+                    background_swatches: swatches,
+                    on_close: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::Dismiss,
+                    )),
+                })
+            }
         };
 
         let fade = crate::platform::composition::apple_cubic_bezier(
             self.opened_at.elapsed().as_secs_f64() / 0.18,
         );
-        let body_slot = Border::new().grid_row(1).content(body_view);
+        let is_bottom_caret = matches!(
+            self.snapshot.content,
+            FloatingToolbarContent::StartPageEdit { .. }
+        );
+        let layout = if is_bottom_caret {
+            let bottom_caret = Border::new()
+                .horizontal_alignment(HorizontalAlignment::Right)
+                .margin(Thickness::new(
+                    0.0,
+                    0.0,
+                    self.snapshot.anchor.caret_right_margin_dips,
+                    0.0,
+                ))
+                .grid_row(1)
+                .content(
+                    PathIcon::new()
+                        .data("M 0,0 L 7,7 L 14,0 Z")
+                        .width(14.0)
+                        .height(7.0),
+                );
+            let body_slot = Border::new().grid_row(0).content(body_view);
+            Grid::new()
+                .rows([GridLength::Star(1.0), GridLength::Auto])
+                .children((body_slot, bottom_caret))
+        } else {
+            let body_slot = Border::new().grid_row(1).content(body_view);
+            Grid::new()
+                .rows([GridLength::Auto, GridLength::Star(1.0)])
+                .children((caret, body_slot))
+        };
 
-        Border::new()
-            .opacity(fade)
-            .content(
-                Grid::new()
-                    .rows([GridLength::Auto, GridLength::Star(1.0)])
-                    .children((caret, body_slot)),
-            )
-            .into()
+        Border::new().opacity(fade).content(layout).into()
     }
 
     fn update(&mut self, message: Self::Message, context: &ComponentContext<Self>) {
@@ -1540,6 +1665,9 @@ impl Component for FloatingToolbarPopoverWindow {
                 let anchor_changed = latest.anchor != self.snapshot.anchor;
                 let theme_changed = latest.is_light != self.snapshot.is_light;
                 if latest.version != self.snapshot.version {
+                    if anchor_changed {
+                        self.opened_at = Instant::now();
+                    }
                     self.snapshot = latest;
                 }
 
