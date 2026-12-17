@@ -1060,26 +1060,11 @@ fn close_caption_overrides() -> ResourceOverrides {
             "ButtonPadding",
             ResourceValue::Thickness(Thickness::uniform(0.0)),
         )
-        .set(
-            "ButtonBackground",
-            ResourceValue::Brush(Brush::from(Color::argb(0, 0, 0, 0))),
-        )
-        .set(
-            "ButtonBackgroundPointerOver",
-            ResourceValue::Brush(Brush::from(Color::rgb(0xE8, 0x11, 0x23))),
-        )
-        .set(
-            "ButtonBackgroundPressed",
-            ResourceValue::Brush(Brush::from(Color::rgb(0xC4, 0x2B, 0x1C))),
-        )
-        .set(
-            "ButtonForegroundPointerOver",
-            ResourceValue::Brush(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF))),
-        )
-        .set(
-            "ButtonForegroundPressed",
-            ResourceValue::Brush(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF))),
-        )
+        .set("ButtonBackground", Color::argb(0, 0, 0, 0))
+        .set("ButtonBackgroundPointerOver", Color::rgb(0xE8, 0x11, 0x23))
+        .set("ButtonBackgroundPressed", Color::rgb(0xC4, 0x2B, 0x1C))
+        .set("ButtonForegroundPointerOver", Color::rgb(0xFF, 0xFF, 0xFF))
+        .set("ButtonForegroundPressed", Color::rgb(0xFF, 0xFF, 0xFF))
 }
 
 fn caption_path_button(data: &str, is_close: bool, on_click: Callback<()>) -> View {
@@ -1093,7 +1078,6 @@ fn caption_path_button(data: &str, is_close: bool, on_click: Callback<()>) -> Vi
         .min_height(0.0)
         .width(40.0)
         .height(TOOLBAR_BTN_H)
-        .corner_radius(CornerRadius::uniform(8.0))
         .style(ButtonStyle::Subtle)
         .resource_overrides(close_caption_overrides())
         .horizontal_content_alignment(HorizontalAlignment::Center)

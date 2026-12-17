@@ -2366,7 +2366,12 @@ unsafe extern "system" fn popup_borderless_wndproc(
     }
     let res = unsafe { CallWindowProcW(prev_proc, hwnd, msg, w_param, l_param) };
     if msg == WM_SIZE && w_param != SIZE_MINIMIZED {
-        let mut rect = WinRect::default();
+        let mut rect = WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
         if unsafe { GetClientRect(hwnd, &mut rect) } != 0 {
             let cw = (rect.right - rect.left).max(1);
             let ch = (rect.bottom - rect.top).max(1);
