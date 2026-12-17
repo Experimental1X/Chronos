@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows_reactor::{
-    App, ChildrenControl, Component, ComponentContext, CompositionHostEvent, ElementRef, Grid,
-    GridChildExt, GridLength, TextBox, View, ViewContext, WindowBackdrop, WindowSize,
-    WindowVisuals,
+    App, Border, ChildrenControl, Component, ComponentContext, CompositionHostEvent, ContentControl,
+    ElementRef, Grid, GridChildExt, GridLength, LayoutControl, TextBox, Thickness, View,
+    ViewContext, WindowBackdrop, WindowSize, WindowVisuals,
 };
 
 use crate::engine::{
