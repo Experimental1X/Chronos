@@ -4160,39 +4160,42 @@ impl ChronosNaviApp {
             active_url.to_owned()
         };
 
-        let privacy_report = ui::popovers::build_privacy_report(ui::popovers::PrivacyPopoverModel {
-            anim_progress: 1.0,
-            is_light,
-            site_host: site_host.clone(),
-            is_private: self.tabs.is_private_window(),
-            blocker_enabled: self.services.ledger.is_blocker_enabled(),
-            https_only_enabled: self.services.ledger.is_https_only_enabled(),
-            rule_count: self.services.blocker.rule_count(),
-            report: site_report.clone(),
-            on_toggle_blocker: context.callback(Message::TogglePrivacyBlocker),
-            on_toggle_https_only: context.callback(Message::ToggleHttpsOnly),
-            on_clear_stats: context.message(Message::ClearPrivacyStats),
-            on_close: context.message(Message::DismissOverlay),
-        });
+        let privacy_report =
+            ui::popovers::build_privacy_report(ui::popovers::PrivacyPopoverModel {
+                anim_progress: 1.0,
+                is_light,
+                site_host: site_host.clone(),
+                is_private: self.tabs.is_private_window(),
+                blocker_enabled: self.services.ledger.is_blocker_enabled(),
+                https_only_enabled: self.services.ledger.is_https_only_enabled(),
+                rule_count: self.services.blocker.rule_count(),
+                report: site_report.clone(),
+                on_toggle_blocker: context.callback(Message::TogglePrivacyBlocker),
+                on_toggle_https_only: context.callback(Message::ToggleHttpsOnly),
+                on_clear_stats: context.message(Message::ClearPrivacyStats),
+                on_close: context.message(Message::DismissOverlay),
+            });
 
-        let add_bookmark = ui::popovers::build_add_bookmark(ui::popovers::AddBookmarkPopoverModel {
-            anim_progress: 1.0,
-            is_light,
-            title_draft: if self.bookmark_title_draft.is_empty() {
-                active_tab
-                    .map(|t| t.display_title().to_owned())
-                    .unwrap_or_default()
-            } else {
-                self.bookmark_title_draft.clone()
-            },
-            url: clean_url.clone(),
-            folder_index: self.bookmark_folder_index,
-            on_title_changed: context.callback(Message::BookmarkTitleChanged),
-            on_folder_changed: context
-                .callback(|idx: Option<usize>| Message::BookmarkFolderChanged(idx.unwrap_or(0))),
-            on_cancel: context.message(Message::DismissOverlay),
-            on_add: context.message(Message::BookmarkConfirm),
-        });
+        let add_bookmark =
+            ui::popovers::build_add_bookmark(ui::popovers::AddBookmarkPopoverModel {
+                anim_progress: 1.0,
+                is_light,
+                title_draft: if self.bookmark_title_draft.is_empty() {
+                    active_tab
+                        .map(|t| t.display_title().to_owned())
+                        .unwrap_or_default()
+                } else {
+                    self.bookmark_title_draft.clone()
+                },
+                url: clean_url.clone(),
+                folder_index: self.bookmark_folder_index,
+                on_title_changed: context.callback(Message::BookmarkTitleChanged),
+                on_folder_changed: context.callback(|idx: Option<usize>| {
+                    Message::BookmarkFolderChanged(idx.unwrap_or(0))
+                }),
+                on_cancel: context.message(Message::DismissOverlay),
+                on_add: context.message(Message::BookmarkConfirm),
+            });
 
         let page_menu = ui::popovers::build_page_menu(ui::popovers::PageMenuPopoverModel {
             anim_progress: 1.0,
@@ -4235,13 +4238,14 @@ impl ChronosNaviApp {
                 }
             })
             .collect();
-        let downloads = ui::popovers::build_downloads_popover(ui::popovers::DownloadsPopoverModel {
-            anim_progress: 1.0,
-            is_light,
-            items: dl_items,
-            on_clear: context.message(Message::DownloadClearCompleted),
-            on_close: context.message(Message::DismissOverlay),
-        });
+        let downloads =
+            ui::popovers::build_downloads_popover(ui::popovers::DownloadsPopoverModel {
+                anim_progress: 1.0,
+                is_light,
+                items: dl_items,
+                on_clear: context.message(Message::DownloadClearCompleted),
+                on_close: context.message(Message::DismissOverlay),
+            });
 
         let share_title = active_tab
             .map(|t| t.display_title().to_owned())
@@ -4353,29 +4357,30 @@ impl ChronosNaviApp {
             )
         })
         .collect();
-        let browser_menu = ui::popovers::build_actions_customize(ui::popovers::ActionsPopoverModel {
-            anim_progress: 1.0,
-            is_light,
-            engine_connected: active_tab.is_some_and(|t| t.cef_window.is_some()),
-            tab_bar_mode: cfg.tab_bar_mode,
-            toolbar: cfg.toolbar,
-            policy_notice: self.policy_notice.clone(),
-            on_new_tab: context.message(Message::NewTab(None)),
-            on_duplicate_tab: context.message(Message::DuplicateActiveTab),
-            on_new_private_window: context.message(Message::NewPrivateWindow),
-            on_open_history: context.message(Message::OpenHistoryPanel),
-            on_open_bookmarks: context.message(Message::OpenBookmarksPanel),
-            on_open_downloads: context.message(Message::OpenDownloadsFolder),
-            on_toggle_tab_mode: context.message(Message::ToggleCompactMode),
-            on_toggle_split_view: context.message(Message::ToggleSplitView),
-            on_open_settings: context.message(Message::OpenSettings(SettingsPane::General)),
-            on_open_devtools: context.message(Message::OpenDevTools),
-            on_open_start_page: context
-                .message(Message::NavigateActive(START_PAGE_TOKEN.to_owned())),
-            toolbar_toggles,
-            on_reset_toolbar: context.message(Message::ResetToolbar),
-            on_close: context.message(Message::DismissOverlay),
-        });
+        let browser_menu =
+            ui::popovers::build_actions_customize(ui::popovers::ActionsPopoverModel {
+                anim_progress: 1.0,
+                is_light,
+                engine_connected: active_tab.is_some_and(|t| t.cef_window.is_some()),
+                tab_bar_mode: cfg.tab_bar_mode,
+                toolbar: cfg.toolbar,
+                policy_notice: self.policy_notice.clone(),
+                on_new_tab: context.message(Message::NewTab(None)),
+                on_duplicate_tab: context.message(Message::DuplicateActiveTab),
+                on_new_private_window: context.message(Message::NewPrivateWindow),
+                on_open_history: context.message(Message::OpenHistoryPanel),
+                on_open_bookmarks: context.message(Message::OpenBookmarksPanel),
+                on_open_downloads: context.message(Message::OpenDownloadsFolder),
+                on_toggle_tab_mode: context.message(Message::ToggleCompactMode),
+                on_toggle_split_view: context.message(Message::ToggleSplitView),
+                on_open_settings: context.message(Message::OpenSettings(SettingsPane::General)),
+                on_open_devtools: context.message(Message::OpenDevTools),
+                on_open_start_page: context
+                    .message(Message::NavigateActive(START_PAGE_TOKEN.to_owned())),
+                toolbar_toggles,
+                on_reset_toolbar: context.message(Message::ResetToolbar),
+                on_close: context.message(Message::DismissOverlay),
+            });
 
         ui::topbar::TopBarFlyouts {
             privacy_report,
