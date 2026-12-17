@@ -1056,7 +1056,10 @@ fn accent_path_button(
 
 fn close_caption_overrides() -> ResourceOverrides {
     ResourceOverrides::new()
-        .set("ButtonPadding", ResourceValue::Thickness(Thickness::uniform(0.0)))
+        .set(
+            "ButtonPadding",
+            ResourceValue::Thickness(Thickness::uniform(0.0)),
+        )
         .set(
             "ButtonBackground",
             ResourceValue::Brush(Brush::from(Color::argb(0, 0, 0, 0))),

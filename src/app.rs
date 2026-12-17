@@ -1892,8 +1892,8 @@ impl ChronosNaviApp {
             self.tabs.tabs().len(),
             !self.downloads.is_empty(),
         );
-        let center_w = (client_w_dips - drag.left_controls_width - drag.right_controls_width)
-            .max(260.0);
+        let center_w =
+            (client_w_dips - drag.left_controls_width - drag.right_controls_width).max(260.0);
         if drag.compact_mode {
             let strip_w = drag.compact_content_width.min(center_w);
             let strip_x = drag.left_controls_width + ((center_w - strip_w) * 0.5).max(0.0);

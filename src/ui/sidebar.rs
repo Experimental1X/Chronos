@@ -114,20 +114,17 @@ pub fn build(model: SidebarModel) -> View {
         .spacing(0.0)
         .vertical_alignment(VerticalAlignment::Center)
         .grid_column(1)
-        .children((
-            Button::new()
-                .min_width(0.0)
-                .min_height(0.0)
-                .width(38.0)
-                .height(30.0)
-                .style(ButtonStyle::Subtle)
-                .resource_overrides(zero_padding())
-                .horizontal_content_alignment(HorizontalAlignment::Center)
-                .vertical_content_alignment(VerticalAlignment::Center)
-                .on_click(model.on_create_group)
-                .content(vector_icon(ICON_TAB_GROUP)),
-
-        ));
+        .children((Button::new()
+            .min_width(0.0)
+            .min_height(0.0)
+            .width(38.0)
+            .height(30.0)
+            .style(ButtonStyle::Subtle)
+            .resource_overrides(zero_padding())
+            .horizontal_content_alignment(HorizontalAlignment::Center)
+            .vertical_content_alignment(VerticalAlignment::Center)
+            .on_click(model.on_create_group)
+            .content(vector_icon(ICON_TAB_GROUP)),));
 
     let header_row: View = Grid::new()
         .columns([GridLength::Star(1.0), GridLength::Auto])

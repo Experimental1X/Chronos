@@ -2275,15 +2275,7 @@ pub fn reposition_floating_popup_window(
         let final_h = height.max(60);
         // SAFETY: valid popup HWND.
         unsafe {
-            SetWindowPos(
-                popup.as_raw(),
-                HWND_TOPMOST,
-                x,
-                y,
-                final_w,
-                final_h,
-                flags,
-            );
+            SetWindowPos(popup.as_raw(), HWND_TOPMOST, x, y, final_w, final_h, flags);
             sync_popup_bridge_children(popup.as_raw(), final_w, final_h);
         }
     }
@@ -2301,10 +2293,7 @@ unsafe fn sync_popup_bridge_children(parent: *mut core::ffi::c_void, width: i32,
         width: i32,
         height: i32,
     }
-    unsafe extern "system" fn resize_child(
-        hwnd: *mut core::ffi::c_void,
-        l_param: isize,
-    ) -> i32 {
+    unsafe extern "system" fn resize_child(hwnd: *mut core::ffi::c_void, l_param: isize) -> i32 {
         let info = unsafe { &*(l_param as *const PopupChildBounds) };
         if unsafe { GetParent(hwnd) } == info.parent {
             unsafe {
