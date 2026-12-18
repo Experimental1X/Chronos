@@ -4182,7 +4182,11 @@ impl ChronosNaviApp {
             (self.window_size.height - cfg.tab_bar_mode.top_chrome_height()).max(240.0),
         ));
         ui::popovers::build_tab_overview(ui::popovers::TabOverviewPopoverModel {
-            anim_progress: if overview_active { self.popover_anim } else { 0.0 },
+            anim_progress: if overview_active {
+                self.popover_anim
+            } else {
+                0.0
+            },
             is_light: cfg.theme.is_light(),
             tabs: cards,
             total_tabs,

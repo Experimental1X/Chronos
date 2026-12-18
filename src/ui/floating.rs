@@ -971,7 +971,11 @@ impl Component for FloatingSuggestionsWindow {
                     }
                 }
 
-                let delay_ms = if self.popup_hwnd.is_none() || !self.popup_shown { 16 } else { 40 };
+                let delay_ms = if self.popup_hwnd.is_none() || !self.popup_shown {
+                    16
+                } else {
+                    40
+                };
                 schedule_suggestions_poll(context, delay_ms);
             }
         }
