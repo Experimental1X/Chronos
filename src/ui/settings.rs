@@ -352,18 +352,46 @@ impl Component for SettingsWindow {
                 Color::argb(0x1E, 0xFF, 0xFF, 0xFF),
             )
         };
+        let close_header_btn = Button::new()
+            .min_width(0.0)
+            .min_height(0.0)
+            .width(36.0)
+            .height(30.0)
+            .style(ButtonStyle::Subtle)
+            .resource_overrides(zero_padding_overrides())
+            .horizontal_content_alignment(HorizontalAlignment::Center)
+            .vertical_content_alignment(VerticalAlignment::Center)
+            .vertical_alignment(VerticalAlignment::Center)
+            .grid_column(1)
+            .on_click(context.message(SettingsMessage::CloseWindow))
+            .content(
+                TextBlock::new()
+                    .text("×")
+                    .font_size(16.0)
+                    .foreground(Brush::from(primary_text_color())),
+            );
         let top_nav = Border::new()
-            .padding(Thickness::new(12.0, 10.0, 12.0, 10.0))
+            .padding(Thickness::new(12.0, 10.0, 10.0, 10.0))
             .background(Brush::from(nav_bg))
             .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
             .border_brush(Brush::from(nav_border))
             .grid_row(0)
             .content(
-                StackPanel::new()
-                    .orientation(Orientation::Horizontal)
-                    .spacing(4.0)
-                    .horizontal_alignment(HorizontalAlignment::Center)
-                    .keyed_children(pane_tabs),
+                Grid::new()
+                    .columns([GridLength::Star(1.0), GridLength::Auto])
+                    .children((
+                        Border::new()
+                            .grid_column(0)
+                            .horizontal_alignment(HorizontalAlignment::Center)
+                            .content(
+                                StackPanel::new()
+                                    .orientation(Orientation::Horizontal)
+                                    .spacing(4.0)
+                                    .horizontal_alignment(HorizontalAlignment::Center)
+                                    .keyed_children(pane_tabs),
+                            ),
+                        close_header_btn,
+                    )),
             );
 
         let body_content = match self.active_pane {
@@ -386,7 +414,7 @@ impl Component for SettingsWindow {
             .grid_row(1)
             .content(
                 Border::new()
-                    .padding(Thickness::new(28.0, 20.0, 28.0, 20.0))
+                    .padding(Thickness::new(28.0, 20.0, 28.0, 48.0))
                     .content(body_content),
             );
 
@@ -1253,6 +1281,9 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::CloseWindow => {
                 if !self.hello_busy {
+                    if let Some(win) = self.native_window {
+                        host::hide_floating_popup_window(win);
+                    }
                     let _ = context.window().request_close();
                 }
             }
@@ -2039,6 +2070,7 @@ impl SettingsWindow {
                                                 ),
                                             ToggleSwitch::new()
                                                 .is_on(alias.active)
+                                                .resource_overrides(safari_blue_toggle_overrides())
                                                 .on_toggled(context.callback(move |v| {
                                                     SettingsMessage::ToggleAliasActive(
                                                         toggle_id.clone(),
@@ -2934,6 +2966,7 @@ impl SettingsWindow {
                                             .grid_column(0),
                                         ToggleSwitch::new()
                                             .is_on(watcher.enabled)
+                                            .resource_overrides(safari_blue_toggle_overrides())
                                             .on_toggled(context.callback(move |v| {
                                                 SettingsMessage::ToggleNotifyWatcher(
                                                     u_toggle.clone(),
@@ -3544,6 +3577,28 @@ fn zero_padding_overrides() -> ResourceOverrides {
     )
 }
 
+fn safari_blue_toggle_overrides() -> ResourceOverrides {
+    ResourceOverrides::new()
+        .set("ToggleSwitchFillOn", Color::rgb(0x00, 0x7A, 0xFF))
+        .set(
+            "ToggleSwitchFillOnPointerOver",
+            Color::rgb(0x0A, 0x84, 0xFF),
+        )
+        .set(
+            "ToggleSwitchFillOnPressed",
+            Color::rgb(0x00, 0x62, 0xCC),
+        )
+        .set("ToggleSwitchStrokeOn", Color::rgb(0x00, 0x7A, 0xFF))
+        .set(
+            "ToggleSwitchStrokeOnPointerOver",
+            Color::rgb(0x0A, 0x84, 0xFF),
+        )
+        .set(
+            "ToggleSwitchStrokeOnPressed",
+            Color::rgb(0x00, 0x62, 0xCC),
+        )
+}
+
 fn safari_blue_accent_overrides() -> ResourceOverrides {
     ResourceOverrides::new()
         .set("AccentButtonBackground", Color::rgb(0x00, 0x7A, 0xFF))
@@ -3644,6 +3699,7 @@ fn toggle_setting(label: &str, is_on: bool, on_toggled: windows_reactor::Callbac
                 .grid_column(0),
             ToggleSwitch::new()
                 .is_on(is_on)
+                .resource_overrides(safari_blue_toggle_overrides())
                 .on_toggled(on_toggled)
                 .grid_column(1),
         ))

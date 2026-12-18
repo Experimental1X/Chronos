@@ -842,12 +842,18 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
     };
 
     let tab_card_count = model.tabs.len();
-    let mut all_cards: Vec<View> = model
+    let mut all_cards: Vec<(Key, View)> = model
         .tabs
         .into_iter()
-        .map(|card| tab_overview_card(card, model.is_light))
+        .map(|card| {
+            let key = Key::from(format!("ov-tab-{}", card.id));
+            (key, tab_overview_card(card, model.is_light))
+        })
         .collect();
-    all_cards.push(tab_overview_new_tab_card(model.is_light, model.on_new_tab));
+    all_cards.push((
+        Key::from("ov-new-tab"),
+        tab_overview_new_tab_card(model.is_light, model.on_new_tab),
+    ));
     let total_cards = all_cards.len();
 
     let mut grid_rows: Vec<(Key, View)> = Vec::new();
@@ -855,9 +861,9 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
     let mut row_idx = 0usize;
     loop {
         let mut row_cards: Vec<(Key, View)> = Vec::with_capacity(cols);
-        for col_idx in 0..cols {
-            if let Some(card_view) = iter.next() {
-                row_cards.push((Key::from(col_idx), card_view));
+        for _ in 0..cols {
+            if let Some(card_entry) = iter.next() {
+                row_cards.push(card_entry);
             } else {
                 break;
             }
@@ -2028,27 +2034,28 @@ fn wrap_popover_card_with_width(
     rows: Vec<View>,
     _align: HorizontalAlignment,
     width: f64,
-    _anim_progress: f64,
+    anim_progress: f64,
     is_light: bool,
 ) -> View {
     let pal = PopoverPalette::for_theme(is_light);
+    let anim = anim_progress.clamp(0.05, 1.0);
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
         .map(|(i, v)| (Key::from(i), v))
         .collect();
     let scroll = ScrollViewer::new()
-        .max_height(640.0)
         .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
         .content(
             Border::new()
-                .padding(Thickness::new(0.0, 0.0, 6.0, 6.0))
-                .content(StackPanel::new().spacing(8.0).keyed_children(keyed)),
+                .padding(Thickness::new(0.0, 0.0, 6.0, 14.0))
+                .content(StackPanel::new().spacing(7.0).keyed_children(keyed)),
         );
 
     Border::new()
         .width(width)
+        .opacity(anim)
         .corner_radius(CornerRadius::uniform(12.0))
         .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))
@@ -2065,6 +2072,28 @@ fn zero_padding_overrides() -> ResourceOverrides {
         "ButtonPadding",
         ResourceValue::Thickness(Thickness::uniform(0.0)),
     )
+}
+
+fn safari_blue_toggle_overrides() -> ResourceOverrides {
+    ResourceOverrides::new()
+        .set("ToggleSwitchFillOn", Color::rgb(0x00, 0x7A, 0xFF))
+        .set(
+            "ToggleSwitchFillOnPointerOver",
+            Color::rgb(0x0A, 0x84, 0xFF),
+        )
+        .set(
+            "ToggleSwitchFillOnPressed",
+            Color::rgb(0x00, 0x62, 0xCC),
+        )
+        .set("ToggleSwitchStrokeOn", Color::rgb(0x00, 0x7A, 0xFF))
+        .set(
+            "ToggleSwitchStrokeOnPointerOver",
+            Color::rgb(0x0A, 0x84, 0xFF),
+        )
+        .set(
+            "ToggleSwitchStrokeOnPressed",
+            Color::rgb(0x00, 0x62, 0xCC),
+        )
 }
 
 fn safari_blue_accent_overrides() -> ResourceOverrides {
@@ -2122,8 +2151,8 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
             Button::new()
                 .min_width(0.0)
                 .min_height(0.0)
-                .width(28.0)
-                .height(28.0)
+                .width(36.0)
+                .height(30.0)
                 .style(ButtonStyle::Subtle)
                 .resource_overrides(zero_padding_overrides())
                 .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -2133,8 +2162,8 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
                 .content(
                     PathIcon::new()
                         .data("M 3.9,2.8 L 8,6.9 L 12.1,2.8 L 13.2,3.9 L 9.1,8 L 13.2,12.1 L 12.1,13.2 L 8,9.1 L 3.9,13.2 L 2.8,12.1 L 6.9,8 L 2.8,3.9 Z")
-                        .width(14.0)
-                        .height(14.0)
+                        .width(12.0)
+                        .height(12.0)
                         .horizontal_alignment(HorizontalAlignment::Center)
                         .vertical_alignment(VerticalAlignment::Center),
                 ),
@@ -2195,6 +2224,7 @@ fn toggle_row(label: &str, is_on: bool, on_toggled: Callback<bool>) -> View {
                 .grid_column(0),
             ToggleSwitch::new()
                 .is_on(is_on)
+                .resource_overrides(safari_blue_toggle_overrides())
                 .on_toggled(on_toggled)
                 .grid_column(1),
         ))

@@ -372,6 +372,7 @@ pub struct ChronosNaviApp {
     closing_tab_anim: Option<(TabId, Instant)>,
     nav_press_pulse: Option<(u8, Instant)>,
     last_is_light: bool,
+    last_synced_blocked: u64,
     anim_last_tick: Instant,
     anim_running: bool,
     policy_notice: Option<String>,
@@ -872,6 +873,7 @@ impl ChronosNaviApp {
             || url.starts_with("about:")
             || url.starts_with("chrome:")
             || url.starts_with("chronos-action:")
+            || url.starts_with("https://chronos-action.local/")
         {
             return;
         }
@@ -903,6 +905,17 @@ impl ChronosNaviApp {
             );
             self.cef.navigate(tid, &url);
         }
+        self.last_synced_blocked = total_blocked;
+    }
+
+    fn sync_start_page_privacy_counts(&mut self) {
+        let total_blocked = self.services.ledger.total_blocked();
+        for tab in self.tabs.tabs() {
+            if tab.url == START_PAGE_TOKEN {
+                self.cef.sync_start_page_privacy_count(tab.id, total_blocked);
+            }
+        }
+        self.last_synced_blocked = total_blocked;
     }
 
     fn request_search_suggestions(&mut self, query: &str, context: &ComponentContext<Self>) {
@@ -1882,18 +1895,10 @@ impl ChronosNaviApp {
         let center_w =
             (client_w_dips - drag.left_controls_width - drag.right_controls_width).max(260.0);
         if drag.compact_mode {
-            let strip_w = drag.compact_content_width.min(center_w);
-            let strip_x = drag.left_controls_width + ((center_w - strip_w) * 0.5).max(0.0);
-            let active_idx = self
-                .tabs
-                .tabs()
-                .iter()
-                .position(|t| t.id == self.tabs.active_tab_id())
-                .unwrap_or(0);
-            let pill_w = 360.0_f64.min((center_w - 16.0).max(240.0));
-            let min_x = drag.left_controls_width + 6.0;
-            let max_x = (client_w_dips - drag.right_controls_width - pill_w - 6.0).max(min_x);
-            let pill_x = (strip_x + 6.0 + (active_idx as f64) * 178.0).clamp(min_x, max_x);
+            let pill_w = 320.0_f64.min((center_w - 16.0).max(240.0));
+            let min_x = drag.left_controls_width + 8.0;
+            let max_x = (client_w_dips - drag.right_controls_width - pill_w - 8.0).max(min_x);
+            let pill_x = min_x.clamp(min_x, max_x);
             (pill_x, pill_w)
         } else {
             let pill_w = drag.separate_pill_width.min((center_w - 16.0).max(260.0));
@@ -2068,7 +2073,7 @@ impl ChronosNaviApp {
             .is_some_and(|t| !t.url.is_empty() && t.url != START_PAGE_TOKEN);
         let (width_dips, height_dips) = match kind {
             PopoverKind::PageMenu => (336.0, 348.0),
-            PopoverKind::ActionsAndCustomize => (360.0, 648.0),
+            PopoverKind::ActionsAndCustomize => (360.0, 700.0),
             PopoverKind::ShareHandoff => {
                 if has_shareable_url {
                     (348.0, 448.0)
@@ -2456,6 +2461,7 @@ impl Component for ChronosNaviApp {
             closing_tab_anim: None,
             nav_press_pulse: None,
             last_is_light: cfg.theme.is_light(),
+            last_synced_blocked: services.ledger.total_blocked(),
             anim_last_tick: Instant::now(),
             anim_running: false,
             policy_notice: None,
@@ -3271,6 +3277,7 @@ impl Component for ChronosNaviApp {
                     }
                 }
                 self.set_sidebar_visible(next, context);
+                self.sync_start_page_privacy_counts();
             }
             Message::TogglePopover(kind) => {
                 self.vault_error = None;
@@ -3412,7 +3419,7 @@ impl Component for ChronosNaviApp {
                 let target_sidebar = if self.sidebar_visible { 1.0 } else { 0.0 };
                 let prev_sidebar = self.sidebar_anim;
                 if let Some(started) = self.sidebar_anim_started {
-                    let t = (started.elapsed().as_secs_f64() / 0.14).clamp(0.0, 1.0);
+                    let t = (started.elapsed().as_secs_f64() / 0.18).clamp(0.0, 1.0);
                     let eased = safari_hero_ease(t);
                     self.sidebar_anim =
                         self.sidebar_anim_from + (target_sidebar - self.sidebar_anim_from) * eased;
@@ -3469,9 +3476,9 @@ impl Component for ChronosNaviApp {
                         ..
                     }) => {
                         let elapsed = started.elapsed();
-                        let t = (elapsed.as_secs_f64() / 0.14).clamp(0.0, 1.0);
-                        self.popover_anim = safari_hero_ease(t);
-                        if t >= 1.0 || elapsed >= Duration::from_millis(180) {
+                        let t = (elapsed.as_secs_f64() / 0.20).clamp(0.0, 1.0);
+                        self.popover_anim = (0.08 + 0.92 * safari_hero_ease(t)).clamp(0.08, 1.0);
+                        if t >= 1.0 || elapsed >= Duration::from_millis(240) {
                             self.popover_anim = 1.0;
                             self.overview_phase = None;
                             if cleanup_snapshot && let Some(old) = snapshot_path {
@@ -3487,9 +3494,9 @@ impl Component for ChronosNaviApp {
                         ..
                     }) => {
                         let elapsed = started.elapsed();
-                        let t = (elapsed.as_secs_f64() / 0.14).clamp(0.0, 1.0);
+                        let t = (elapsed.as_secs_f64() / 0.15).clamp(0.0, 1.0);
                         self.popover_anim = (1.0 - safari_hero_ease(t)).clamp(0.0, 1.0);
-                        if t >= 1.0 || elapsed >= Duration::from_millis(180) {
+                        if t >= 1.0 || elapsed >= Duration::from_millis(190) {
                             if let Some(tid) = target_tab {
                                 self.tabs.switch_to(tid);
                                 self.address_editing = false;
@@ -3930,6 +3937,10 @@ impl Component for ChronosNaviApp {
                     self.last_config_version = cfg.version;
                     self.cef.set_download_dir(&cfg.download_dir);
                     let is_light = cfg.theme.is_light();
+                    let live_blocked = self.services.ledger.total_blocked();
+                    if live_blocked != self.last_synced_blocked {
+                        self.sync_start_page_privacy_counts();
+                    }
                     if is_light != self.last_is_light {
                         self.last_is_light = is_light;
                         self.cef.set_color_scheme(cfg.theme.web_color_scheme());
@@ -4805,7 +4816,7 @@ fn start_page_data_url_with_config(
       const pop = document.getElementById('edit-popover');
       editBtn.addEventListener('click', function(e) {{
         e.stopPropagation();
-        window.location.href = 'chronos-action://open-start-edit';
+        window.location.href = 'https://chronos-action.local/open-start-edit';
       }});
       document.addEventListener('click', function(e) {{
         if (!pop.contains(e.target) && e.target !== editBtn) pop.classList.remove('open');
@@ -4852,11 +4863,11 @@ fn start_page_data_url_with_config(
       }});
       ctxOpen.addEventListener('click', function() {{
         ctxMenu.classList.remove('open');
-        if (ctxUrl) window.location.href = 'chronos-action://open-new-tab?url=' + encodeURIComponent(ctxUrl);
+        if (ctxUrl) window.location.href = 'https://chronos-action.local/open-new-tab?url=' + encodeURIComponent(ctxUrl);
       }});
       ctxDelete.addEventListener('click', function() {{
         ctxMenu.classList.remove('open');
-        if (ctxUrl) window.location.href = 'chronos-action://delete-bookmark?url=' + encodeURIComponent(ctxUrl);
+        if (ctxUrl) window.location.href = 'https://chronos-action.local/delete-bookmark?url=' + encodeURIComponent(ctxUrl);
       }});
     }})();
   </script>

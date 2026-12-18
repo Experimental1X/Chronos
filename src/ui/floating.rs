@@ -139,6 +139,7 @@ impl Component for FloatingDownloadsWindow {
             snapshot,
             popup_hwnd: None,
             popup_shown: false,
+            enter_anim: 1.0,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -219,8 +220,8 @@ impl Component for FloatingDownloadsWindow {
                 Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(28.0)
-                    .height(28.0)
+                    .width(36.0)
+                    .height(30.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(zero_padding())
                     .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -316,8 +317,8 @@ impl Component for FloatingDownloadsWindow {
                         Button::new()
                             .min_width(0.0)
                             .min_height(0.0)
-                            .width(28.0)
-                            .height(28.0)
+                            .width(36.0)
+                            .height(30.0)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding())
                             .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -340,8 +341,8 @@ impl Component for FloatingDownloadsWindow {
                         Button::new()
                             .min_width(0.0)
                             .min_height(0.0)
-                            .width(28.0)
-                            .height(28.0)
+                            .width(36.0)
+                            .height(30.0)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding())
                             .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -366,8 +367,8 @@ impl Component for FloatingDownloadsWindow {
                         Button::new()
                             .min_width(0.0)
                             .min_height(0.0)
-                            .width(28.0)
-                            .height(28.0)
+                            .width(36.0)
+                            .height(30.0)
                             .style(ButtonStyle::Subtle)
                             .resource_overrides(zero_padding())
                             .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -500,6 +501,9 @@ impl Component for FloatingDownloadsWindow {
                 (self.on_action)(action);
                 if is_dismiss && !self.closed {
                     self.closed = true;
+                    if let Some(win) = self.popup_hwnd {
+                        host::hide_floating_popup_window(win);
+                    }
                     let _ = context.window().request_close();
                 }
             }
@@ -514,6 +518,9 @@ impl Component for FloatingDownloadsWindow {
                     .unwrap_or_else(|_| self.snapshot.clone());
                 if latest.should_close {
                     self.closed = true;
+                    if let Some(win) = self.popup_hwnd {
+                        host::hide_floating_popup_window(win);
+                    }
                     let _ = context.window().request_close();
                     return;
                 }
@@ -551,6 +558,7 @@ impl Component for FloatingDownloadsWindow {
                         );
                         self.popup_shown = false;
                     } else if !self.popup_shown {
+                        self.enter_anim = 0.25;
                         host::show_floating_popup_window(win, false);
                         self.popup_shown = true;
                         self.opened_at = Instant::now();
@@ -558,6 +566,7 @@ impl Component for FloatingDownloadsWindow {
                         && (!host::is_window_foreground(win) || host::is_escape_key_down())
                     {
                         self.closed = true;
+                        host::hide_floating_popup_window(win);
                         (self.on_action)(FloatingDownloadsAction::Dismiss);
                         let _ = context.window().request_close();
                         return;
@@ -861,6 +870,9 @@ impl Component for FloatingSuggestionsWindow {
             FloatingSuggestionsMsg::Activate(target) => {
                 if !self.closed {
                     self.closed = true;
+                    if let Some(win) = self.popup_hwnd {
+                        host::hide_floating_popup_window(win);
+                    }
                     (self.on_action)(FloatingSuggestionsAction::Activate(target));
                     let _ = context.window().request_close();
                 }
@@ -876,6 +888,9 @@ impl Component for FloatingSuggestionsWindow {
                     .unwrap_or_else(|_| self.snapshot.clone());
                 if latest.should_close || latest.items.is_empty() {
                     self.closed = true;
+                    if let Some(win) = self.popup_hwnd {
+                        host::hide_floating_popup_window(win);
+                    }
                     let _ = context.window().request_close();
                     return;
                 }
@@ -931,6 +946,7 @@ impl Component for FloatingSuggestionsWindow {
                             );
                             if owner_lost_focus || clicked_outside || host::is_escape_key_down() {
                                 self.closed = true;
+                                host::hide_floating_popup_window(win);
                                 (self.on_action)(FloatingSuggestionsAction::Dismiss);
                                 let _ = context.window().request_close();
                                 return;
@@ -1152,6 +1168,7 @@ pub struct FloatingToolbarPopoverWindow {
     snapshot: FloatingToolbarPopoverState,
     popup_hwnd: Option<NativeWindow>,
     popup_shown: bool,
+    enter_anim: f64,
     opened_at: Instant,
     closed: bool,
 }
@@ -1219,7 +1236,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 zapper_active,
                 translation_target_label,
             } => popovers::build_page_menu(popovers::PageMenuPopoverModel {
-                anim_progress: 1.0,
+                anim_progress: self.enter_anim,
                 is_light,
                 site_host: site_host.clone(),
                 reader_active: *reader_active,
@@ -1287,7 +1304,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 })
                 .collect();
                 popovers::build_actions_customize(popovers::ActionsPopoverModel {
-                    anim_progress: 1.0,
+                    anim_progress: self.enter_anim,
                     is_light,
                     engine_connected: *engine_connected,
                     tab_bar_mode: *tab_bar_mode,
@@ -1340,7 +1357,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 url,
                 status_notice,
             } => popovers::build_share_handoff(popovers::ShareHandoffPopoverModel {
-                anim_progress: 1.0,
+                anim_progress: self.enter_anim,
                 is_light,
                 title: title.clone(),
                 url: url.clone(),
@@ -1407,7 +1424,7 @@ impl Component for FloatingToolbarPopoverWindow {
                     })
                     .collect();
                 popovers::build_vault_quick(popovers::VaultPopoverModel {
-                    anim_progress: 1.0,
+                    anim_progress: self.enter_anim,
                     is_light,
                     status: status.clone(),
                     current_origin: current_origin.clone(),
@@ -1469,7 +1486,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 rule_count,
                 report,
             } => popovers::build_privacy_report(popovers::PrivacyPopoverModel {
-                anim_progress: 1.0,
+                anim_progress: self.enter_anim,
                 is_light,
                 site_host: site_host.clone(),
                 is_private: *is_private,
@@ -1497,7 +1514,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 url,
                 folder_index,
             } => popovers::build_add_bookmark(popovers::AddBookmarkPopoverModel {
-                anim_progress: 1.0,
+                anim_progress: self.enter_anim,
                 is_light,
                 title_draft: title_draft.clone(),
                 url: url.clone(),
@@ -1562,7 +1579,7 @@ impl Component for FloatingToolbarPopoverWindow {
                     })
                     .collect();
                 popovers::build_start_page_edit(popovers::StartPageEditPopoverModel {
-                    anim_progress: 1.0,
+                    anim_progress: self.enter_anim,
                     is_light,
                     show_favorites: *show_favorites,
                     show_suggestions: *show_suggestions,
@@ -1671,6 +1688,9 @@ impl Component for FloatingToolbarPopoverWindow {
                 (self.on_action)(action);
                 if closes_immediately && !self.closed {
                     self.closed = true;
+                    if let Some(win) = self.popup_hwnd {
+                        host::hide_floating_popup_window(win);
+                    }
                     let _ = context.window().request_close();
                 }
             }
@@ -1685,6 +1705,9 @@ impl Component for FloatingToolbarPopoverWindow {
                     .unwrap_or_else(|_| self.snapshot.clone());
                 if latest.should_close {
                     self.closed = true;
+                    if let Some(win) = self.popup_hwnd {
+                        host::hide_floating_popup_window(win);
+                    }
                     let _ = context.window().request_close();
                     return;
                 }
@@ -1741,13 +1764,24 @@ impl Component for FloatingToolbarPopoverWindow {
                         && (!host::is_window_foreground(win) || host::is_escape_key_down())
                     {
                         self.closed = true;
+                        host::hide_floating_popup_window(win);
                         (self.on_action)(FloatingToolbarAction::Dismiss);
                         let _ = context.window().request_close();
                         return;
                     }
                 }
 
-                let delay_ms = if self.opened_at.elapsed() < Duration::from_millis(180) {
+                if self.popup_shown && self.enter_anim < 1.0 {
+                    let t = (self.opened_at.elapsed().as_secs_f64() / 0.14).clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - t).powi(3);
+                    self.enter_anim = 0.25 + 0.75 * eased;
+                    if t >= 1.0 {
+                        self.enter_anim = 1.0;
+                    }
+                }
+                let delay_ms = if self.enter_anim < 1.0
+                    || self.opened_at.elapsed() < Duration::from_millis(180)
+                {
                     16
                 } else {
                     40

@@ -2234,6 +2234,18 @@ pub fn configure_floating_popup_window(
                 SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner_win.as_isize());
             }
 
+            const WS_BORDER: isize = 0x0080_0000;
+            const WS_THICKFRAME: isize = 0x0004_0000;
+            const WS_CAPTION: isize = 0x00C0_0000;
+            const WS_DLGFRAME: isize = 0x0040_0000;
+            const SWP_FRAMECHANGED: u32 = 0x0020;
+
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let stripped_style = style & !(WS_BORDER | WS_THICKFRAME | WS_CAPTION | WS_DLGFRAME);
+            if stripped_style != style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, stripped_style);
+            }
+
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let mut next_ex = (ex & !(WS_EX_APPWINDOW | WS_EX_LAYERED)) | WS_EX_TOOLWINDOW;
             if no_activate {
@@ -2242,6 +2254,15 @@ pub fn configure_floating_popup_window(
                 next_ex &= !WS_EX_NOACTIVATE;
             }
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+            SetWindowPos(
+                hwnd,
+                core::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
 
             let corner = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
@@ -2415,6 +2436,18 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
             fn GetWindowRect(hwnd: *mut core::ffi::c_void, rect: *mut WinRect) -> i32;
         }
 
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWCP_ROUND: u32 = 2;
+        let window_id = WinUiWindowId {
+            Value: window.as_isize() as usize as u64,
+        };
+        if let Ok(aw) = AppWindow::GetFromWindowId(window_id)
+            && let Ok(presenter) = aw.Presenter()
+            && let Ok(overlapped) = presenter.cast::<OverlappedPresenter>()
+        {
+            let _ = overlapped.SetBorderAndTitleBar(true, false);
+        }
+
         let hwnd = window.as_raw();
         // SAFETY: valid top-level HWND owned by this process.
         unsafe {
@@ -2423,6 +2456,13 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
                 hwnd,
                 DWMWA_TRANSITIONS_FORCEDISABLED,
                 (&disable_transitions as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            let corner = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&corner as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
             set_window_dark_titlebar(window, dark);
@@ -2689,9 +2729,9 @@ pub fn close_window_by_title(required_title: &str) {
     #[cfg(target_os = "windows")]
     {
         if let Some(win) = find_window_by_title(required_title) {
+            hide_floating_popup_window(win);
             // SAFETY: posting WM_CLOSE to a window owned by this process.
             unsafe {
-                ShowWindowAsync(win.as_raw(), SW_HIDE);
                 let _ = PostMessageW(win.as_raw(), WM_CLOSE, 0, 0);
             }
         }

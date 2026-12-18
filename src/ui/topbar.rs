@@ -8,7 +8,8 @@ use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
     ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontWeight, Grid,
     GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator, KeyAccelerators,
-    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, StackPanel, TextBlock,
+    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, ScrollBarVisibility,
+    ScrollViewer, StackPanel, TextBlock,
     TextBox, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
 };
 
@@ -179,11 +180,11 @@ pub fn compute_drag_layout(
         0.0
     };
     let shield_w = if toolbar.is_visible(ToolbarItemId::PrivacyShield) {
-        70.0
+        48.0
     } else {
         0.0
     };
-    let left_controls_width = sidebar_width + 14.0 + sidebar_btn_w + 80.0 + shield_w + 12.0;
+    let left_controls_width = sidebar_width + 10.0 + sidebar_btn_w + 76.0 + shield_w + 8.0;
 
     let mut right_btn_count = 2usize; // Always-present New Tab (+) + More / Browser Menu
     if downloads_visible {
@@ -244,7 +245,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let fwd_pulse = if pulse_kind == 2 { pulse_amt } else { 0.0 };
 
     let sidebar_toggle_pill = || -> View {
-        let sb_btn: View = compact_button(30.0, 30.0, true, callbacks.on_sidebar.clone())
+        let sb_btn: View = compact_button(38.0, 32.0, true, callbacks.on_sidebar.clone())
             .resource_overrides(zero_padding_fg_overrides(glyph_fg))
             .content(
                 PathIcon::new()
@@ -327,7 +328,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         } else {
             Color::argb(0x28, 0xFF, 0xFF, 0xFF)
         };
-        let group_btn: View = compact_button(30.0, 30.0, true, callbacks.on_create_group)
+        let group_btn: View = compact_button(38.0, 32.0, true, callbacks.on_create_group)
             .resource_overrides(zero_padding_fg_overrides(glyph_fg))
             .content(
                 PathIcon::new()
@@ -400,10 +401,10 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             model.always_show_website_titles,
             light,
         );
-        Grid::new()
-            .columns([GridLength::Auto, GridLength::Star(1.0)])
+        Border::new()
             .grid_column(1)
-            .children((strip, drag_spacer(1)))
+            .vertical_alignment(VerticalAlignment::Center)
+            .content(strip)
             .into()
     } else {
         let pill_wrap = Border::new()
@@ -641,7 +642,9 @@ fn build_address_pill(
     on_suggest_down: Callback<()>,
 ) -> View {
     let _ = (on_suggest_up, on_suggest_down);
-    let placeholder = if model.is_private {
+    let placeholder = if model.address_editing {
+        ""
+    } else if model.is_private {
         "Private Browsing — Search or enter website"
     } else {
         "Search or enter website name"
@@ -658,7 +661,7 @@ fn build_address_pill(
     if model.has_active_url {
         leading_items.push((
             Key::from("add-bookmark"),
-            compact_button(24.0, 24.0, true, on_add_bookmark)
+            compact_button(36.0, 28.0, true, on_add_bookmark)
                 .resource_overrides(zero_padding_fg_overrides(capsule_fg))
                 .content(
                     PathIcon::new()
@@ -671,10 +674,10 @@ fn build_address_pill(
                 .into(),
         ));
     } else {
-        // Reserve fixed 24px space on the left so Lock/URL never jump horizontally.
+        // Reserve fixed 36px space on the left so Lock/URL never jump horizontally.
         leading_items.push((
             Key::from("add-bookmark-spacer"),
-            Border::new().width(24.0).height(24.0).into(),
+            Border::new().width(36.0).height(28.0).into(),
         ));
     }
     if !unfocused_domain {
@@ -864,14 +867,13 @@ fn build_compact_strip(
     always_show_titles: bool,
     light: bool,
 ) -> View {
-    let mut children: Vec<(Key, View)> = Vec::new();
-    let address_wrap: View = Border::new()
+    let address_wrap = Border::new()
         .width(COMPACT_ADDRESS_PILL_W)
         .margin(Thickness::new(2.0, 4.0, 2.0, 4.0))
         .vertical_alignment(VerticalAlignment::Center)
-        .content(address_pill)
-        .into();
-    children.push((Key::from("compact-address-capsule"), address_wrap));
+        .grid_column(0)
+        .content(address_pill);
+    let mut children: Vec<(Key, View)> = Vec::new();
 
     let _ = show_color;
     for tab in tabs {
@@ -968,16 +970,31 @@ fn build_compact_strip(
         children.push((Key::from(format!("tab-{}", tab.id)), pill.into()));
     }
 
-    let add_btn = path_button(ICON_PLUS, COMPACT_ADD_BTN_W, 28.0, true, on_new_tab);
-    children.push((Key::from("compact-add"), add_btn));
+    let tabs_scroll = ScrollViewer::new()
+        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Hidden)
+        .vertical_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(1)
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(4.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .keyed_children(children),
+        );
 
-    StackPanel::new()
-        .orientation(Orientation::Horizontal)
-        .spacing(4.0)
+    let add_btn_view = path_button(ICON_PLUS, COMPACT_ADD_BTN_W, 28.0, true, on_new_tab);
+    let add_btn = Border::new()
+        .vertical_alignment(VerticalAlignment::Center)
+        .grid_column(2)
+        .content(add_btn_view);
+
+    Grid::new()
+        .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
+        .column_spacing(4.0)
         .margin(Thickness::new(6.0, 0.0, 6.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(0)
-        .keyed_children(children)
+        .children((address_wrap, tabs_scroll, add_btn))
         .into()
 }
 

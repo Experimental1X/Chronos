@@ -377,7 +377,11 @@ pub fn build(model: SidebarModel) -> View {
         Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     };
 
-    let inner_content = Border::new().opacity(anim).content(sidebar_layout);
+    let slide_x = -32.0 * (1.0 - anim);
+    let inner_content = Border::new()
+        .opacity(anim)
+        .margin(Thickness::new(slide_x, 0.0, 0.0, 0.0))
+        .content(sidebar_layout);
 
     Border::new()
         .width(SIDEBAR_WIDTH_DIPS)

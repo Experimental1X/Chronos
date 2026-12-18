@@ -220,6 +220,14 @@ impl CefController {
         self.inner.execute_script(tab_id, PIP_TOGGLE_JS);
     }
 
+    /// Updates the Start Page's live `.privacy-count` counter without reloading the document.
+    pub fn sync_start_page_privacy_count(&self, tab_id: TabId, total_blocked: u64) {
+        let script = format!(
+            "(() => {{ const el = document.querySelector('.privacy-count'); if (el) el.textContent = '{total_blocked} trackers prevented'; }})()"
+        );
+        self.inner.execute_script(tab_id, &script);
+    }
+
     /// Autofills username and password fields in `tab_id` using safe string literals.
     pub fn autofill_credentials(&self, tab_id: TabId, username: &str, password: &str) {
         let user_lit = js_string_literal(username);
@@ -1453,7 +1461,11 @@ mod imp {
                 let res_type = req.resource_type();
 
                 if res_type == ResourceType::MAIN_FRAME {
-                    if let Some(encoded) = url.strip_prefix("chronos-action://delete-bookmark?url=")
+                    if let Some(encoded) = url
+                        .strip_prefix("chronos-action://delete-bookmark?url=")
+                        .or_else(|| {
+                            url.strip_prefix("https://chronos-action.local/delete-bookmark?url=")
+                        })
                     {
                         self.shared.emit(
                             self.window_id,
@@ -1463,7 +1475,12 @@ mod imp {
                         );
                         return ReturnValue::CANCEL;
                     }
-                    if let Some(encoded) = url.strip_prefix("chronos-action://open-new-tab?url=") {
+                    if let Some(encoded) = url
+                        .strip_prefix("chronos-action://open-new-tab?url=")
+                        .or_else(|| {
+                            url.strip_prefix("https://chronos-action.local/open-new-tab?url=")
+                        })
+                    {
                         self.shared.emit(
                             self.window_id,
                             EngineEvent::OpenTabRequested {
@@ -1472,7 +1489,9 @@ mod imp {
                         );
                         return ReturnValue::CANCEL;
                     }
-                    if url.starts_with("chronos-action://open-start-edit") {
+                    if url.starts_with("chronos-action://open-start-edit")
+                        || url.starts_with("https://chronos-action.local/open-start-edit")
+                    {
                         self.shared
                             .emit(self.window_id, EngineEvent::OpenStartPageEdit);
                         return ReturnValue::CANCEL;
