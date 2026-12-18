@@ -31,7 +31,7 @@ const TEMPLATE: &str = include_str!("xaml/TopBar.xaml");
 /// Button dimensions sized so 16x16 vector `PathIcon` paths render with zero
 /// clipping under WinUI 3's default `ButtonPadding` (11, 5, 11, 6).
 const TOOLBAR_BTN_W: f64 = 40.0;
-const TOOLBAR_BTN_H: f64 = 34.0;
+const TOOLBAR_BTN_H: f64 = 32.0;
 const COMPACT_ADDRESS_PILL_W: f64 = 320.0;
 const COMPACT_TAB_PILL_W: f64 = 148.0;
 const COMPACT_ADD_BTN_W: f64 = 38.0;
@@ -49,6 +49,8 @@ const ICON_FORWARD: &str = "M 5.7,2.9 L 10.8,8 L 5.7,13.1 L 6.7,14.1 L 12.8,8 L 
 const ICON_SHIELD: &str = "M 8,1.5 L 13.5,3.7 V 7.9 C 13.5,11.3 11.1,13.7 8,14.7 C 4.9,13.7 2.5,11.3 2.5,7.9 V 3.7 Z M 8,3.0 V 13.2 C 10.4,12.3 12.1,10.4 12.1,7.9 V 4.6 Z";
 // `lock`: thin-stroke rounded padlock for HTTPS status.
 const ICON_LOCK: &str = "M 5.2,6.8 V 5.2 A 2.8,2.8 0 0 1 10.8,5.2 V 6.8 H 12 A 1.3,1.3 0 0 1 13.3,8.1 V 12.7 A 1.3,1.3 0 0 1 12,14 H 4 A 1.3,1.3 0 0 1 2.7,12.7 V 8.1 A 1.3,1.3 0 0 1 4,6.8 Z M 6.5,5.2 V 6.8 H 9.5 V 5.2 A 1.5,1.5 0 0 0 6.5,5.2 Z M 4,8.1 V 12.7 H 12 V 8.1 Z";
+// `magnifyingglass`: thin-stroke search icon for Start Page URL capsule.
+const ICON_SEARCH: &str = "M 6.8,2.0 A 4.8,4.8 0 1 0 10.1,10.2 L 13.4,13.5 L 14.4,12.5 L 11.1,9.2 A 4.8,4.8 0 0 0 6.8,2.0 Z M 6.8,3.3 A 3.5,3.5 0 1 1 3.3,6.8 A 3.5,3.5 0 0 1 6.8,3.3 Z";
 // `textformat.size` (aA): crisp Safari Page Menu vector glyph (small A + large A).
 const ICON_PAGE_MENU: &str = "M 3.8,6.4 L 6.5,12.8 H 5.2 L 4.65,11.3 H 2.95 L 2.4,12.8 H 1.1 Z M 3.8,8.1 L 3.25,10.2 H 4.35 Z M 11.1,3.0 L 14.9,12.8 H 13.45 L 12.55,10.4 H 9.65 L 8.75,12.8 H 7.3 Z M 11.1,5.0 L 10.05,9.1 H 12.15 Z";
 // `arrow.clockwise`: clean thin circular arrow.
@@ -256,11 +258,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
                     .vertical_alignment(VerticalAlignment::Center),
             )
             .into();
-        floating_glass_pill(
-            wrap_active_tint(sb_btn, model.sidebar_visible),
-            light,
-            model.sidebar_visible,
-        )
+        floating_glass_pill_frosted(sb_btn, light, model.sidebar_visible)
     };
 
     let nav_pill = floating_glass_pill(
@@ -654,30 +652,36 @@ fn build_address_pill(
         Color::rgb(0xE5, 0xE5, 0xEA)
     };
     let unfocused_domain = !model.show_full_url && !model.address_editing && model.has_active_url;
+    let unfocused_start = !model.address_editing && !model.has_active_url;
     let mut leading_items: Vec<(Key, View)> = Vec::new();
     if model.has_active_url {
         leading_items.push((
             Key::from("add-bookmark"),
-            compact_button(36.0, 28.0, true, on_add_bookmark)
-                .resource_overrides(zero_padding_fg_overrides(capsule_fg))
+            Border::new()
+                .margin(Thickness::new(4.0, 0.0, 0.0, 0.0))
+                .vertical_alignment(VerticalAlignment::Center)
                 .content(
-                    PathIcon::new()
-                        .data(ICON_PLUS)
-                        .width(12.0)
-                        .height(12.0)
-                        .horizontal_alignment(HorizontalAlignment::Center)
-                        .vertical_alignment(VerticalAlignment::Center),
+                    compact_button(24.0, 24.0, true, on_add_bookmark)
+                        .resource_overrides(zero_padding_fg_overrides(capsule_fg))
+                        .content(
+                            PathIcon::new()
+                                .data(ICON_PLUS)
+                                .width(13.0)
+                                .height(13.0)
+                                .horizontal_alignment(HorizontalAlignment::Center)
+                                .vertical_alignment(VerticalAlignment::Center),
+                        ),
                 )
                 .into(),
         ));
     } else {
-        // Reserve fixed 36px space on the left so Lock/URL never jump horizontally.
+        // Reserve fixed 28px space on the left so centered Start Page prompt balances trailing icons.
         leading_items.push((
             Key::from("add-bookmark-spacer"),
-            Border::new().width(36.0).height(28.0).into(),
+            Border::new().width(28.0).height(24.0).into(),
         ));
     }
-    if !unfocused_domain {
+    if model.has_active_url && !unfocused_domain {
         leading_items.push((
             Key::from("lock"),
             Border::new()
@@ -717,7 +721,45 @@ fn build_address_pill(
     } else {
         Color::rgb(0xF5, 0xF5, 0xF7)
     };
-    let address_center: View = if unfocused_domain {
+    let muted_fg = if light {
+        Color::rgb(0x6E, 0x6E, 0x73)
+    } else {
+        Color::rgb(0x98, 0x98, 0x9F)
+    };
+    let address_center: View = if unfocused_start {
+        let start_prompt = StackPanel::new()
+            .orientation(Orientation::Horizontal)
+            .spacing(6.0)
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                PathIcon::new()
+                    .data(ICON_SEARCH)
+                    .width(13.0)
+                    .height(13.0)
+                    .vertical_alignment(VerticalAlignment::Center),
+                TextBlock::new()
+                    .text(placeholder)
+                    .font_size(13.0)
+                    .foreground(Brush::from(muted_fg))
+                    .max_lines(1)
+                    .text_trimming(TextTrimming::CharacterEllipsis)
+                    .vertical_alignment(VerticalAlignment::Center),
+            ));
+        Button::new()
+            .min_width(0.0)
+            .min_height(0.0)
+            .height(28.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .horizontal_content_alignment(HorizontalAlignment::Center)
+            .vertical_alignment(VerticalAlignment::Center)
+            .style(ButtonStyle::Subtle)
+            .resource_overrides(zero_padding_overrides())
+            .on_click(on_begin_address_edit)
+            .grid_column(1)
+            .content(start_prompt)
+            .into()
+    } else if unfocused_domain {
         let centered_label = StackPanel::new()
             .orientation(Orientation::Horizontal)
             .spacing(6.0)
@@ -1138,8 +1180,8 @@ fn accent_path_button(
     active: bool,
     on_click: Callback<()>,
 ) -> View {
-    let btn_w = if active { width.min(30.0) } else { width };
-    let btn_h = if active { height.min(30.0) } else { height };
+    let btn_w = if active { width.min(26.0) } else { width };
+    let btn_h = if active { height.min(26.0) } else { height };
     let view: View = compact_button(btn_w, btn_h, enabled, on_click)
         .content(vector_icon(data))
         .into();
@@ -1184,13 +1226,13 @@ fn wrap_active_tint(child: View, active: bool) -> View {
         return child;
     }
     Border::new()
-        .height(30.0)
-        .min_width(30.0)
-        .margin(Thickness::new(2.0, 0.0, 2.0, 0.0))
-        .corner_radius(CornerRadius::uniform(15.0))
-        .background(Brush::from(Color::argb(0x3C, 0x0A, 0x84, 0xFF)))
+        .height(26.0)
+        .min_width(26.0)
+        .margin(Thickness::new(3.0, 0.0, 3.0, 0.0))
+        .corner_radius(CornerRadius::uniform(13.0))
+        .background(Brush::from(Color::argb(0x38, 0x0A, 0x84, 0xFF)))
         .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x80, 0x5A, 0xAD, 0xFF)))
+        .border_brush(Brush::from(Color::argb(0x74, 0x5A, 0xAD, 0xFF)))
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
         .content(child)
@@ -1325,6 +1367,40 @@ fn downloads_progress_button(
         .into()
 }
 
+fn floating_glass_pill_frosted(content: View, light: bool, active: bool) -> View {
+    let bg = if active {
+        if light {
+            Color::argb(0x20, 0x00, 0x00, 0x00)
+        } else {
+            Color::argb(0x3A, 0xFF, 0xFF, 0xFF)
+        }
+    } else if light {
+        Color::argb(0xF2, 0xFF, 0xFF, 0xFF)
+    } else {
+        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+    };
+    let border = if active {
+        if light {
+            Color::argb(0x38, 0x00, 0x00, 0x00)
+        } else {
+            Color::argb(0x4E, 0xFF, 0xFF, 0xFF)
+        }
+    } else if light {
+        Color::argb(0xCC, 0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+    };
+    Border::new()
+        .height(34.0)
+        .corner_radius(CornerRadius::uniform(17.0))
+        .background(Brush::from(bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(border))
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(content)
+        .into()
+}
+
 fn floating_glass_pill(content: View, light: bool, active: bool) -> View {
     let bg = if active {
         if light {
@@ -1345,8 +1421,8 @@ fn floating_glass_pill(content: View, light: bool, active: bool) -> View {
         Color::argb(0x30, 0xFF, 0xFF, 0xFF)
     };
     Border::new()
-        .height(36.0)
-        .corner_radius(CornerRadius::uniform(18.0))
+        .height(34.0)
+        .corner_radius(CornerRadius::uniform(17.0))
         .background(Brush::from(bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(border))

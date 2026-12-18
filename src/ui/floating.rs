@@ -1789,9 +1789,10 @@ impl Component for FloatingToolbarPopoverWindow {
                 }
 
                 if self.popup_shown && self.enter_anim < 1.0 {
-                    let t = (self.opened_at.elapsed().as_secs_f64() / 0.14).clamp(0.0, 1.0);
-                    self.enter_anim = crate::platform::composition::safari_hero_ease(t);
-                    if t >= 1.0 {
+                    let elapsed = self.opened_at.elapsed().as_secs_f64();
+                    self.enter_anim =
+                        crate::platform::composition::apple_spring_progress(elapsed, 0.16);
+                    if elapsed >= 0.16 {
                         self.enter_anim = 1.0;
                     }
                 }

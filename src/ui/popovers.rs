@@ -895,20 +895,27 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .grid_row(1)
         .content(grid_container);
 
-    let scale = 0.94 + 0.06 * anim;
-    let inset_x = (model.viewport_width_dips * (1.0 - scale) * 0.5).clamp(0.0, 48.0);
-    let inset_y = (model.viewport_height_dips * (1.0 - scale) * 0.5).clamp(0.0, 32.0);
-    let layout = Grid::new()
-        .rows([GridLength::Auto, GridLength::Star(1.0)])
-        .row_spacing(16.0)
+    let scale = 0.93 + 0.07 * anim;
+    let inset_x = (model.viewport_width_dips * (1.0 - scale) * 0.5).clamp(0.0, 56.0);
+    let inset_y = (model.viewport_height_dips * (1.0 - scale) * 0.5).clamp(0.0, 38.0);
+    let layout = Border::new()
+        .opacity(anim)
         .margin(Thickness::new(inset_x, inset_y, inset_x, inset_y))
-        .children((search_pill, scroll));
+        .content(
+            Grid::new()
+                .rows([GridLength::Auto, GridLength::Star(1.0)])
+                .row_spacing(16.0)
+                .children((search_pill, scroll)),
+        );
 
     let _ = (&model.hero, tab_card_count, total_cards);
+    // Keep overview backdrop opaque while animating so fading out never reveals a grey void
+    // before the target tab's CEF HWND is shown.
+    let surface_opacity = if anim > 0.005 { 1.0 } else { 0.0 };
     let overview_surface = Border::new()
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
-        .opacity(anim)
+        .opacity(surface_opacity)
         .background(Brush::from(pal.overview_bg))
         .padding(Thickness::new(28.0, 14.0, 28.0, 20.0))
         .content(layout);
@@ -2045,7 +2052,8 @@ fn wrap_popover_card_with_width(
     let _ = width;
     let pal = PopoverPalette::for_theme(is_light);
     let anim = anim_progress.clamp(0.0, 1.0);
-    let slide_y = -6.0 * (1.0 - anim);
+    let slide_y = -8.0 * (1.0 - anim);
+    let scale_inset = (1.0 - (0.96 + 0.04 * anim)) * 180.0;
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
@@ -2062,7 +2070,7 @@ fn wrap_popover_card_with_width(
 
     Border::new()
         .opacity(anim)
-        .margin(Thickness::new(0.0, slide_y, 0.0, 0.0))
+        .margin(Thickness::new(scale_inset, slide_y, scale_inset, 0.0))
         .corner_radius(CornerRadius::uniform(12.0))
         .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))

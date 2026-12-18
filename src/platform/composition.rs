@@ -283,6 +283,29 @@ mod tests {
 /// Exact Apple-style cubic-bezier `(0.22, 1.0, 0.36, 1.0)` easing curve for
 /// smooth 60fps UI transitions (`200ms-240ms`).
 /// Evaluates Safari's smooth hero/sidebar ease-out `cubic-bezier(0.22, 1.0, 0.36, 1.0)`.
+/// Apple-style underdamped spring response (`damping_ratio = 0.86`, `period = 55ms`).
+/// Returns a smooth `[0.0, 1.0]` progress value settled by `duration_secs`.
+pub fn apple_spring_progress(elapsed_secs: f64, duration_secs: f64) -> f64 {
+    let t = (elapsed_secs / duration_secs.max(0.001)).clamp(0.0, 1.0);
+    if t >= 1.0 {
+        return 1.0;
+    }
+    let zeta: f64 = 0.86;
+    let period_secs: f64 = 0.055;
+    let omega = (std::f64::consts::TAU / (period_secs * 4.0)) * duration_secs.max(0.14) / 0.22;
+    let omega_d = omega * (1.0 - zeta * zeta).sqrt();
+    let decay = (-zeta * omega * elapsed_secs.max(0.0)).exp();
+    let osc = (omega_d * elapsed_secs.max(0.0)).cos()
+        + (zeta / (1.0 - zeta * zeta).sqrt()) * (omega_d * elapsed_secs.max(0.0)).sin();
+    let raw = 1.0 - decay * osc;
+    // Normalize smoothly to hit 1.0 at t == 1.0 without jarring snap.
+    let end_decay = (-zeta * omega * duration_secs).exp();
+    let end_osc = (omega_d * duration_secs).cos()
+        + (zeta / (1.0 - zeta * zeta).sqrt()) * (omega_d * duration_secs).sin();
+    let end_val = (1.0 - end_decay * end_osc).max(0.001);
+    (raw / end_val).clamp(0.0, 1.0)
+}
+
 pub fn safari_hero_ease(t: f64) -> f64 {
     let x = t.clamp(0.0, 1.0);
     if x <= 0.0 || x >= 1.0 {

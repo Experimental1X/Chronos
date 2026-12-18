@@ -3420,11 +3420,11 @@ impl Component for ChronosNaviApp {
                 let target_sidebar = if self.sidebar_visible { 1.0 } else { 0.0 };
                 let prev_sidebar = self.sidebar_anim;
                 if let Some(started) = self.sidebar_anim_started {
-                    let t = (started.elapsed().as_secs_f64() / 0.20).clamp(0.0, 1.0);
-                    let eased = safari_hero_ease(t);
+                    let elapsed = started.elapsed().as_secs_f64();
+                    let eased = platform::composition::apple_spring_progress(elapsed, 0.20);
                     self.sidebar_anim =
                         self.sidebar_anim_from + (target_sidebar - self.sidebar_anim_from) * eased;
-                    if t >= 1.0 {
+                    if elapsed >= 0.20 {
                         self.sidebar_anim = target_sidebar;
                         self.sidebar_anim_from = target_sidebar;
                         self.sidebar_anim_started = None;
@@ -3477,9 +3477,11 @@ impl Component for ChronosNaviApp {
                         ..
                     }) => {
                         let elapsed = started.elapsed();
-                        let t = (elapsed.as_secs_f64() / 0.22).clamp(0.0, 1.0);
-                        self.popover_anim = safari_hero_ease(t).clamp(0.0, 1.0);
-                        if t >= 1.0 || elapsed >= Duration::from_millis(260) {
+                        self.popover_anim = platform::composition::apple_spring_progress(
+                            elapsed.as_secs_f64(),
+                            0.22,
+                        );
+                        if elapsed >= Duration::from_millis(220) {
                             self.popover_anim = 1.0;
                             self.overview_phase = None;
                             if cleanup_snapshot && let Some(old) = snapshot_path {
@@ -3495,9 +3497,12 @@ impl Component for ChronosNaviApp {
                         ..
                     }) => {
                         let elapsed = started.elapsed();
-                        let t = (elapsed.as_secs_f64() / 0.16).clamp(0.0, 1.0);
-                        self.popover_anim = (1.0 - safari_hero_ease(t)).clamp(0.0, 1.0);
-                        if t >= 1.0 || elapsed >= Duration::from_millis(200) {
+                        let prog = platform::composition::apple_spring_progress(
+                            elapsed.as_secs_f64(),
+                            0.16,
+                        );
+                        self.popover_anim = (1.0 - prog).clamp(0.0, 1.0);
+                        if elapsed >= Duration::from_millis(160) {
                             if let Some(tid) = target_tab {
                                 self.tabs.switch_to(tid);
                                 self.address_editing = false;

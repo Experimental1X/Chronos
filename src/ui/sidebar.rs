@@ -82,10 +82,13 @@ pub struct SidebarModel {
 /// Renders the 240 DIP Golden Gate edge-to-edge sidebar spanning the full
 /// left window height (`grid_row(0).grid_row_span(3).grid_column(0)`).
 pub fn build(model: SidebarModel) -> View {
-    let anim = model.anim_progress.clamp(0.0, 1.0);
-    if !model.visible && anim <= 0.01 {
-        return View::empty();
-    }
+    // Keep the sidebar XAML tree mounted persistently (slid off-screen at opacity 0 when closed)
+    // so opening/closing never flashes a blank shell mid-slide.
+    let anim = if model.visible || model.anim_progress > 0.005 {
+        model.anim_progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
 
     let _ = (model.on_toggle_sidebar, model.on_create_group);
     let light = model.is_light && !model.is_private;
