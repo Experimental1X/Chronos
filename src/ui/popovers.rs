@@ -2052,8 +2052,7 @@ fn wrap_popover_card_with_width(
     let _ = width;
     let pal = PopoverPalette::for_theme(is_light);
     let anim = anim_progress.clamp(0.0, 1.0);
-    let slide_y = -8.0 * (1.0 - anim);
-    let scale_inset = (1.0 - (0.96 + 0.04 * anim)) * 180.0;
+    let slide_y = -6.0 * (1.0 - anim);
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
@@ -2070,7 +2069,7 @@ fn wrap_popover_card_with_width(
 
     Border::new()
         .opacity(anim)
-        .margin(Thickness::new(scale_inset, slide_y, scale_inset, 0.0))
+        .margin(Thickness::new(0.0, slide_y, 0.0, 0.0))
         .corner_radius(CornerRadius::uniform(12.0))
         .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))

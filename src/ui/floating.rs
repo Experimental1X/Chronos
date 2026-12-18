@@ -1767,7 +1767,7 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.enter_anim = 0.0;
                     } else if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
-                        if self.paint_wait_ticks >= 2 {
+                        if self.paint_wait_ticks >= 3 {
                             self.enter_anim = 0.05;
                             host::show_floating_popup_window(win, false);
                             self.popup_shown = true;
@@ -1791,8 +1791,8 @@ impl Component for FloatingToolbarPopoverWindow {
                 if self.popup_shown && self.enter_anim < 1.0 {
                     let elapsed = self.opened_at.elapsed().as_secs_f64();
                     self.enter_anim =
-                        crate::platform::composition::apple_spring_progress(elapsed, 0.16);
-                    if elapsed >= 0.16 {
+                        crate::platform::composition::apple_spring_progress(elapsed, 0.15);
+                    if elapsed >= 0.15 {
                         self.enter_anim = 1.0;
                     }
                 }

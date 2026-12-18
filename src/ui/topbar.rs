@@ -30,7 +30,6 @@ const TEMPLATE: &str = include_str!("xaml/TopBar.xaml");
 
 /// Button dimensions sized so 16x16 vector `PathIcon` paths render with zero
 /// clipping under WinUI 3's default `ButtonPadding` (11, 5, 11, 6).
-const TOOLBAR_BTN_W: f64 = 40.0;
 const TOOLBAR_BTN_H: f64 = 32.0;
 const COMPACT_ADDRESS_PILL_W: f64 = 320.0;
 const COMPACT_TAB_PILL_W: f64 = 148.0;
@@ -176,22 +175,22 @@ pub fn compute_drag_layout(
 ) -> TopBarDragLayout {
     let sidebar_width = if sidebar_open { 240.0 } else { 0.0 };
     let brand_width = 0.0;
-    // Margins (10+4) + nav pill (34+1+34+2).
-    let mut left_controls_width = sidebar_width + 14.0 + 71.0;
+    // Margins (10+4) + nav pill (2 border + 4 padding + 30 + 1 + 30 = 67).
+    let mut left_controls_width = sidebar_width + 14.0 + 67.0;
     if !sidebar_open && toolbar.is_visible(ToolbarItemId::Sidebar) {
-        left_controls_width += 46.0; // sidebar pill (38+2) + spacing (6)
+        left_controls_width += 40.0; // 34x34 circle pill + 6 spacing
     }
     if toolbar.is_visible(ToolbarItemId::PrivacyShield) {
-        left_controls_width += 46.0; // privacy shield pill (38+2) + spacing (6)
+        left_controls_width += 40.0; // 34x34 circle pill + 6 spacing
     }
 
-    // Exact summed DIP width of right_controls: margins (4+6) + spacing (2) between items.
+    // Exact summed DIP width of right_controls: margins (4+6) + spacing (4) between items.
     let mut right_controls_width = 10.0;
     if downloads_visible {
-        right_controls_width += 42.0;
+        right_controls_width += 38.0;
     }
     if toolbar.is_visible(ToolbarItemId::SplitView) {
-        right_controls_width += 44.0;
+        right_controls_width += 38.0;
     }
     if toolbar.is_visible(ToolbarItemId::ReaderMode) {
         right_controls_width += 38.0;
@@ -202,17 +201,17 @@ pub fn compute_drag_layout(
     if toolbar.is_visible(ToolbarItemId::PasswordVault) {
         right_controls_width += 38.0;
     }
-    let mut grouped_w = 34.0 + 2.0; // always-present New Tab (+) + pill border
+    let mut grouped_w = 30.0 + 6.0; // always-present New Tab (30) + pill border/padding (6)
     if toolbar.is_visible(ToolbarItemId::Share) {
-        grouped_w += 35.0; // Share (34) + divider (1)
+        grouped_w += 31.0; // Share (30) + divider (1)
     }
     if toolbar.is_visible(ToolbarItemId::TabOverview) {
-        grouped_w += 35.0; // divider (1) + Tab Overview (34)
+        grouped_w += 31.0; // divider (1) + Tab Overview (30)
     }
-    right_controls_width += grouped_w + 2.0;
-    right_controls_width += 38.0; // More / Browser Menu pill (34+2) + spacing (2)
-    right_controls_width += 11.0; // vertical divider (1 + 8 margin + 2 spacing)
-    right_controls_width += 124.0; // 3 caption buttons (3*40 + 2*2)
+    right_controls_width += grouped_w + 4.0;
+    right_controls_width += 38.0; // More / Browser Menu 34x34 circle + spacing (4)
+    right_controls_width += 13.0; // vertical divider (1 + 8 margin + 4 spacing)
+    right_controls_width += 128.0; // 3 caption buttons (3*40 + 2*4)
 
     let inactive_tabs = total_tabs.saturating_sub(1);
     let compact_content_width = 6.0
@@ -247,47 +246,35 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let fwd_pulse = if pulse_kind == 2 { pulse_amt } else { 0.0 };
 
     let sidebar_toggle_pill = || -> View {
-        let sb_btn: View = compact_button(38.0, 32.0, true, callbacks.on_sidebar.clone())
-            .resource_overrides(zero_padding_fg_overrides(glyph_fg))
-            .content(
-                PathIcon::new()
-                    .data(ICON_SIDEBAR)
-                    .width(15.0)
-                    .height(15.0)
-                    .horizontal_alignment(HorizontalAlignment::Center)
-                    .vertical_alignment(VerticalAlignment::Center),
-            )
-            .into();
-        floating_glass_pill_frosted(sb_btn, light, model.sidebar_visible)
+        let on_sb = callbacks.on_sidebar.clone();
+        let sb_btn = square_icon_button(ICON_SIDEBAR, glyph_fg, true, on_sb);
+        floating_glass_circle_frosted(sb_btn, light, model.sidebar_visible)
     };
 
-    let nav_pill = floating_glass_pill(
+    let nav_pill = floating_glass_grouped_pill(
         StackPanel::new()
             .orientation(Orientation::Horizontal)
             .spacing(0.0)
             .vertical_alignment(VerticalAlignment::Center)
             .children((
-                pulsed_path_button(
+                grouped_segment_button(
                     ICON_BACK,
-                    34.0,
-                    TOOLBAR_BTN_H,
                     model.can_go_back,
+                    false,
                     back_pulse,
                     callbacks.on_back,
                 ),
                 pill_divider(light),
-                pulsed_path_button(
+                grouped_segment_button(
                     ICON_FORWARD,
-                    34.0,
-                    TOOLBAR_BTN_H,
                     model.can_go_forward,
+                    false,
                     fwd_pulse,
                     callbacks.on_forward,
                 ),
             ))
             .into(),
         light,
-        false,
     );
 
     let mut content_left_items: Vec<View> = Vec::new();
@@ -296,16 +283,17 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     content_left_items.push(nav_pill);
     if model.toolbar.is_visible(ToolbarItemId::PrivacyShield) {
-        content_left_items.push(floating_glass_pill(
-            privacy_shield_button(
-                model.blocked_site_count,
-                model.active_popover == PopoverKind::PrivacyReport,
-                light,
-                callbacks.on_privacy_shield,
-            ),
+        let shield_active = model.active_popover == PopoverKind::PrivacyReport;
+        let shield_btn = privacy_shield_button(
+            model.blocked_site_count,
             light,
-            model.active_popover == PopoverKind::PrivacyReport,
-        ));
+            callbacks.on_privacy_shield,
+        );
+        if model.blocked_site_count > 0 {
+            content_left_items.push(floating_glass_pill(shield_btn, light, shield_active));
+        } else {
+            content_left_items.push(floating_glass_circle(shield_btn, light, shield_active));
+        }
     }
 
     let keyed_content_left: Vec<(Key, View)> = content_left_items
@@ -326,18 +314,13 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         } else {
             Color::argb(0x28, 0xFF, 0xFF, 0xFF)
         };
-        let group_btn: View = compact_button(38.0, 32.0, true, callbacks.on_create_group)
-            .resource_overrides(zero_padding_fg_overrides(glyph_fg))
-            .content(
-                PathIcon::new()
-                    .data(ICON_TAB_GROUP)
-                    .width(15.0)
-                    .height(15.0)
-                    .horizontal_alignment(HorizontalAlignment::Center)
-                    .vertical_alignment(VerticalAlignment::Center),
-            )
-            .into();
-        let new_group_pill = floating_glass_pill(group_btn, light, false);
+        let group_btn = square_icon_button(
+            ICON_TAB_GROUP,
+            glyph_fg,
+            true,
+            callbacks.on_create_group,
+        );
+        let new_group_pill = floating_glass_circle_frosted(group_btn, light, false);
         let mut header_right_btns: Vec<(Key, View)> =
             vec![(Key::from("sb-new-group"), new_group_pill)];
         if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
@@ -432,58 +415,30 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::SplitView) {
-        right_items.push(floating_glass_pill(
-            accent_path_button(
-                ICON_SPLIT_VIEW,
-                40.0,
-                TOOLBAR_BTN_H,
-                true,
-                model.split_active,
-                callbacks.on_split_view,
-            ),
+        right_items.push(floating_glass_circle(
+            square_icon_button(ICON_SPLIT_VIEW, glyph_fg, true, callbacks.on_split_view),
             light,
             model.split_active,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::ReaderMode) {
-        right_items.push(floating_glass_pill(
-            accent_path_button(
-                ICON_READER,
-                34.0,
-                TOOLBAR_BTN_H,
-                true,
-                model.reader_active,
-                callbacks.on_reader_mode,
-            ),
+        right_items.push(floating_glass_circle(
+            square_icon_button(ICON_READER, glyph_fg, true, callbacks.on_reader_mode),
             light,
             model.reader_active,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::Pip) {
-        right_items.push(floating_glass_pill(
-            accent_path_button(
-                ICON_PIP,
-                34.0,
-                TOOLBAR_BTN_H,
-                true,
-                model.pip_active,
-                callbacks.on_pip,
-            ),
+        right_items.push(floating_glass_circle(
+            square_icon_button(ICON_PIP, glyph_fg, true, callbacks.on_pip),
             light,
             model.pip_active,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::PasswordVault) {
         let vault_on = model.vault_unlocked || model.active_popover == PopoverKind::VaultQuick;
-        right_items.push(floating_glass_pill(
-            accent_path_button(
-                ICON_KEY,
-                34.0,
-                TOOLBAR_BTN_H,
-                true,
-                vault_on,
-                callbacks.on_vault,
-            ),
+        right_items.push(floating_glass_circle(
+            square_icon_button(ICON_KEY, glyph_fg, true, callbacks.on_vault),
             light,
             vault_on,
         ));
@@ -494,12 +449,11 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     if model.toolbar.is_visible(ToolbarItemId::Share) {
         grouped_right.push((
             Key::from("grp-share"),
-            accent_path_button(
+            grouped_segment_button(
                 ICON_SHARE,
-                34.0,
-                TOOLBAR_BTN_H,
                 true,
                 model.active_popover == PopoverKind::ShareHandoff,
+                0.0,
                 callbacks.on_share,
             ),
         ));
@@ -507,23 +461,22 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     grouped_right.push((
         Key::from("grp-new-tab"),
-        path_button(ICON_PLUS, 34.0, TOOLBAR_BTN_H, true, callbacks.on_new_tab),
+        grouped_segment_button(ICON_PLUS, true, false, 0.0, callbacks.on_new_tab),
     ));
     if model.toolbar.is_visible(ToolbarItemId::TabOverview) {
         grouped_right.push((Key::from("grp-div-2"), pill_divider(light)));
         grouped_right.push((
             Key::from("grp-overview"),
-            accent_path_button(
+            grouped_segment_button(
                 ICON_TAB_OVERVIEW,
-                34.0,
-                TOOLBAR_BTN_H,
                 true,
                 model.active_popover == PopoverKind::TabOverview,
+                0.0,
                 callbacks.on_tab_overview,
             ),
         ));
     }
-    right_items.push(floating_glass_pill(
+    right_items.push(floating_glass_grouped_pill(
         StackPanel::new()
             .orientation(Orientation::Horizontal)
             .spacing(0.0)
@@ -531,18 +484,10 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             .keyed_children(grouped_right)
             .into(),
         light,
-        false,
     ));
 
-    right_items.push(floating_glass_pill(
-        accent_path_button(
-            ICON_MORE,
-            34.0,
-            TOOLBAR_BTN_H,
-            true,
-            model.active_popover == PopoverKind::ActionsAndCustomize,
-            callbacks.on_menu,
-        ),
+    right_items.push(floating_glass_circle(
+        square_icon_button(ICON_MORE, glyph_fg, true, callbacks.on_menu),
         light,
         model.active_popover == PopoverKind::ActionsAndCustomize,
     ));
@@ -583,7 +528,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .collect();
     let right_controls = StackPanel::new()
         .orientation(Orientation::Horizontal)
-        .spacing(2.0)
+        .spacing(4.0)
         .margin(Thickness::new(4.0, 0.0, 6.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .grid_column(2)
@@ -1056,14 +1001,14 @@ fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
     }
 }
 
-fn privacy_shield_button(blocked: u64, active: bool, light: bool, on_click: Callback<()>) -> View {
+fn privacy_shield_button(blocked: u64, light: bool, on_click: Callback<()>) -> View {
     let fg = if light {
         Color::rgb(0x1D, 0x1D, 0x1F)
     } else {
         Color::rgb(0xF5, 0xF5, 0xF7)
     };
-    let inner: View = if blocked > 0 {
-        StackPanel::new()
+    if blocked > 0 {
+        let inner: View = StackPanel::new()
             .orientation(Orientation::Horizontal)
             .spacing(4.0)
             .vertical_alignment(VerticalAlignment::Center)
@@ -1076,16 +1021,17 @@ fn privacy_shield_button(blocked: u64, active: bool, light: bool, on_click: Call
                     .foreground(Brush::from(fg))
                     .vertical_alignment(VerticalAlignment::Center),
             ))
+            .into();
+        compact_button(58.0, 32.0, true, on_click)
+            .min_width(58.0)
+            .max_width(58.0)
+            .min_height(32.0)
+            .max_height(32.0)
+            .content(inner)
             .into()
     } else {
-        vector_icon(ICON_SHIELD).into()
-    };
-
-    let width = if blocked > 0 { 60.0 } else { 38.0 };
-    let btn: View = compact_button(width, 28.0, true, on_click)
-        .content(inner)
-        .into();
-    wrap_active_tint(btn, active)
+        square_icon_button(ICON_SHIELD, fg, true, on_click)
+    }
 }
 
 fn drag_spacer(col: i32) -> View {
@@ -1148,6 +1094,80 @@ fn path_button(data: &str, width: f64, height: f64, enabled: bool, on_click: Cal
         .into()
 }
 
+fn square_icon_button(data: &str, fg: Color, enabled: bool, on_click: Callback<()>) -> View {
+    let btn = Button::new()
+        .min_width(32.0)
+        .min_height(32.0)
+        .max_width(32.0)
+        .max_height(32.0)
+        .width(32.0)
+        .height(32.0)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_fg_overrides(fg))
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
+        .is_enabled(enabled)
+        .on_click(on_click)
+        .content(
+            PathIcon::new()
+                .data(data)
+                .width(15.0)
+                .height(15.0)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .vertical_alignment(VerticalAlignment::Center),
+        );
+    Border::new()
+        .width(32.0)
+        .height(32.0)
+        .corner_radius(CornerRadius::uniform(16.0))
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(btn)
+        .into()
+}
+
+fn grouped_segment_button(
+    data: &str,
+    enabled: bool,
+    active: bool,
+    pulse: f64,
+    on_click: Callback<()>,
+) -> View {
+    let p = pulse.clamp(0.0, 1.0);
+    let btn = Button::new()
+        .min_width(30.0)
+        .min_height(28.0)
+        .max_width(30.0)
+        .max_height(28.0)
+        .width(30.0)
+        .height(28.0)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_overrides())
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
+        .is_enabled(enabled)
+        .on_click(on_click)
+        .content(vector_icon(data));
+    let mut wrap = Border::new()
+        .width(30.0)
+        .height(28.0)
+        .corner_radius(CornerRadius::uniform(14.0))
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+        .opacity(1.0 - p * 0.22);
+    if active {
+        wrap = wrap
+            .background(Brush::from(Color::argb(0x38, 0x0A, 0x84, 0xFF)))
+            .border_thickness(Thickness::uniform(1.0))
+            .border_brush(Brush::from(Color::argb(0x74, 0x5A, 0xAD, 0xFF)));
+    }
+    wrap.content(btn).into()
+}
+
 fn pulsed_path_button(
     data: &str,
     width: f64,
@@ -1163,29 +1183,11 @@ fn pulsed_path_button(
     if p <= 0.01 {
         return btn;
     }
-    let press_y = (p * 1.6).min(2.0);
     Border::new()
         .opacity(1.0 - p * 0.22)
-        .margin(Thickness::new(0.0, press_y, 0.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
         .content(btn)
         .into()
-}
-
-fn accent_path_button(
-    data: &str,
-    width: f64,
-    height: f64,
-    enabled: bool,
-    active: bool,
-    on_click: Callback<()>,
-) -> View {
-    let btn_w = if active { width.min(26.0) } else { width };
-    let btn_h = if active { height.min(26.0) } else { height };
-    let view: View = compact_button(btn_w, btn_h, enabled, on_click)
-        .content(vector_icon(data))
-        .into();
-    wrap_active_tint(view, active)
 }
 
 fn close_caption_overrides() -> ResourceOverrides {
@@ -1221,15 +1223,15 @@ fn caption_path_button(data: &str, is_close: bool, on_click: Callback<()>) -> Vi
         .into()
 }
 
+#[allow(dead_code)]
 fn wrap_active_tint(child: View, active: bool) -> View {
     if !active {
         return child;
     }
     Border::new()
-        .height(26.0)
-        .min_width(26.0)
-        .margin(Thickness::new(3.0, 0.0, 3.0, 0.0))
-        .corner_radius(CornerRadius::uniform(13.0))
+        .height(28.0)
+        .min_width(28.0)
+        .corner_radius(CornerRadius::uniform(14.0))
         .background(Brush::from(Color::argb(0x38, 0x0A, 0x84, 0xFF)))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(Color::argb(0x74, 0x5A, 0xAD, 0xFF)))
@@ -1355,19 +1357,19 @@ fn downloads_progress_button(
     };
 
     Border::new()
-        .width(TOOLBAR_BTN_W)
-        .height(TOOLBAR_BTN_H)
-        .corner_radius(CornerRadius::uniform(15.0))
+        .width(34.0)
+        .height(34.0)
+        .corner_radius(CornerRadius::uniform(17.0))
         .background(Brush::from(bg))
         .border_thickness(Thickness::uniform(ring_thickness))
         .border_brush(Brush::from(ring_color))
         .margin(Thickness::new(0.0, 0.0, 0.0, bounce_pad))
         .vertical_alignment(VerticalAlignment::Center)
-        .content(compact_button(TOOLBAR_BTN_W, TOOLBAR_BTN_H, true, on_click).content(inner))
+        .content(compact_button(32.0, 32.0, true, on_click).content(inner))
         .into()
 }
 
-fn floating_glass_pill_frosted(content: View, light: bool, active: bool) -> View {
+fn floating_glass_circle_frosted(content: View, light: bool, active: bool) -> View {
     let bg = if active {
         if light {
             Color::argb(0x20, 0x00, 0x00, 0x00)
@@ -1391,8 +1393,65 @@ fn floating_glass_pill_frosted(content: View, light: bool, active: bool) -> View
         Color::argb(0x30, 0xFF, 0xFF, 0xFF)
     };
     Border::new()
+        .width(34.0)
         .height(34.0)
         .corner_radius(CornerRadius::uniform(17.0))
+        .background(Brush::from(bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(border))
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(content)
+        .into()
+}
+
+fn floating_glass_circle(content: View, light: bool, active: bool) -> View {
+    let bg = if active {
+        if light {
+            Color::argb(0x24, 0x00, 0x7A, 0xFF)
+        } else {
+            Color::argb(0x36, 0x0A, 0x84, 0xFF)
+        }
+    } else if light {
+        Color::argb(0xF2, 0xFF, 0xFF, 0xFF)
+    } else {
+        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+    };
+    let border = if active {
+        Color::argb(0x88, 0x00, 0x7A, 0xFF)
+    } else if light {
+        Color::argb(0xCC, 0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+    };
+    Border::new()
+        .width(34.0)
+        .height(34.0)
+        .corner_radius(CornerRadius::uniform(17.0))
+        .background(Brush::from(bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(border))
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(content)
+        .into()
+}
+
+fn floating_glass_grouped_pill(content: View, light: bool) -> View {
+    let bg = if light {
+        Color::argb(0xF2, 0xFF, 0xFF, 0xFF)
+    } else {
+        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+    };
+    let border = if light {
+        Color::argb(0xCC, 0xD2, 0xD2, 0xD7)
+    } else {
+        Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+    };
+    Border::new()
+        .height(34.0)
+        .corner_radius(CornerRadius::uniform(17.0))
+        .padding(Thickness::new(2.0, 0.0, 2.0, 0.0))
         .background(Brush::from(bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(border))

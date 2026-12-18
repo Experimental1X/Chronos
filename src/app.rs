@@ -3421,10 +3421,12 @@ impl Component for ChronosNaviApp {
                 let prev_sidebar = self.sidebar_anim;
                 if let Some(started) = self.sidebar_anim_started {
                     let elapsed = started.elapsed().as_secs_f64();
-                    let eased = platform::composition::apple_spring_progress(elapsed, 0.20);
+                    let eased = platform::composition::apple_spring_progress_params(
+                        elapsed, 0.22, 0.88, 0.050,
+                    );
                     self.sidebar_anim =
                         self.sidebar_anim_from + (target_sidebar - self.sidebar_anim_from) * eased;
-                    if elapsed >= 0.20 {
+                    if elapsed >= 0.22 {
                         self.sidebar_anim = target_sidebar;
                         self.sidebar_anim_from = target_sidebar;
                         self.sidebar_anim_started = None;
