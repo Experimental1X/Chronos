@@ -10,8 +10,8 @@ use windows_reactor::{
     ComponentContext, ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt,
     GridLength, HorizontalAlignment, Image, Key, LayoutControl, Orientation, PasswordBox,
     PasswordRevealMode, ResourceOverrides, ResourceValue, ScrollBarVisibility, ScrollViewer,
-    StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness,
-    VerticalAlignment, View, ViewContext, WindowBackdrop, WindowVisuals,
+    StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness, VerticalAlignment,
+    View, ViewContext, WindowBackdrop, WindowVisuals,
 };
 
 use crate::engine::process;
@@ -1824,7 +1824,9 @@ impl SettingsWindow {
             toggle_setting(
                 "User names and passwords:",
                 cfg.autofill_enabled,
-                context.message(SettingsMessage::ToggleAutoFillEnabled(!cfg.autofill_enabled)),
+                context.message(SettingsMessage::ToggleAutoFillEnabled(
+                    !cfg.autofill_enabled,
+                )),
             ),
         ])];
 
@@ -2153,9 +2155,8 @@ impl SettingsWindow {
                     toggle_setting(
                         "Windows Hello Quick Unlock:",
                         self.setup_hello_toggle,
-                        context.message(SettingsMessage::ToggleSetupHello(
-                            !self.setup_hello_toggle,
-                        )),
+                        context
+                            .message(SettingsMessage::ToggleSetupHello(!self.setup_hello_toggle)),
                     ),
                     Button::new()
                         .height(32.0)
@@ -2615,7 +2616,9 @@ impl SettingsWindow {
             toggle_setting(
                 "Block all cookies:",
                 cfg.block_all_cookies,
-                context.message(SettingsMessage::ToggleBlockAllCookies(!cfg.block_all_cookies)),
+                context.message(SettingsMessage::ToggleBlockAllCookies(
+                    !cfg.block_all_cookies,
+                )),
             ),
             Grid::new()
                 .columns([
