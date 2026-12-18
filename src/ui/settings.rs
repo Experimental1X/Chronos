@@ -3625,7 +3625,7 @@ fn zero_padding_overrides() -> ResourceOverrides {
     )
 }
 
-fn safari_pill_switch(is_on: bool, on_toggled: Callback<()>) -> View {
+fn safari_pill_switch(is_on: bool, on_toggled: windows_reactor::Callback<()>) -> View {
     let track_bg = if is_on {
         Color::rgb(0x00, 0x7A, 0xFF)
     } else {
