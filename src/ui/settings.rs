@@ -3584,19 +3584,13 @@ fn safari_blue_toggle_overrides() -> ResourceOverrides {
             "ToggleSwitchFillOnPointerOver",
             Color::rgb(0x0A, 0x84, 0xFF),
         )
-        .set(
-            "ToggleSwitchFillOnPressed",
-            Color::rgb(0x00, 0x62, 0xCC),
-        )
+        .set("ToggleSwitchFillOnPressed", Color::rgb(0x00, 0x62, 0xCC))
         .set("ToggleSwitchStrokeOn", Color::rgb(0x00, 0x7A, 0xFF))
         .set(
             "ToggleSwitchStrokeOnPointerOver",
             Color::rgb(0x0A, 0x84, 0xFF),
         )
-        .set(
-            "ToggleSwitchStrokeOnPressed",
-            Color::rgb(0x00, 0x62, 0xCC),
-        )
+        .set("ToggleSwitchStrokeOnPressed", Color::rgb(0x00, 0x62, 0xCC))
 }
 
 fn safari_blue_accent_overrides() -> ResourceOverrides {

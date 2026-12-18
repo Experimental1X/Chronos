@@ -912,7 +912,8 @@ impl ChronosNaviApp {
         let total_blocked = self.services.ledger.total_blocked();
         for tab in self.tabs.tabs() {
             if tab.url == START_PAGE_TOKEN {
-                self.cef.sync_start_page_privacy_count(tab.id, total_blocked);
+                self.cef
+                    .sync_start_page_privacy_count(tab.id, total_blocked);
             }
         }
         self.last_synced_blocked = total_blocked;
