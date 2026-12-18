@@ -284,11 +284,8 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     content_left_items.push(nav_pill);
     if model.toolbar.is_visible(ToolbarItemId::PrivacyShield) {
         let shield_active = model.active_popover == PopoverKind::PrivacyReport;
-        let shield_btn = privacy_shield_button(
-            model.blocked_site_count,
-            light,
-            callbacks.on_privacy_shield,
-        );
+        let shield_btn =
+            privacy_shield_button(model.blocked_site_count, light, callbacks.on_privacy_shield);
         if model.blocked_site_count > 0 {
             content_left_items.push(floating_glass_pill(shield_btn, light, shield_active));
         } else {
@@ -314,12 +311,8 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         } else {
             Color::argb(0x28, 0xFF, 0xFF, 0xFF)
         };
-        let group_btn = square_icon_button(
-            ICON_TAB_GROUP,
-            glyph_fg,
-            true,
-            callbacks.on_create_group,
-        );
+        let group_btn =
+            square_icon_button(ICON_TAB_GROUP, glyph_fg, true, callbacks.on_create_group);
         let new_group_pill = floating_glass_circle_frosted(group_btn, light, false);
         let mut header_right_btns: Vec<(Key, View)> =
             vec![(Key::from("sb-new-group"), new_group_pill)];
