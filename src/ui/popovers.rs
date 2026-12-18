@@ -9,7 +9,7 @@ use windows_reactor::{
     GridLength, HorizontalAlignment, Image, Key, KeyAccelerator, KeyAccelerators, LayoutControl,
     Orientation, PasswordBox, PasswordRevealMode, PathIcon, ResourceOverrides, ResourceValue,
     ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming, TextWrapping,
-    Thickness, ToggleSwitch, VerticalAlignment, View,
+    Thickness, VerticalAlignment, View,
 };
 
 use crate::privacy::SitePrivacyReport;
@@ -120,8 +120,8 @@ pub struct PrivacyPopoverModel {
     pub https_only_enabled: bool,
     pub rule_count: usize,
     pub report: SitePrivacyReport,
-    pub on_toggle_blocker: Callback<bool>,
-    pub on_toggle_https_only: Callback<bool>,
+    pub on_toggle_blocker: Callback<()>,
+    pub on_toggle_https_only: Callback<()>,
     pub on_clear_stats: Callback<()>,
     pub on_close: Callback<()>,
 }
@@ -178,7 +178,7 @@ pub struct VaultPopoverModel {
     pub matches: Vec<VaultQuickCredential>,
     pub cards: Vec<VaultQuickCard>,
     pub on_password_changed: Callback<String>,
-    pub on_toggle_setup_hello: Callback<bool>,
+    pub on_toggle_setup_hello: Callback<()>,
     pub on_setup_vault: Callback<()>,
     pub on_unlock_password: Callback<()>,
     pub on_unlock_hello: Callback<()>,
@@ -208,7 +208,7 @@ pub struct ActionsPopoverModel {
     pub on_open_settings: Callback<()>,
     pub on_open_devtools: Callback<()>,
     pub on_open_start_page: Callback<()>,
-    pub toolbar_toggles: Vec<(ToolbarItemId, &'static str, Callback<bool>)>,
+    pub toolbar_toggles: Vec<(ToolbarItemId, &'static str, Callback<()>)>,
     pub on_reset_toolbar: Callback<()>,
     pub on_close: Callback<()>,
 }
@@ -845,8 +845,9 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
     let mut all_cards: Vec<(Key, View)> = model
         .tabs
         .into_iter()
-        .map(|card| {
-            let key = Key::from(format!("ov-tab-{}", card.id));
+        .enumerate()
+        .map(|(idx, card)| {
+            let key = Key::from(format!("ov-tab-{idx}-{}", card.domain));
             (key, tab_overview_card(card, model.is_light))
         })
         .collect();
@@ -1468,12 +1469,12 @@ pub struct StartPageEditPopoverModel {
     pub show_reading_list: bool,
     pub show_recently_closed: bool,
     pub show_background: bool,
-    pub on_toggle_favorites: Callback<bool>,
-    pub on_toggle_suggestions: Callback<bool>,
-    pub on_toggle_privacy: Callback<bool>,
-    pub on_toggle_reading_list: Callback<bool>,
-    pub on_toggle_recently_closed: Callback<bool>,
-    pub on_toggle_background: Callback<bool>,
+    pub on_toggle_favorites: Callback<()>,
+    pub on_toggle_suggestions: Callback<()>,
+    pub on_toggle_privacy: Callback<()>,
+    pub on_toggle_reading_list: Callback<()>,
+    pub on_toggle_recently_closed: Callback<()>,
+    pub on_toggle_background: Callback<()>,
     pub background_swatches: Vec<(Color, bool, Callback<()>)>,
     pub on_close: Callback<()>,
 }
@@ -2074,20 +2075,43 @@ fn zero_padding_overrides() -> ResourceOverrides {
     )
 }
 
-fn safari_blue_toggle_overrides() -> ResourceOverrides {
-    ResourceOverrides::new()
-        .set("ToggleSwitchFillOn", Color::rgb(0x00, 0x7A, 0xFF))
-        .set(
-            "ToggleSwitchFillOnPointerOver",
-            Color::rgb(0x0A, 0x84, 0xFF),
-        )
-        .set("ToggleSwitchFillOnPressed", Color::rgb(0x00, 0x62, 0xCC))
-        .set("ToggleSwitchStrokeOn", Color::rgb(0x00, 0x7A, 0xFF))
-        .set(
-            "ToggleSwitchStrokeOnPointerOver",
-            Color::rgb(0x0A, 0x84, 0xFF),
-        )
-        .set("ToggleSwitchStrokeOnPressed", Color::rgb(0x00, 0x62, 0xCC))
+fn safari_pill_switch(is_on: bool, on_toggled: Callback<()>) -> View {
+    let track_bg = if is_on {
+        Color::rgb(0x00, 0x7A, 0xFF)
+    } else {
+        Color::argb(0x44, 0x8E, 0x8E, 0x93)
+    };
+    let thumb_align = if is_on {
+        HorizontalAlignment::Right
+    } else {
+        HorizontalAlignment::Left
+    };
+    let thumb = Border::new()
+        .width(18.0)
+        .height(18.0)
+        .corner_radius(CornerRadius::uniform(9.0))
+        .background(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF)))
+        .horizontal_alignment(thumb_align)
+        .vertical_alignment(VerticalAlignment::Center);
+    let track = Border::new()
+        .width(42.0)
+        .height(24.0)
+        .corner_radius(CornerRadius::uniform(12.0))
+        .background(Brush::from(track_bg))
+        .padding(Thickness::uniform(3.0))
+        .content(thumb);
+    Button::new()
+        .min_width(0.0)
+        .min_height(0.0)
+        .width(64.0)
+        .height(36.0)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_overrides())
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
+        .on_click(on_toggled)
+        .content(track)
+        .into()
 }
 
 fn safari_blue_accent_overrides() -> ResourceOverrides {
@@ -2203,7 +2227,7 @@ fn stat_row(label: &str, detail: &str, value: u64) -> View {
         .into()
 }
 
-fn toggle_row(label: &str, is_on: bool, on_toggled: Callback<bool>) -> View {
+fn toggle_row(label: &str, is_on: bool, on_toggled: Callback<()>) -> View {
     Grid::new()
         .columns([GridLength::Star(1.0), GridLength::Auto])
         .column_spacing(10.0)
@@ -2216,11 +2240,10 @@ fn toggle_row(label: &str, is_on: bool, on_toggled: Callback<bool>) -> View {
                 .max_lines(2)
                 .text_wrapping(TextWrapping::Wrap)
                 .grid_column(0),
-            ToggleSwitch::new()
-                .is_on(is_on)
-                .resource_overrides(safari_blue_toggle_overrides())
-                .on_toggled(on_toggled)
-                .grid_column(1),
+            Border::new()
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(1)
+                .content(safari_pill_switch(is_on, on_toggled)),
         ))
         .into()
 }

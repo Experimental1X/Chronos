@@ -2462,7 +2462,7 @@ impl Component for ChronosNaviApp {
             closing_tab_anim: None,
             nav_press_pulse: None,
             last_is_light: cfg.theme.is_light(),
-            last_synced_blocked: services.ledger.total_blocked(),
+            last_synced_blocked: input.services.ledger.total_blocked(),
             anim_last_tick: Instant::now(),
             anim_running: false,
             policy_notice: None,

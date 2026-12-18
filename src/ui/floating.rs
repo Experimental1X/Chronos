@@ -139,7 +139,6 @@ impl Component for FloatingDownloadsWindow {
             snapshot,
             popup_hwnd: None,
             popup_shown: false,
-            enter_anim: 1.0,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -558,7 +557,6 @@ impl Component for FloatingDownloadsWindow {
                         );
                         self.popup_shown = false;
                     } else if !self.popup_shown {
-                        self.enter_anim = 0.25;
                         host::show_floating_popup_window(win, false);
                         self.popup_shown = true;
                         self.opened_at = Instant::now();
@@ -1187,6 +1185,7 @@ impl Component for FloatingToolbarPopoverWindow {
             snapshot,
             popup_hwnd: None,
             popup_shown: false,
+            enter_anim: 1.0,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -1295,11 +1294,9 @@ impl Component for FloatingToolbarPopoverWindow {
                     (
                         id,
                         label,
-                        context.callback(move |v| {
-                            FloatingToolbarPopoverMsg::Action(
-                                FloatingToolbarAction::ToggleToolbarItem(id, v),
-                            )
-                        }),
+                        context.message(FloatingToolbarPopoverMsg::Action(
+                            FloatingToolbarAction::ToggleToolbarItem(id, !toolbar.is_visible(id)),
+                        )),
                     )
                 })
                 .collect();
@@ -1440,11 +1437,9 @@ impl Component for FloatingToolbarPopoverWindow {
                             FloatingToolbarAction::VaultMasterPasswordDraft(v),
                         )
                     }),
-                    on_toggle_setup_hello: context.callback(|v| {
-                        FloatingToolbarPopoverMsg::Action(
-                            FloatingToolbarAction::VaultToggleSetupHello(v),
-                        )
-                    }),
+                    on_toggle_setup_hello: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::VaultToggleSetupHello(!*setup_enroll_hello),
+                    )),
                     on_setup_vault: context.message(FloatingToolbarPopoverMsg::Action(
                         FloatingToolbarAction::VaultSetup,
                     )),
@@ -1494,14 +1489,12 @@ impl Component for FloatingToolbarPopoverWindow {
                 https_only_enabled: *https_only_enabled,
                 rule_count: *rule_count,
                 report: report.clone(),
-                on_toggle_blocker: context.callback(|v| {
-                    FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::TogglePrivacyBlocker(
-                        v,
-                    ))
-                }),
-                on_toggle_https_only: context.callback(|v| {
-                    FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::ToggleHttpsOnly(v))
-                }),
+                on_toggle_blocker: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::TogglePrivacyBlocker(!*blocker_enabled),
+                )),
+                on_toggle_https_only: context.message(FloatingToolbarPopoverMsg::Action(
+                    FloatingToolbarAction::ToggleHttpsOnly(!*https_only_enabled),
+                )),
                 on_clear_stats: context.message(FloatingToolbarPopoverMsg::Action(
                     FloatingToolbarAction::ClearPrivacyStats,
                 )),
@@ -1587,36 +1580,24 @@ impl Component for FloatingToolbarPopoverWindow {
                     show_reading_list: *show_reading_list,
                     show_recently_closed: *show_recently_closed,
                     show_background: *show_background,
-                    on_toggle_favorites: context.callback(|v| {
-                        FloatingToolbarPopoverMsg::Action(
-                            FloatingToolbarAction::ToggleStartFavorites(v),
-                        )
-                    }),
-                    on_toggle_suggestions: context.callback(|v| {
-                        FloatingToolbarPopoverMsg::Action(
-                            FloatingToolbarAction::ToggleStartSuggestions(v),
-                        )
-                    }),
-                    on_toggle_privacy: context.callback(|v| {
-                        FloatingToolbarPopoverMsg::Action(
-                            FloatingToolbarAction::ToggleStartPrivacy(v),
-                        )
-                    }),
-                    on_toggle_reading_list: context.callback(|v| {
-                        FloatingToolbarPopoverMsg::Action(
-                            FloatingToolbarAction::ToggleStartReadingList(v),
-                        )
-                    }),
-                    on_toggle_recently_closed: context.callback(|v| {
-                        FloatingToolbarPopoverMsg::Action(
-                            FloatingToolbarAction::ToggleStartRecentlyClosed(v),
-                        )
-                    }),
-                    on_toggle_background: context.callback(|v| {
-                        FloatingToolbarPopoverMsg::Action(
-                            FloatingToolbarAction::ToggleStartBackground(v),
-                        )
-                    }),
+                    on_toggle_favorites: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::ToggleStartFavorites(!*show_favorites),
+                    )),
+                    on_toggle_suggestions: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::ToggleStartSuggestions(!*show_suggestions),
+                    )),
+                    on_toggle_privacy: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::ToggleStartPrivacy(!*show_privacy),
+                    )),
+                    on_toggle_reading_list: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::ToggleStartReadingList(!*show_reading_list),
+                    )),
+                    on_toggle_recently_closed: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::ToggleStartRecentlyClosed(!*show_recently_closed),
+                    )),
+                    on_toggle_background: context.message(FloatingToolbarPopoverMsg::Action(
+                        FloatingToolbarAction::ToggleStartBackground(!*show_background),
+                    )),
                     background_swatches: swatches,
                     on_close: context.message(FloatingToolbarPopoverMsg::Action(
                         FloatingToolbarAction::Dismiss,
@@ -1756,6 +1737,7 @@ impl Component for FloatingToolbarPopoverWindow {
                         );
                         self.popup_shown = false;
                     } else if !self.popup_shown {
+                        self.enter_anim = 0.25;
                         host::show_floating_popup_window(win, false);
                         self.popup_shown = true;
                         self.opened_at = Instant::now();

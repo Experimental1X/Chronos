@@ -10,7 +10,7 @@ use windows_reactor::{
     ComponentContext, ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt,
     GridLength, HorizontalAlignment, Image, Key, LayoutControl, Orientation, PasswordBox,
     PasswordRevealMode, ResourceOverrides, ResourceValue, ScrollBarVisibility, ScrollViewer,
-    StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness, ToggleSwitch,
+    StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness,
     VerticalAlignment, View, ViewContext, WindowBackdrop, WindowVisuals,
 };
 
@@ -1413,7 +1413,9 @@ impl SettingsWindow {
             toggle_setting(
                 "Ask for each download:",
                 cfg.ask_for_each_download,
-                context.callback(SettingsMessage::ToggleAskForEachDownload),
+                context.message(SettingsMessage::ToggleAskForEachDownload(
+                    !cfg.ask_for_each_download,
+                )),
             ),
         ]);
 
@@ -1636,12 +1638,16 @@ impl SettingsWindow {
             toggle_setting(
                 "Show color in tab bar:",
                 cfg.show_color_in_compact_tab_bar,
-                context.callback(SettingsMessage::ToggleShowColorInCompact),
+                context.message(SettingsMessage::ToggleShowColorInCompact(
+                    !cfg.show_color_in_compact_tab_bar,
+                )),
             ),
             toggle_setting(
                 "Always show website titles in tabs:",
                 cfg.always_show_website_titles,
-                context.callback(SettingsMessage::ToggleAlwaysShowTitles),
+                context.message(SettingsMessage::ToggleAlwaysShowTitles(
+                    !cfg.always_show_website_titles,
+                )),
             ),
         ])
     }
@@ -1668,7 +1674,9 @@ impl SettingsWindow {
             toggle_setting(
                 "Ctrl+Click opens a link in a new tab:",
                 cfg.ctrl_click_opens_new_tab,
-                context.callback(SettingsMessage::ToggleCtrlClickNewTab),
+                context.message(SettingsMessage::ToggleCtrlClickNewTab(
+                    !cfg.ctrl_click_opens_new_tab,
+                )),
             ),
             combo_setting(
                 "Automatically close tabs:",
@@ -1683,43 +1691,58 @@ impl SettingsWindow {
             toggle_setting(
                 "Sidebar Toggle:",
                 cfg.toolbar.is_visible(ToolbarItemId::Sidebar),
-                context.callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::Sidebar, v)),
+                context.message(SettingsMessage::ToggleToolbarItem(
+                    ToolbarItemId::Sidebar,
+                    !cfg.toolbar.is_visible(ToolbarItemId::Sidebar),
+                )),
             ),
             toggle_setting(
                 "Privacy Report Shield:",
                 cfg.toolbar.is_visible(ToolbarItemId::PrivacyShield),
-                context.callback(|v| {
-                    SettingsMessage::ToggleToolbarItem(ToolbarItemId::PrivacyShield, v)
-                }),
+                context.message(SettingsMessage::ToggleToolbarItem(
+                    ToolbarItemId::PrivacyShield,
+                    !cfg.toolbar.is_visible(ToolbarItemId::PrivacyShield),
+                )),
             ),
             toggle_setting(
                 "Share Button:",
                 cfg.toolbar.is_visible(ToolbarItemId::Share),
-                context.callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::Share, v)),
+                context.message(SettingsMessage::ToggleToolbarItem(
+                    ToolbarItemId::Share,
+                    !cfg.toolbar.is_visible(ToolbarItemId::Share),
+                )),
             ),
             toggle_setting(
                 "Split View Button:",
                 cfg.toolbar.is_visible(ToolbarItemId::SplitView),
-                context
-                    .callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::SplitView, v)),
+                context.message(SettingsMessage::ToggleToolbarItem(
+                    ToolbarItemId::SplitView,
+                    !cfg.toolbar.is_visible(ToolbarItemId::SplitView),
+                )),
             ),
             toggle_setting(
                 "Reader Mode Button:",
                 cfg.toolbar.is_visible(ToolbarItemId::ReaderMode),
-                context
-                    .callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::ReaderMode, v)),
+                context.message(SettingsMessage::ToggleToolbarItem(
+                    ToolbarItemId::ReaderMode,
+                    !cfg.toolbar.is_visible(ToolbarItemId::ReaderMode),
+                )),
             ),
             toggle_setting(
                 "Picture-in-Picture Button:",
                 cfg.toolbar.is_visible(ToolbarItemId::Pip),
-                context.callback(|v| SettingsMessage::ToggleToolbarItem(ToolbarItemId::Pip, v)),
+                context.message(SettingsMessage::ToggleToolbarItem(
+                    ToolbarItemId::Pip,
+                    !cfg.toolbar.is_visible(ToolbarItemId::Pip),
+                )),
             ),
             toggle_setting(
                 "Password Vault Button:",
                 cfg.toolbar.is_visible(ToolbarItemId::PasswordVault),
-                context.callback(|v| {
-                    SettingsMessage::ToggleToolbarItem(ToolbarItemId::PasswordVault, v)
-                }),
+                context.message(SettingsMessage::ToggleToolbarItem(
+                    ToolbarItemId::PasswordVault,
+                    !cfg.toolbar.is_visible(ToolbarItemId::PasswordVault),
+                )),
             ),
             Button::new()
                 .height(30.0)
@@ -1801,7 +1824,7 @@ impl SettingsWindow {
             toggle_setting(
                 "User names and passwords:",
                 cfg.autofill_enabled,
-                context.callback(SettingsMessage::ToggleAutoFillEnabled),
+                context.message(SettingsMessage::ToggleAutoFillEnabled(!cfg.autofill_enabled)),
             ),
         ])];
 
@@ -2068,16 +2091,18 @@ impl SettingsWindow {
                                                 .content(
                                                     TextBlock::new().text("Copy").font_size(11.0),
                                                 ),
-                                            ToggleSwitch::new()
-                                                .is_on(alias.active)
-                                                .resource_overrides(safari_blue_toggle_overrides())
-                                                .on_toggled(context.callback(move |v| {
-                                                    SettingsMessage::ToggleAliasActive(
-                                                        toggle_id.clone(),
-                                                        v,
-                                                    )
-                                                }))
-                                                .grid_column(2),
+                                            Border::new()
+                                                .vertical_alignment(VerticalAlignment::Center)
+                                                .grid_column(2)
+                                                .content(safari_pill_switch(
+                                                    alias.active,
+                                                    context.message(
+                                                        SettingsMessage::ToggleAliasActive(
+                                                            toggle_id,
+                                                            !alias.active,
+                                                        ),
+                                                    ),
+                                                )),
                                             Button::new()
                                                 .height(26.0)
                                                 .grid_column(3)
@@ -2128,7 +2153,9 @@ impl SettingsWindow {
                     toggle_setting(
                         "Windows Hello Quick Unlock:",
                         self.setup_hello_toggle,
-                        context.callback(SettingsMessage::ToggleSetupHello),
+                        context.message(SettingsMessage::ToggleSetupHello(
+                            !self.setup_hello_toggle,
+                        )),
                     ),
                     Button::new()
                         .height(32.0)
@@ -2205,7 +2232,7 @@ impl SettingsWindow {
                             "Windows Hello (Not configured):"
                         },
                         hello_enrolled,
-                        context.callback(SettingsMessage::ToggleHelloEnabled),
+                        context.message(SettingsMessage::ToggleHelloEnabled(!hello_enrolled)),
                     ),
                 ]));
 
@@ -2472,12 +2499,16 @@ impl SettingsWindow {
             toggle_setting(
                 "HTTPS-Only Mode:",
                 self.services.ledger.is_https_only_enabled(),
-                context.callback(SettingsMessage::ToggleHttpsOnly),
+                context.message(SettingsMessage::ToggleHttpsOnly(
+                    !self.services.ledger.is_https_only_enabled(),
+                )),
             ),
             toggle_setting(
                 "Strict Anti-Fingerprinting:",
                 cfg.strict_anti_fingerprinting,
-                context.callback(SettingsMessage::ToggleStrictAntiFingerprinting),
+                context.message(SettingsMessage::ToggleStrictAntiFingerprinting(
+                    !cfg.strict_anti_fingerprinting,
+                )),
             ),
         ]);
 
@@ -2487,7 +2518,7 @@ impl SettingsWindow {
             toggle_setting(
                 "Enable Local DoH:",
                 cfg.doh_enabled,
-                context.callback(SettingsMessage::ToggleDohEnabled),
+                context.message(SettingsMessage::ToggleDohEnabled(!cfg.doh_enabled)),
             ),
             combo_setting(
                 "DNS-over-HTTPS Provider:",
@@ -2570,17 +2601,21 @@ impl SettingsWindow {
             toggle_setting(
                 &format!("Content Blocker ({rule_count} rules):"),
                 self.services.ledger.is_blocker_enabled(),
-                context.callback(SettingsMessage::ToggleBlocker),
+                context.message(SettingsMessage::ToggleBlocker(
+                    !self.services.ledger.is_blocker_enabled(),
+                )),
             ),
             toggle_setting(
                 "Prevent cross-site tracking:",
                 cfg.prevent_cross_site_tracking,
-                context.callback(SettingsMessage::TogglePreventCrossSiteTracking),
+                context.message(SettingsMessage::TogglePreventCrossSiteTracking(
+                    !cfg.prevent_cross_site_tracking,
+                )),
             ),
             toggle_setting(
                 "Block all cookies:",
                 cfg.block_all_cookies,
-                context.callback(SettingsMessage::ToggleBlockAllCookies),
+                context.message(SettingsMessage::ToggleBlockAllCookies(!cfg.block_all_cookies)),
             ),
             Grid::new()
                 .columns([
@@ -2785,7 +2820,9 @@ impl SettingsWindow {
                     vec![toggle_setting(
                         &format!("Enable EasyList ({rules} rules):"),
                         self.services.ledger.is_blocker_enabled(),
-                        context.callback(SettingsMessage::ToggleBlocker),
+                        context.message(SettingsMessage::ToggleBlocker(
+                            !self.services.ledger.is_blocker_enabled(),
+                        )),
                     )],
                     None,
                 )
@@ -2891,7 +2928,9 @@ impl SettingsWindow {
                     toggle_setting(
                         "Ask for each download:",
                         cfg.ask_for_each_download,
-                        context.callback(SettingsMessage::ToggleAskForEachDownload),
+                        context.message(SettingsMessage::ToggleAskForEachDownload(
+                            !cfg.ask_for_each_download,
+                        )),
                     ),
                 ],
                 None,
@@ -2905,7 +2944,9 @@ impl SettingsWindow {
                     toggle_setting(
                         "Quieter notification prompts:",
                         cfg.quiet_notification_requests,
-                        context.callback(SettingsMessage::ToggleQuietNotifications),
+                        context.message(SettingsMessage::ToggleQuietNotifications(
+                            !cfg.quiet_notification_requests,
+                        )),
                     ),
                     section_title("Notify Me (Local Page-Change Watcher)"),
                     combo_setting(
@@ -2964,16 +3005,18 @@ impl SettingsWindow {
                                             .foreground(Brush::from(primary_text_color()))
                                             .vertical_alignment(VerticalAlignment::Center)
                                             .grid_column(0),
-                                        ToggleSwitch::new()
-                                            .is_on(watcher.enabled)
-                                            .resource_overrides(safari_blue_toggle_overrides())
-                                            .on_toggled(context.callback(move |v| {
-                                                SettingsMessage::ToggleNotifyWatcher(
-                                                    u_toggle.clone(),
-                                                    v,
-                                                )
-                                            }))
-                                            .grid_column(1),
+                                        Border::new()
+                                            .vertical_alignment(VerticalAlignment::Center)
+                                            .grid_column(1)
+                                            .content(safari_pill_switch(
+                                                watcher.enabled,
+                                                context.message(
+                                                    SettingsMessage::ToggleNotifyWatcher(
+                                                        u_toggle,
+                                                        !watcher.enabled,
+                                                    ),
+                                                ),
+                                            )),
                                         Button::new()
                                             .height(26.0)
                                             .style(ButtonStyle::Subtle)
@@ -3077,17 +3120,21 @@ impl SettingsWindow {
             toggle_setting(
                 "Include search engine suggestions",
                 cfg.include_search_suggestions,
-                context.callback(SettingsMessage::ToggleSearchSuggestions),
+                context.message(SettingsMessage::ToggleSearchSuggestions(
+                    !cfg.include_search_suggestions,
+                )),
             ),
             toggle_setting(
                 "Preload Top Hit in the background",
                 cfg.preload_top_hit,
-                context.callback(SettingsMessage::TogglePreloadTopHit),
+                context.message(SettingsMessage::TogglePreloadTopHit(!cfg.preload_top_hit)),
             ),
             toggle_setting(
                 "Quick Website Search",
                 cfg.quick_website_search,
-                context.callback(SettingsMessage::ToggleQuickWebsiteSearch),
+                context.message(SettingsMessage::ToggleQuickWebsiteSearch(
+                    !cfg.quick_website_search,
+                )),
             ),
         ]);
 
@@ -3278,9 +3325,7 @@ impl SettingsWindow {
                     toggle_setting(
                         "Enable extension:",
                         enabled,
-                        context.callback(move |v| {
-                            SettingsMessage::ToggleExtension(ext_id_toggle.clone(), v)
-                        }),
+                        context.message(SettingsMessage::ToggleExtension(ext_id_toggle, !enabled)),
                     ),
                     Button::new()
                         .height(30.0)
@@ -3470,7 +3515,7 @@ impl SettingsWindow {
             toggle_setting(
                 "Show full website address",
                 cfg.show_full_url,
-                context.callback(SettingsMessage::ToggleFullUrl),
+                context.message(SettingsMessage::ToggleFullUrl(!cfg.show_full_url)),
             ),
             combo_setting(
                 "Never use font sizes smaller than",
@@ -3498,7 +3543,7 @@ impl SettingsWindow {
             toggle_setting(
                 "Show features for web developers (DevTools / Inspect Element)",
                 cfg.developer_mode,
-                context.callback(SettingsMessage::ToggleDevMode),
+                context.message(SettingsMessage::ToggleDevMode(!cfg.developer_mode)),
             ),
             Button::new()
                 .height(30.0)
@@ -3577,20 +3622,43 @@ fn zero_padding_overrides() -> ResourceOverrides {
     )
 }
 
-fn safari_blue_toggle_overrides() -> ResourceOverrides {
-    ResourceOverrides::new()
-        .set("ToggleSwitchFillOn", Color::rgb(0x00, 0x7A, 0xFF))
-        .set(
-            "ToggleSwitchFillOnPointerOver",
-            Color::rgb(0x0A, 0x84, 0xFF),
-        )
-        .set("ToggleSwitchFillOnPressed", Color::rgb(0x00, 0x62, 0xCC))
-        .set("ToggleSwitchStrokeOn", Color::rgb(0x00, 0x7A, 0xFF))
-        .set(
-            "ToggleSwitchStrokeOnPointerOver",
-            Color::rgb(0x0A, 0x84, 0xFF),
-        )
-        .set("ToggleSwitchStrokeOnPressed", Color::rgb(0x00, 0x62, 0xCC))
+fn safari_pill_switch(is_on: bool, on_toggled: Callback<()>) -> View {
+    let track_bg = if is_on {
+        Color::rgb(0x00, 0x7A, 0xFF)
+    } else {
+        Color::argb(0x44, 0x8E, 0x8E, 0x93)
+    };
+    let thumb_align = if is_on {
+        HorizontalAlignment::Right
+    } else {
+        HorizontalAlignment::Left
+    };
+    let thumb = Border::new()
+        .width(18.0)
+        .height(18.0)
+        .corner_radius(CornerRadius::uniform(9.0))
+        .background(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF)))
+        .horizontal_alignment(thumb_align)
+        .vertical_alignment(VerticalAlignment::Center);
+    let track = Border::new()
+        .width(42.0)
+        .height(24.0)
+        .corner_radius(CornerRadius::uniform(12.0))
+        .background(Brush::from(track_bg))
+        .padding(Thickness::uniform(3.0))
+        .content(thumb);
+    Button::new()
+        .min_width(0.0)
+        .min_height(0.0)
+        .width(64.0)
+        .height(36.0)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_overrides())
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
+        .on_click(on_toggled)
+        .content(track)
+        .into()
 }
 
 fn safari_blue_accent_overrides() -> ResourceOverrides {
@@ -3677,7 +3745,7 @@ fn combo_setting(
         .into()
 }
 
-fn toggle_setting(label: &str, is_on: bool, on_toggled: windows_reactor::Callback<bool>) -> View {
+fn toggle_setting(label: &str, is_on: bool, on_toggled: windows_reactor::Callback<()>) -> View {
     Grid::new()
         .columns([GridLength::Pixel(230.0), GridLength::Star(1.0)])
         .column_spacing(14.0)
@@ -3691,11 +3759,10 @@ fn toggle_setting(label: &str, is_on: bool, on_toggled: windows_reactor::Callbac
                 .horizontal_alignment(HorizontalAlignment::Right)
                 .vertical_alignment(VerticalAlignment::Center)
                 .grid_column(0),
-            ToggleSwitch::new()
-                .is_on(is_on)
-                .resource_overrides(safari_blue_toggle_overrides())
-                .on_toggled(on_toggled)
-                .grid_column(1),
+            Border::new()
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(1)
+                .content(safari_pill_switch(is_on, on_toggled)),
         ))
         .into()
 }
