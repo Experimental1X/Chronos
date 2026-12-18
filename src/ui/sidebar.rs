@@ -377,14 +377,12 @@ pub fn build(model: SidebarModel) -> View {
         Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
     };
 
-    let slide_x = -32.0 * (1.0 - anim);
-    let inner_content = Border::new()
-        .opacity(anim)
-        .margin(Thickness::new(slide_x, 0.0, 0.0, 0.0))
-        .content(sidebar_layout);
+    let slide_x = -SIDEBAR_WIDTH_DIPS * (1.0 - anim);
 
     Border::new()
         .width(SIDEBAR_WIDTH_DIPS)
+        .opacity(anim)
+        .margin(Thickness::new(slide_x, 0.0, 0.0, 0.0))
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Stretch)
         .background(Brush::from(sidebar_bg))
@@ -393,7 +391,7 @@ pub fn build(model: SidebarModel) -> View {
         .grid_row(1)
         .grid_row_span(2)
         .grid_column(0)
-        .content(inner_content)
+        .content(sidebar_layout)
         .into()
 }
 

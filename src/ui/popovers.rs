@@ -78,6 +78,7 @@ pub struct PageMenuPopoverModel {
 }
 
 pub struct TabOverviewCard {
+    pub id: crate::tabs::TabId,
     pub title: String,
     pub domain: String,
     pub is_active: bool,
@@ -845,9 +846,8 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
     let mut all_cards: Vec<(Key, View)> = model
         .tabs
         .into_iter()
-        .enumerate()
-        .map(|(idx, card)| {
-            let key = Key::from(format!("ov-tab-{idx}-{}", card.domain));
+        .map(|card| {
+            let key = Key::from(format!("ov-tab-{}", card.id));
             (key, tab_overview_card(card, model.is_light))
         })
         .collect();
@@ -895,9 +895,13 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .grid_row(1)
         .content(grid_container);
 
+    let scale = 0.94 + 0.06 * anim;
+    let inset_x = (model.viewport_width_dips * (1.0 - scale) * 0.5).clamp(0.0, 48.0);
+    let inset_y = (model.viewport_height_dips * (1.0 - scale) * 0.5).clamp(0.0, 32.0);
     let layout = Grid::new()
         .rows([GridLength::Auto, GridLength::Star(1.0)])
         .row_spacing(16.0)
+        .margin(Thickness::new(inset_x, inset_y, inset_x, inset_y))
         .children((search_pill, scroll));
 
     let _ = (&model.hero, tab_card_count, total_cards);
@@ -2038,8 +2042,10 @@ fn wrap_popover_card_with_width(
     anim_progress: f64,
     is_light: bool,
 ) -> View {
+    let _ = width;
     let pal = PopoverPalette::for_theme(is_light);
-    let anim = anim_progress.clamp(0.05, 1.0);
+    let anim = anim_progress.clamp(0.0, 1.0);
+    let slide_y = -6.0 * (1.0 - anim);
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
@@ -2055,13 +2061,13 @@ fn wrap_popover_card_with_width(
         );
 
     Border::new()
-        .width(width)
         .opacity(anim)
+        .margin(Thickness::new(0.0, slide_y, 0.0, 0.0))
         .corner_radius(CornerRadius::uniform(12.0))
         .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(pal.card_border))
-        .padding(Thickness::uniform(12.0))
+        .padding(Thickness::new(14.0, 12.0, 14.0, 12.0))
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .content(scroll)

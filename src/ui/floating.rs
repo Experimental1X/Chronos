@@ -121,6 +121,7 @@ pub struct FloatingDownloadsWindow {
     snapshot: FloatingDownloadsState,
     popup_hwnd: Option<NativeWindow>,
     popup_shown: bool,
+    paint_wait_ticks: u8,
     opened_at: Instant,
     closed: bool,
 }
@@ -131,7 +132,7 @@ impl Component for FloatingDownloadsWindow {
 
     fn create(input: &Self::Input, context: &ComponentContext<Self>) -> Self {
         let snapshot = input.state.lock().map(|g| g.clone()).unwrap_or_default();
-        schedule_downloads_poll(context);
+        schedule_downloads_poll(context, 16);
         Self {
             window_title: input.window_title.clone(),
             state: Arc::clone(&input.state),
@@ -139,6 +140,7 @@ impl Component for FloatingDownloadsWindow {
             snapshot,
             popup_hwnd: None,
             popup_shown: false,
+            paint_wait_ticks: 0,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -546,24 +548,33 @@ impl Component for FloatingDownloadsWindow {
                     );
                     self.popup_hwnd = Some(win);
                     self.popup_shown = false;
+                    self.paint_wait_ticks = 0;
                 } else if let Some(win) = self.popup_hwnd {
                     if theme_changed {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
                     }
                     if anchor_changed {
                         let a = self.snapshot.anchor;
+                        host::hide_floating_popup_window(win);
                         host::reposition_floating_popup_window(
                             win, a.x, a.y, a.width, a.height, false,
                         );
                         self.popup_shown = false;
+                        self.paint_wait_ticks = 0;
                     } else if !self.popup_shown {
-                        host::show_floating_popup_window(win, false);
-                        self.popup_shown = true;
-                        self.opened_at = Instant::now();
+                        self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
+                        if self.paint_wait_ticks >= 2 {
+                            host::show_floating_popup_window(win, false);
+                            self.popup_shown = true;
+                            self.opened_at = Instant::now();
+                        }
                     } else if self.opened_at.elapsed() >= Duration::from_millis(280)
                         && (!host::is_window_foreground(win) || host::is_escape_key_down())
                     {
                         self.closed = true;
+                        if let Ok(mut g) = self.state.lock() {
+                            g.should_close = true;
+                        }
                         host::hide_floating_popup_window(win);
                         (self.on_action)(FloatingDownloadsAction::Dismiss);
                         let _ = context.window().request_close();
@@ -571,16 +582,17 @@ impl Component for FloatingDownloadsWindow {
                     }
                 }
 
-                schedule_downloads_poll(context);
+                let delay_ms = if !self.popup_shown { 16 } else { 40 };
+                schedule_downloads_poll(context, delay_ms);
             }
         }
     }
 }
 
-fn schedule_downloads_poll(context: &ComponentContext<FloatingDownloadsWindow>) {
+fn schedule_downloads_poll(context: &ComponentContext<FloatingDownloadsWindow>, delay_ms: u64) {
     let _task = context.spawn_background(move |token| {
         if !token.is_cancelled() {
-            std::thread::sleep(Duration::from_millis(40));
+            std::thread::sleep(Duration::from_millis(delay_ms));
         }
         FloatingDownloadsMsg::Poll
     });
@@ -658,6 +670,7 @@ pub struct FloatingSuggestionsWindow {
     snapshot: FloatingSuggestionsState,
     popup_hwnd: Option<NativeWindow>,
     popup_shown: bool,
+    paint_wait_ticks: u8,
     opened_at: Instant,
     closed: bool,
 }
@@ -668,7 +681,7 @@ impl Component for FloatingSuggestionsWindow {
 
     fn create(input: &Self::Input, context: &ComponentContext<Self>) -> Self {
         let snapshot = input.state.lock().map(|g| g.clone()).unwrap_or_default();
-        schedule_suggestions_poll(context, 8);
+        schedule_suggestions_poll(context, 16);
         Self {
             window_title: input.window_title.clone(),
             state: Arc::clone(&input.state),
@@ -676,6 +689,7 @@ impl Component for FloatingSuggestionsWindow {
             snapshot,
             popup_hwnd: None,
             popup_shown: false,
+            paint_wait_ticks: 0,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -915,6 +929,7 @@ impl Component for FloatingSuggestionsWindow {
                     );
                     self.popup_hwnd = Some(win);
                     self.popup_shown = false;
+                    self.paint_wait_ticks = 0;
                 } else if let Some(win) = self.popup_hwnd {
                     if anchor_changed {
                         // Keep initial swapchain dimensions fixed after creation to avoid DWM stride shear.
@@ -924,12 +939,15 @@ impl Component for FloatingSuggestionsWindow {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
                     }
                     if !self.popup_shown {
-                        host::show_floating_popup_window(win, true);
-                        self.popup_shown = true;
-                        self.opened_at = Instant::now();
-                        if let Some(owner) = self.snapshot.owner_window {
-                            host::set_foreground_window(owner);
-                            (self.on_action)(FloatingSuggestionsAction::RefocusAddressBar);
+                        self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
+                        if self.paint_wait_ticks >= 2 {
+                            host::show_floating_popup_window(win, true);
+                            self.popup_shown = true;
+                            self.opened_at = Instant::now();
+                            if let Some(owner) = self.snapshot.owner_window {
+                                host::set_foreground_window(owner);
+                                (self.on_action)(FloatingSuggestionsAction::RefocusAddressBar);
+                            }
                         }
                     } else if let Some(owner) = self.snapshot.owner_window {
                         if host::is_window_foreground(win) {
@@ -953,7 +971,7 @@ impl Component for FloatingSuggestionsWindow {
                     }
                 }
 
-                let delay_ms = if self.popup_hwnd.is_none() { 8 } else { 40 };
+                let delay_ms = if self.popup_hwnd.is_none() || !self.popup_shown { 16 } else { 40 };
                 schedule_suggestions_poll(context, delay_ms);
             }
         }
@@ -1137,6 +1155,7 @@ pub enum FloatingToolbarAction {
     ToggleStartRecentlyClosed(bool),
     ToggleStartBackground(bool),
     SelectStartBackground(String),
+    FocusLost,
     Dismiss,
 }
 
@@ -1166,6 +1185,7 @@ pub struct FloatingToolbarPopoverWindow {
     snapshot: FloatingToolbarPopoverState,
     popup_hwnd: Option<NativeWindow>,
     popup_shown: bool,
+    paint_wait_ticks: u8,
     enter_anim: f64,
     opened_at: Instant,
     closed: bool,
@@ -1185,7 +1205,8 @@ impl Component for FloatingToolbarPopoverWindow {
             snapshot,
             popup_hwnd: None,
             popup_shown: false,
-            enter_anim: 1.0,
+            paint_wait_ticks: 0,
+            enter_anim: 0.0,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -1606,9 +1627,6 @@ impl Component for FloatingToolbarPopoverWindow {
             }
         };
 
-        let fade = crate::platform::composition::safari_hero_ease(
-            self.opened_at.elapsed().as_secs_f64() / 0.14,
-        );
         let is_bottom_caret = matches!(
             self.snapshot.content,
             FloatingToolbarContent::StartPageEdit { .. }
@@ -1640,7 +1658,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 .children((caret, body_slot))
         };
 
-        Border::new().opacity(fade).content(layout).into()
+        Border::new().content(layout).into()
     }
 
     fn update(&mut self, message: Self::Message, context: &ComponentContext<Self>) {
@@ -1694,9 +1712,11 @@ impl Component for FloatingToolbarPopoverWindow {
                 }
 
                 let anchor_changed = latest.anchor != self.snapshot.anchor;
+                let content_changed = std::mem::discriminant(&latest.content)
+                    != std::mem::discriminant(&self.snapshot.content);
                 let theme_changed = latest.is_light != self.snapshot.is_light;
                 if latest.version != self.snapshot.version {
-                    if anchor_changed {
+                    if anchor_changed || content_changed {
                         self.opened_at = Instant::now();
                     }
                     self.snapshot = latest;
@@ -1726,28 +1746,39 @@ impl Component for FloatingToolbarPopoverWindow {
                     );
                     self.popup_hwnd = Some(win);
                     self.popup_shown = false;
+                    self.paint_wait_ticks = 0;
+                    self.enter_anim = 0.0;
                 } else if let Some(win) = self.popup_hwnd {
                     if theme_changed {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
                     }
-                    if anchor_changed {
+                    if anchor_changed || content_changed {
                         let a = self.snapshot.anchor;
+                        host::hide_floating_popup_window(win);
                         host::reposition_floating_popup_window(
                             win, a.x, a.y, a.width, a.height, false,
                         );
                         self.popup_shown = false;
+                        self.paint_wait_ticks = 0;
+                        self.enter_anim = 0.0;
                     } else if !self.popup_shown {
-                        self.enter_anim = 0.25;
-                        host::show_floating_popup_window(win, false);
-                        self.popup_shown = true;
-                        self.opened_at = Instant::now();
+                        self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
+                        if self.paint_wait_ticks >= 2 {
+                            self.enter_anim = 0.05;
+                            host::show_floating_popup_window(win, false);
+                            self.popup_shown = true;
+                            self.opened_at = Instant::now();
+                        }
                     } else if !hello_busy
                         && self.opened_at.elapsed() >= Duration::from_millis(280)
                         && (!host::is_window_foreground(win) || host::is_escape_key_down())
                     {
                         self.closed = true;
+                        if let Ok(mut g) = self.state.lock() {
+                            g.should_close = true;
+                        }
                         host::hide_floating_popup_window(win);
-                        (self.on_action)(FloatingToolbarAction::Dismiss);
+                        (self.on_action)(FloatingToolbarAction::FocusLost);
                         let _ = context.window().request_close();
                         return;
                     }
@@ -1755,13 +1786,13 @@ impl Component for FloatingToolbarPopoverWindow {
 
                 if self.popup_shown && self.enter_anim < 1.0 {
                     let t = (self.opened_at.elapsed().as_secs_f64() / 0.14).clamp(0.0, 1.0);
-                    let eased = 1.0 - (1.0 - t).powi(3);
-                    self.enter_anim = 0.25 + 0.75 * eased;
+                    self.enter_anim = crate::platform::composition::safari_hero_ease(t);
                     if t >= 1.0 {
                         self.enter_anim = 1.0;
                     }
                 }
-                let delay_ms = if self.enter_anim < 1.0
+                let delay_ms = if !self.popup_shown
+                    || self.enter_anim < 1.0
                     || self.opened_at.elapsed() < Duration::from_millis(180)
                 {
                     16

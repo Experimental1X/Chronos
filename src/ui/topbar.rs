@@ -174,43 +174,43 @@ pub fn compute_drag_layout(
 ) -> TopBarDragLayout {
     let sidebar_width = if sidebar_open { 240.0 } else { 0.0 };
     let brand_width = 0.0;
-    let sidebar_btn_w = if !sidebar_open && toolbar.is_visible(ToolbarItemId::Sidebar) {
-        48.0
-    } else {
-        0.0
-    };
-    let shield_w = if toolbar.is_visible(ToolbarItemId::PrivacyShield) {
-        48.0
-    } else {
-        0.0
-    };
-    let left_controls_width = sidebar_width + 10.0 + sidebar_btn_w + 76.0 + shield_w + 8.0;
-
-    let mut right_btn_count = 2usize; // Always-present New Tab (+) + More / Browser Menu
-    if downloads_visible {
-        right_btn_count += 1;
+    // Margins (10+4) + nav pill (34+1+34+2).
+    let mut left_controls_width = sidebar_width + 14.0 + 71.0;
+    if !sidebar_open && toolbar.is_visible(ToolbarItemId::Sidebar) {
+        left_controls_width += 46.0; // sidebar pill (38+2) + spacing (6)
     }
-    if toolbar.is_visible(ToolbarItemId::Share) {
-        right_btn_count += 1;
+    if toolbar.is_visible(ToolbarItemId::PrivacyShield) {
+        left_controls_width += 46.0; // privacy shield pill (38+2) + spacing (6)
+    }
+
+    // Exact summed DIP width of right_controls: margins (4+6) + spacing (2) between items.
+    let mut right_controls_width = 10.0;
+    if downloads_visible {
+        right_controls_width += 42.0;
     }
     if toolbar.is_visible(ToolbarItemId::SplitView) {
-        right_btn_count += 1;
-    }
-    if toolbar.is_visible(ToolbarItemId::TabOverview) {
-        right_btn_count += 1;
+        right_controls_width += 44.0;
     }
     if toolbar.is_visible(ToolbarItemId::ReaderMode) {
-        right_btn_count += 1;
+        right_controls_width += 38.0;
     }
     if toolbar.is_visible(ToolbarItemId::Pip) {
-        right_btn_count += 1;
+        right_controls_width += 38.0;
     }
     if toolbar.is_visible(ToolbarItemId::PasswordVault) {
-        right_btn_count += 1;
+        right_controls_width += 38.0;
     }
-    // Right cluster: margins + glass pill borders/spacings + action buttons + divider + 3 caption buttons.
-    let right_controls_width =
-        56.0 + (right_btn_count as f64) * (TOOLBAR_BTN_W + 4.0) + 11.0 + 3.0 * (40.0 + 2.0);
+    let mut grouped_w = 34.0 + 2.0; // always-present New Tab (+) + pill border
+    if toolbar.is_visible(ToolbarItemId::Share) {
+        grouped_w += 35.0; // Share (34) + divider (1)
+    }
+    if toolbar.is_visible(ToolbarItemId::TabOverview) {
+        grouped_w += 35.0; // divider (1) + Tab Overview (34)
+    }
+    right_controls_width += grouped_w + 2.0;
+    right_controls_width += 38.0; // More / Browser Menu pill (34+2) + spacing (2)
+    right_controls_width += 11.0; // vertical divider (1 + 8 margin + 2 spacing)
+    right_controls_width += 124.0; // 3 caption buttons (3*40 + 2*2)
 
     let inactive_tabs = total_tabs.saturating_sub(1);
     let compact_content_width = 6.0
@@ -340,6 +340,17 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             )
             .into();
         let new_group_pill = floating_glass_pill(group_btn, light, false);
+        let mut header_right_btns: Vec<(Key, View)> =
+            vec![(Key::from("sb-new-group"), new_group_pill)];
+        if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
+            header_right_btns.push((Key::from("sb-toggle"), sidebar_toggle_pill()));
+        }
+        let header_right_group = StackPanel::new()
+            .orientation(Orientation::Horizontal)
+            .spacing(6.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .grid_column(1)
+            .keyed_children(header_right_btns);
         let sidebar_header_slot = Border::new()
             .width(crate::ui::sidebar::SIDEBAR_WIDTH_DIPS)
             .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
@@ -348,22 +359,8 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             .vertical_alignment(VerticalAlignment::Stretch)
             .content(
                 Grid::new()
-                    .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
-                    .children((
-                        Border::new()
-                            .vertical_alignment(VerticalAlignment::Center)
-                            .grid_column(0)
-                            .content(if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
-                                sidebar_toggle_pill()
-                            } else {
-                                View::empty()
-                            }),
-                        drag_spacer(1),
-                        Border::new()
-                            .vertical_alignment(VerticalAlignment::Center)
-                            .grid_column(2)
-                            .content(new_group_pill),
-                    )),
+                    .columns([GridLength::Star(1.0), GridLength::Auto])
+                    .children((drag_spacer(0), header_right_group)),
             );
         StackPanel::new()
             .orientation(Orientation::Horizontal)
