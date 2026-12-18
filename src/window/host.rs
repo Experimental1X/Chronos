@@ -660,6 +660,24 @@ pub fn apply_non_client_caption_rects(window: NativeWindow, layout: &TopBarDragL
         })
         .collect();
 
+    let key = window.as_isize();
+    let rect_tuples: Vec<(i32, i32, i32, i32)> = physical_rects
+        .iter()
+        .map(|r| (r.X, r.Y, r.Width, r.Height))
+        .collect();
+    let unchanged = LAST_CAPTION_RECTS.with(|cell| {
+        let mut map = cell.borrow_mut();
+        if map.get(&key).is_some_and(|prev| prev == &rect_tuples) {
+            true
+        } else {
+            map.insert(key, rect_tuples);
+            false
+        }
+    });
+    if unchanged {
+        return;
+    }
+
     let window_id = WinUiWindowId {
         Value: window.as_isize() as usize as u64,
     };
@@ -938,6 +956,8 @@ struct BridgeSubclass {
 }
 
 thread_local! {
+    static LAST_CAPTION_RECTS: RefCell<HashMap<isize, Vec<(i32, i32, i32, i32)>>> =
+        RefCell::new(HashMap::new());
     static BORDERLESS_SUBCLASSES: RefCell<HashMap<isize, BorderlessSubclass>> =
         RefCell::new(HashMap::new());
     static BRIDGE_SUBCLASSES: RefCell<HashMap<isize, BridgeSubclass>> =
@@ -2522,6 +2542,57 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Disables DWM open/close transitions (`DWMWA_TRANSITIONS_FORCEDISABLED = 1`)
+/// on `window` so secondary windows never warp or shear on open/close.
+pub fn disable_window_transitions(window: NativeWindow) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: *mut core::ffi::c_void,
+                attribute: u32,
+                pv_attribute: *const core::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+        let disable_transitions: u32 = 1;
+        // SAFETY: valid top-level HWND and 4-byte BOOL attribute payload.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                window.as_raw(),
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&disable_transitions as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+/// Immediately applies `DWMWA_TRANSITIONS_FORCEDISABLED` and dark/light titlebar
+/// to the Settings window by title (safe to call on frame 1 before any open warp).
+pub fn configure_settings_window_by_title(required_title: &str, dark: bool) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (required_title, dark);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(win) = find_window_by_title(required_title) {
+            disable_window_transitions(win);
+            set_window_dark_titlebar(win, dark);
         }
     }
 }

@@ -251,9 +251,10 @@ impl Component for SettingsWindow {
         );
         context.window_title("Navi Settings");
         if let Some(win) = self.native_window {
+            host::disable_window_transitions(win);
             host::set_window_dark_titlebar(win, !is_light);
         } else {
-            host::set_titlebar_dark_by_title("Navi Settings", !is_light);
+            host::configure_settings_window_by_title("Navi Settings", !is_light);
         }
 
         let pane_tabs: Vec<(Key, View)> = SettingsPane::ALL
@@ -485,9 +486,9 @@ impl Component for SettingsWindow {
             ));
 
         let root_bg = if is_light {
-            Color::argb(0xEC, 0xEC, 0xEC, 0xEF)
+            Color::rgb(0xF5, 0xF5, 0xF7)
         } else {
-            Color::argb(0x00, 0x00, 0x00, 0x00)
+            Color::rgb(0x1C, 0x1C, 0x1E)
         };
         Border::new()
             .background(Brush::from(root_bg))
@@ -1281,7 +1282,11 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::CloseWindow => {
                 if !self.hello_busy {
-                    if let Some(win) = self.native_window {
+                    let target = self
+                        .native_window
+                        .or_else(|| host::find_window_by_title("Navi Settings"));
+                    if let Some(win) = target {
+                        host::disable_window_transitions(win);
                         host::hide_floating_popup_window(win);
                     }
                     let _ = context.window().request_close();

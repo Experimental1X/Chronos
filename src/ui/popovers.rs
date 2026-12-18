@@ -2067,9 +2067,15 @@ fn wrap_popover_card_with_width(
                 .content(StackPanel::new().spacing(7.0).keyed_children(keyed)),
         );
 
-    Border::new()
-        .opacity(anim)
+    let content_opacity = (0.15 + 0.85 * anim).clamp(0.0, 1.0);
+    let animated_body = Border::new()
+        .opacity(content_opacity)
         .margin(Thickness::new(0.0, slide_y, 0.0, 0.0))
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .vertical_alignment(VerticalAlignment::Stretch)
+        .content(scroll);
+
+    Border::new()
         .corner_radius(CornerRadius::uniform(12.0))
         .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))
@@ -2077,7 +2083,7 @@ fn wrap_popover_card_with_width(
         .padding(Thickness::new(14.0, 12.0, 14.0, 12.0))
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
-        .content(scroll)
+        .content(animated_body)
         .into()
 }
 

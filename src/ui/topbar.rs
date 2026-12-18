@@ -6,11 +6,11 @@
 
 use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
-    ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontWeight, Grid,
-    GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator, KeyAccelerators,
-    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, ScrollBarVisibility,
-    ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming, Thickness, VerticalAlignment, View,
-    ViewContext,
+    ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontIcon,
+    FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator,
+    KeyAccelerators, LayoutControl, Orientation, ResourceOverrides, ResourceValue,
+    ScrollBarVisibility, ScrollViewer, StackPanel, Symbol, SymbolIcon, TextBlock, TextBox,
+    TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
 };
 
 use crate::tabs::{TabBarMode, TabId, ToolbarConfig, ToolbarItemId};
@@ -28,7 +28,7 @@ pub const ADDRESS_FIELD_ID: &str = "TopBarAddressText";
 
 const TEMPLATE: &str = include_str!("xaml/TopBar.xaml");
 
-/// Button dimensions sized so 16x16 vector `PathIcon` paths render with zero
+/// Button dimensions sized so 16x16 Segoe Fluent Icons render with zero
 /// clipping under WinUI 3's default `ButtonPadding` (11, 5, 11, 6).
 const TOOLBAR_BTN_H: f64 = 32.0;
 const COMPACT_ADDRESS_PILL_W: f64 = 320.0;
@@ -36,50 +36,27 @@ const COMPACT_TAB_PILL_W: f64 = 148.0;
 const COMPACT_ADD_BTN_W: f64 = 38.0;
 const SEPARATE_ADDRESS_PILL_W: f64 = 520.0;
 
-// Authentic macOS 27 Golden Gate Safari SF-Symbol 16x16 thin-stroke vector paths.
-// `plus.square.on.square`: crisp overlapping squares with a centered `+` (zero sub-pixel arcs).
-const ICON_TAB_GROUP: &str = "M 2,2 H 10 V 4.5 H 8.7 V 3.3 H 3.3 V 8.7 H 4.5 V 10 H 2 Z M 5.5,5.5 H 14 V 14 H 5.5 Z M 6.8,6.8 V 12.7 H 12.7 V 6.8 Z M 9.15,7.7 H 10.35 V 9.15 H 11.8 V 10.35 H 10.35 V 11.8 H 9.15 V 10.35 H 7.7 V 9.15 H 9.15 Z";
-// `sidebar.left`: rounded rect, divider at x=5.4, 2 horizontal bars in left pane.
-const ICON_SIDEBAR: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.6 A 0.6,0.6 0 0 0 2.6,4.2 V 11.8 A 0.6,0.6 0 0 0 3.2,12.4 H 5.6 V 3.6 Z M 6.8,3.6 V 12.4 H 12.8 A 0.6,0.6 0 0 0 13.4,11.8 V 4.2 A 0.6,0.6 0 0 0 12.8,3.6 Z M 3.3,5.1 H 5.0 V 6.0 H 3.3 Z M 3.3,7.5 H 5.0 V 8.4 H 3.3 Z M 3.3,9.9 H 5.0 V 10.8 H 3.3 Z";
-// `chevron.left` & `chevron.right`: crisp 1.4px thin chevrons.
-const ICON_BACK: &str = "M 10.3,2.9 L 5.2,8 L 10.3,13.1 L 9.3,14.1 L 3.2,8 L 9.3,1.9 Z";
-const ICON_FORWARD: &str = "M 5.7,2.9 L 10.8,8 L 5.7,13.1 L 6.7,14.1 L 12.8,8 L 6.7,1.9 Z";
-// `shield.lefthalf.filled`: pointed heraldic shield with left half filled.
-const ICON_SHIELD: &str = "M 8,1.5 L 13.5,3.7 V 7.9 C 13.5,11.3 11.1,13.7 8,14.7 C 4.9,13.7 2.5,11.3 2.5,7.9 V 3.7 Z M 8,3.0 V 13.2 C 10.4,12.3 12.1,10.4 12.1,7.9 V 4.6 Z";
-// `lock`: thin-stroke rounded padlock for HTTPS status.
-const ICON_LOCK: &str = "M 5.2,6.8 V 5.2 A 2.8,2.8 0 0 1 10.8,5.2 V 6.8 H 12 A 1.3,1.3 0 0 1 13.3,8.1 V 12.7 A 1.3,1.3 0 0 1 12,14 H 4 A 1.3,1.3 0 0 1 2.7,12.7 V 8.1 A 1.3,1.3 0 0 1 4,6.8 Z M 6.5,5.2 V 6.8 H 9.5 V 5.2 A 1.5,1.5 0 0 0 6.5,5.2 Z M 4,8.1 V 12.7 H 12 V 8.1 Z";
-// `magnifyingglass`: thin-stroke search icon for Start Page URL capsule.
-const ICON_SEARCH: &str = "M 6.8,2.0 A 4.8,4.8 0 1 0 10.1,10.2 L 13.4,13.5 L 14.4,12.5 L 11.1,9.2 A 4.8,4.8 0 0 0 6.8,2.0 Z M 6.8,3.3 A 3.5,3.5 0 1 1 3.3,6.8 A 3.5,3.5 0 0 1 6.8,3.3 Z";
-// `textformat.size` (aA): crisp Safari Page Menu vector glyph (small A + large A).
-const ICON_PAGE_MENU: &str = "M 3.8,6.4 L 6.5,12.8 H 5.2 L 4.65,11.3 H 2.95 L 2.4,12.8 H 1.1 Z M 3.8,8.1 L 3.25,10.2 H 4.35 Z M 11.1,3.0 L 14.9,12.8 H 13.45 L 12.55,10.4 H 9.65 L 8.75,12.8 H 7.3 Z M 11.1,5.0 L 10.05,9.1 H 12.15 Z";
-// `arrow.clockwise`: clean thin circular arrow.
-const ICON_RELOAD: &str = "M 12.7,8 A 4.7,4.7 0 1 1 11.1,4.4 L 9.4,4.4 V 5.7 H 13.5 V 1.6 H 12.2 V 3.2 A 6.0,6.0 0 1 0 14.0,8 Z";
-// `plus`: thin-stroke plus.
-const ICON_PLUS: &str =
-    "M 7.3,2.5 H 8.7 V 7.3 H 13.5 V 8.7 H 8.7 V 13.5 H 7.3 V 8.7 H 2.5 V 7.3 H 7.3 Z";
-// `square.and.arrow.up`: rounded square open at top with upward arrow.
-const ICON_SHARE: &str = "M 8,1.8 L 10.9,4.7 L 9.9,5.7 L 8.7,4.5 V 10.2 H 7.3 V 4.5 L 6.1,5.7 L 5.1,4.7 Z M 4.2,6.2 H 5.8 V 7.5 H 4.2 A 0.4,0.4 0 0 0 3.8,7.9 V 12.6 A 0.4,0.4 0 0 0 4.2,13.0 H 11.8 A 0.4,0.4 0 0 0 12.2,12.6 V 7.9 A 0.4,0.4 0 0 0 11.8,7.5 H 10.2 V 6.2 H 11.8 A 1.7,1.7 0 0 1 13.5,7.9 V 12.6 A 1.7,1.7 0 0 1 11.8,14.3 H 4.2 A 1.7,1.7 0 0 1 2.5,12.6 V 7.9 A 1.7,1.7 0 0 1 4.2,6.2 Z";
-// `square.on.square`: two overlapping rounded squares for Tab Overview / Split.
-const ICON_TAB_OVERVIEW: &str = "M 3.6,2.0 H 9.4 A 1.6,1.6 0 0 1 11.0,3.6 V 4.8 H 9.7 V 3.6 A 0.3,0.3 0 0 0 9.4,3.3 H 3.6 A 0.3,0.3 0 0 0 3.3,3.6 V 9.4 A 0.3,0.3 0 0 0 3.6,9.7 H 4.8 V 11.0 H 3.6 A 1.6,1.6 0 0 1 2.0,9.4 V 3.6 A 1.6,1.6 0 0 1 3.6,2.0 Z M 6.6,5.0 H 12.4 A 1.6,1.6 0 0 1 14.0,6.6 V 12.4 A 1.6,1.6 0 0 1 12.4,14.0 H 6.6 A 1.6,1.6 0 0 1 5.0,12.4 V 6.6 A 1.6,1.6 0 0 1 6.6,5.0 Z M 6.6,6.3 A 0.3,0.3 0 0 0 6.3,6.6 V 12.4 A 0.3,0.3 0 0 0 6.6,12.7 H 12.4 A 0.3,0.3 0 0 0 12.7,12.4 V 6.6 A 0.3,0.3 0 0 0 12.4,6.3 Z";
-// `key`: thin-stroke key icon for Password Vault (distinct from address bar padlock).
-const ICON_KEY: &str = "M 5.2,4.8 A 3.2,3.2 0 1 0 8.2,8.7 H 11.0 V 10.5 H 12.3 V 8.7 H 13.3 V 10.5 H 14.6 V 7.3 H 8.2 A 3.2,3.2 0 0 0 5.2,4.8 Z M 5.2,6.2 A 1.8,1.8 0 1 1 5.2,9.8 A 1.8,1.8 0 1 1 5.2,6.2 Z";
-// `ellipsis.circle`: thin circle with 3 centered dots for Settings / More.
-// Clean Safari borderless `⋯` (three horizontal dots, no outer circle).
-const ICON_MORE: &str = "M 2.6,8 A 1.15,1.15 0 1 1 4.9,8 A 1.15,1.15 0 1 1 2.6,8 Z M 6.85,8 A 1.15,1.15 0 1 1 9.15,8 A 1.15,1.15 0 1 1 6.85,8 Z M 11.1,8 A 1.15,1.15 0 1 1 13.4,8 A 1.15,1.15 0 1 1 11.1,8 Z";
-// `rectangle.split.2x1`: two side-by-side rounded rectangles for Safari Split View.
-const ICON_SPLIT_VIEW: &str = "M 2.4,2.4 H 6.1 A 1.3,1.3 0 0 1 7.4,3.7 V 12.3 A 1.3,1.3 0 0 1 6.1,13.6 H 2.4 A 1.3,1.3 0 0 1 1.1,12.3 V 3.7 A 1.3,1.3 0 0 1 2.4,2.4 Z M 2.5,3.7 V 12.3 H 6.0 V 3.7 Z M 9.9,2.4 H 13.6 A 1.3,1.3 0 0 1 14.9,3.7 V 12.3 A 1.3,1.3 0 0 1 13.6,13.6 H 9.9 A 1.3,1.3 0 0 1 8.6,12.3 V 3.7 A 1.3,1.3 0 0 1 9.9,2.4 Z M 10.0,3.7 V 12.3 H 13.5 V 3.7 Z";
-// `arrow.down.circle`: clean downward arrow for Safari Downloads button.
-const ICON_DOWNLOAD_ARROW: &str =
-    "M 7.3,3.2 H 8.7 V 9.8 L 10.7,7.8 L 11.7,8.8 L 8.0,12.5 L 4.3,8.8 L 5.3,7.8 L 7.3,9.8 Z";
-// Optional Reader Mode (`doc.plaintext`) & PiP (`pip`) icons when enabled in Customize.
-const ICON_READER: &str = "M 3.6,2.0 H 12.4 A 1.4,1.4 0 0 1 13.8,3.4 V 12.6 A 1.4,1.4 0 0 1 12.4,14.0 H 3.6 A 1.4,1.4 0 0 1 2.2,12.6 V 3.4 A 1.4,1.4 0 0 1 3.6,2.0 Z M 3.6,3.3 V 12.7 H 12.4 V 3.3 Z M 4.8,5.2 H 11.2 V 6.4 H 4.8 Z M 4.8,7.6 H 11.2 V 8.8 H 4.8 Z M 4.8,10.0 H 8.8 V 11.2 H 4.8 Z";
-const ICON_PIP: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.7 A 0.5,0.5 0 0 0 2.7,4.2 V 11.8 A 0.5,0.5 0 0 0 3.2,12.3 H 12.8 A 0.5,0.5 0 0 0 13.3,11.8 V 4.2 A 0.5,0.5 0 0 0 12.8,3.7 Z M 7.6,7.6 H 12.0 V 11.0 H 7.6 Z";
-const ICON_CLOSE: &str = "M 3.9,2.8 L 8,6.9 L 12.1,2.8 L 13.2,3.9 L 9.1,8 L 13.2,12.1 L 12.1,13.2 L 8,9.1 L 3.9,13.2 L 2.8,12.1 L 6.9,8 L 2.8,3.9 Z";
-const ICON_SMALL_CLOSE: &str = "M 4.6,3.8 L 7.5,6.7 L 10.4,3.8 L 11.2,4.6 L 8.3,7.5 L 11.2,10.4 L 10.4,11.2 L 7.5,8.3 L 4.6,11.2 L 3.8,10.4 L 6.7,7.5 L 3.8,4.6 Z";
-const ICON_GLOBE: &str = "M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 Z M 8,3.3 C 9.3,3.3 10.4,5.3 10.5,7.3 H 5.5 C 5.6,5.3 6.7,3.3 8,3.3 Z M 5.5,8.7 H 10.5 C 10.4,10.7 9.3,12.7 8,12.7 C 6.7,12.7 5.6,10.7 5.5,8.7 Z";
-const ICON_MINIMIZE: &str = "M 3,7.4 H 13 V 8.6 H 3 Z";
-const ICON_MAXIMIZE: &str = "M 3,3 H 13 V 13 H 3 Z M 4.3,4.3 V 11.7 H 11.7 V 4.3 Z";
-const ICON_RESTORE: &str = "M 5,2.5 H 13.5 V 11 H 12.2 V 3.8 H 5 Z M 2.5,5 H 11 V 13.5 H 2.5 Z M 3.8,6.3 V 12.2 H 9.7 V 6.3 Z";
+// Verified Windows 11 Segoe Fluent Icons Unicode glyphs (16px crisp vector outlines).
+const GLYPH_SIDEBAR: &str = "\u{E8A0}"; // OpenPane
+const GLYPH_BACK: &str = "\u{E76B}"; // ChevronLeft
+const GLYPH_FORWARD: &str = "\u{E76C}"; // ChevronRight
+const GLYPH_SHIELD: &str = "\u{EA18}"; // DefenderApp
+const GLYPH_LOCK: &str = "\u{E72E}"; // Lock
+const GLYPH_SEARCH: &str = "\u{E721}"; // Search
+const GLYPH_RELOAD: &str = "\u{E72C}"; // Refresh
+const GLYPH_PLUS: &str = "\u{E710}"; // Add
+const GLYPH_SHARE: &str = "\u{E72D}"; // Share
+const GLYPH_TAB_OVERVIEW: &str = "\u{E8C8}"; // Copy (two overlapping rounded squares)
+const GLYPH_KEY: &str = "\u{E8D7}"; // Permissions (key outline)
+const GLYPH_DOWNLOAD: &str = "\u{E896}"; // Download
+const GLYPH_READER: &str = "\u{E736}"; // ReadingMode
+const GLYPH_PIP: &str = "\u{E8A7}"; // OpenInNewWindow
+const GLYPH_CLOSE: &str = "\u{E8BB}"; // ChromeClose
+const GLYPH_SMALL_CLOSE: &str = "\u{E711}"; // Cancel
+const GLYPH_GLOBE: &str = "\u{E774}"; // Globe
+const GLYPH_MINIMIZE: &str = "\u{E921}"; // ChromeMinimize
+const GLYPH_MAXIMIZE: &str = "\u{E922}"; // ChromeMaximize
+const GLYPH_RESTORE: &str = "\u{E923}"; // ChromeRestore
 
 /// Tab representation displayed inline when [`TabBarMode::Compact`] is active.
 #[derive(Debug, Clone)]
@@ -247,7 +224,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
 
     let sidebar_toggle_pill = || -> View {
         let on_sb = callbacks.on_sidebar.clone();
-        let sb_btn = square_icon_button(ICON_SIDEBAR, glyph_fg, true, on_sb);
+        let sb_btn = square_icon_button(GLYPH_SIDEBAR, glyph_fg, true, on_sb);
         floating_glass_circle_frosted(sb_btn, light, model.sidebar_visible)
     };
 
@@ -258,7 +235,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             .vertical_alignment(VerticalAlignment::Center)
             .children((
                 grouped_segment_button(
-                    ICON_BACK,
+                    GLYPH_BACK,
                     model.can_go_back,
                     false,
                     back_pulse,
@@ -266,7 +243,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
                 ),
                 pill_divider(light),
                 grouped_segment_button(
-                    ICON_FORWARD,
+                    GLYPH_FORWARD,
                     model.can_go_forward,
                     false,
                     fwd_pulse,
@@ -311,8 +288,12 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         } else {
             Color::argb(0x28, 0xFF, 0xFF, 0xFF)
         };
-        let group_btn =
-            square_icon_button(ICON_TAB_GROUP, glyph_fg, true, callbacks.on_create_group);
+        let group_btn = square_view_button(
+            new_tab_group_icon(glyph_fg),
+            glyph_fg,
+            true,
+            callbacks.on_create_group,
+        );
         let new_group_pill = floating_glass_circle_frosted(group_btn, light, false);
         let mut header_right_btns: Vec<(Key, View)> =
             vec![(Key::from("sb-new-group"), new_group_pill)];
@@ -409,21 +390,21 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     if model.toolbar.is_visible(ToolbarItemId::SplitView) {
         right_items.push(floating_glass_circle(
-            square_icon_button(ICON_SPLIT_VIEW, glyph_fg, true, callbacks.on_split_view),
+            square_view_button(split_view_icon(), glyph_fg, true, callbacks.on_split_view),
             light,
             model.split_active,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::ReaderMode) {
         right_items.push(floating_glass_circle(
-            square_icon_button(ICON_READER, glyph_fg, true, callbacks.on_reader_mode),
+            square_icon_button(GLYPH_READER, glyph_fg, true, callbacks.on_reader_mode),
             light,
             model.reader_active,
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::Pip) {
         right_items.push(floating_glass_circle(
-            square_icon_button(ICON_PIP, glyph_fg, true, callbacks.on_pip),
+            square_icon_button(GLYPH_PIP, glyph_fg, true, callbacks.on_pip),
             light,
             model.pip_active,
         ));
@@ -431,7 +412,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     if model.toolbar.is_visible(ToolbarItemId::PasswordVault) {
         let vault_on = model.vault_unlocked || model.active_popover == PopoverKind::VaultQuick;
         right_items.push(floating_glass_circle(
-            square_icon_button(ICON_KEY, glyph_fg, true, callbacks.on_vault),
+            square_icon_button(GLYPH_KEY, glyph_fg, true, callbacks.on_vault),
             light,
             vault_on,
         ));
@@ -443,7 +424,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         grouped_right.push((
             Key::from("grp-share"),
             grouped_segment_button(
-                ICON_SHARE,
+                GLYPH_SHARE,
                 true,
                 model.active_popover == PopoverKind::ShareHandoff,
                 0.0,
@@ -454,14 +435,14 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     grouped_right.push((
         Key::from("grp-new-tab"),
-        grouped_segment_button(ICON_PLUS, true, false, 0.0, callbacks.on_new_tab),
+        grouped_segment_button(GLYPH_PLUS, true, false, 0.0, callbacks.on_new_tab),
     ));
     if model.toolbar.is_visible(ToolbarItemId::TabOverview) {
         grouped_right.push((Key::from("grp-div-2"), pill_divider(light)));
         grouped_right.push((
             Key::from("grp-overview"),
             grouped_segment_button(
-                ICON_TAB_OVERVIEW,
+                GLYPH_TAB_OVERVIEW,
                 true,
                 model.active_popover == PopoverKind::TabOverview,
                 0.0,
@@ -480,7 +461,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     ));
 
     right_items.push(floating_glass_circle(
-        square_icon_button(ICON_MORE, glyph_fg, true, callbacks.on_menu),
+        square_view_button(more_dots_icon(glyph_fg), glyph_fg, true, callbacks.on_menu),
         light,
         model.active_popover == PopoverKind::ActionsAndCustomize,
     ));
@@ -499,20 +480,20 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         .into();
     right_items.push(divider);
     right_items.push(caption_path_button(
-        ICON_MINIMIZE,
+        GLYPH_MINIMIZE,
         false,
         callbacks.on_minimize,
     ));
     right_items.push(caption_path_button(
         if model.is_maximized {
-            ICON_RESTORE
+            GLYPH_RESTORE
         } else {
-            ICON_MAXIMIZE
+            GLYPH_MAXIMIZE
         },
         false,
         callbacks.on_maximize_restore,
     ));
-    right_items.push(caption_path_button(ICON_CLOSE, true, callbacks.on_close));
+    right_items.push(caption_path_button(GLYPH_CLOSE, true, callbacks.on_close));
 
     let keyed_right: Vec<(Key, View)> = right_items
         .into_iter()
@@ -601,14 +582,7 @@ fn build_address_pill(
                 .content(
                     compact_button(24.0, 24.0, true, on_add_bookmark)
                         .resource_overrides(zero_padding_fg_overrides(capsule_fg))
-                        .content(
-                            PathIcon::new()
-                                .data(ICON_PLUS)
-                                .width(13.0)
-                                .height(13.0)
-                                .horizontal_alignment(HorizontalAlignment::Center)
-                                .vertical_alignment(VerticalAlignment::Center),
-                        ),
+                        .content(vector_icon(GLYPH_PLUS)),
                 )
                 .into(),
         ));
@@ -625,7 +599,7 @@ fn build_address_pill(
             Border::new()
                 .margin(Thickness::new(2.0, 0.0, 2.0, 0.0))
                 .vertical_alignment(VerticalAlignment::Center)
-                .content(vector_icon(ICON_LOCK))
+                .content(vector_icon(GLYPH_LOCK))
                 .into(),
         ));
     }
@@ -671,11 +645,7 @@ fn build_address_pill(
             .horizontal_alignment(HorizontalAlignment::Center)
             .vertical_alignment(VerticalAlignment::Center)
             .children((
-                PathIcon::new()
-                    .data(ICON_SEARCH)
-                    .width(13.0)
-                    .height(13.0)
-                    .vertical_alignment(VerticalAlignment::Center),
+                vector_icon(GLYPH_SEARCH),
                 TextBlock::new()
                     .text(placeholder)
                     .font_size(13.0)
@@ -706,7 +676,7 @@ fn build_address_pill(
             .children((
                 Border::new()
                     .vertical_alignment(VerticalAlignment::Center)
-                    .content(vector_icon(ICON_LOCK)),
+                    .content(vector_icon(GLYPH_LOCK)),
                 TextBlock::new()
                     .text(model.url.clone())
                     .font_size(13.0)
@@ -753,9 +723,9 @@ fn build_address_pill(
     };
     let reload_button = pulsed_path_button(
         if model.is_loading {
-            ICON_CLOSE
+            GLYPH_CLOSE
         } else {
-            ICON_RELOAD
+            GLYPH_RELOAD
         },
         34.0,
         28.0,
@@ -874,9 +844,9 @@ fn build_compact_strip(
                 .into()
         } else {
             vector_icon(if tab.is_loading {
-                ICON_RELOAD
+                GLYPH_RELOAD
             } else {
-                ICON_GLOBE
+                GLYPH_GLOBE
             })
             .into()
         };
@@ -912,7 +882,7 @@ fn build_compact_strip(
             );
 
         let close_btn =
-            compact_button(36.0, 26.0, true, tab.on_close).content(vector_icon(ICON_SMALL_CLOSE));
+            compact_button(36.0, 26.0, true, tab.on_close).content(vector_icon(GLYPH_SMALL_CLOSE));
 
         let (pill_bg, pill_border) = if light {
             (
@@ -960,7 +930,7 @@ fn build_compact_strip(
                 .keyed_children(children),
         );
 
-    let add_btn_view = path_button(ICON_PLUS, COMPACT_ADD_BTN_W, 28.0, true, on_new_tab);
+    let add_btn_view = path_button(GLYPH_PLUS, COMPACT_ADD_BTN_W, 28.0, true, on_new_tab);
     let add_btn = Border::new()
         .vertical_alignment(VerticalAlignment::Center)
         .grid_column(2)
@@ -978,7 +948,14 @@ fn build_compact_strip(
 fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
     let btn: View = compact_button(38.0, 28.0, true, on_click)
         .vertical_alignment(VerticalAlignment::Center)
-        .content(vector_icon(ICON_PAGE_MENU))
+        .content(
+            TextBlock::new()
+                .text("aA")
+                .font_size(12.0)
+                .font_weight(FontWeight::SemiBold)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .vertical_alignment(VerticalAlignment::Center),
+        )
         .into();
     if active {
         Border::new()
@@ -1006,7 +983,7 @@ fn privacy_shield_button(blocked: u64, light: bool, on_click: Callback<()>) -> V
             .spacing(4.0)
             .vertical_alignment(VerticalAlignment::Center)
             .children((
-                vector_icon(ICON_SHIELD),
+                vector_icon(GLYPH_SHIELD),
                 TextBlock::new()
                     .text(blocked.to_string())
                     .font_size(11.0)
@@ -1023,7 +1000,7 @@ fn privacy_shield_button(blocked: u64, light: bool, on_click: Callback<()>) -> V
             .content(inner)
             .into()
     } else {
-        square_icon_button(ICON_SHIELD, fg, true, on_click)
+        square_icon_button(GLYPH_SHIELD, fg, true, on_click)
     }
 }
 
@@ -1036,13 +1013,57 @@ fn drag_spacer(col: i32) -> View {
         .into()
 }
 
-fn vector_icon(data: &str) -> PathIcon {
-    PathIcon::new()
-        .data(data)
+fn vector_icon(glyph: &str) -> FontIcon {
+    FontIcon::new()
+        .glyph(glyph)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+}
+
+fn split_view_icon() -> View {
+    SymbolIcon::new()
+        .symbol(Symbol::TwoPage)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+        .into()
+}
+
+fn new_tab_group_icon(fg: Color) -> View {
+    Grid::new()
         .width(16.0)
         .height(16.0)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
+        .children((
+            vector_icon(GLYPH_TAB_OVERVIEW),
+            TextBlock::new()
+                .text("+")
+                .font_size(8.5)
+                .font_weight(FontWeight::Bold)
+                .foreground(Brush::from(fg))
+                .margin(Thickness::new(3.0, 2.0, 0.0, 0.0))
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .vertical_alignment(VerticalAlignment::Center),
+        ))
+        .into()
+}
+
+fn more_dots_icon(fg: Color) -> View {
+    let dot = || {
+        Border::new()
+            .width(3.0)
+            .height(3.0)
+            .corner_radius(CornerRadius::uniform(1.5))
+            .background(Brush::from(fg))
+            .vertical_alignment(VerticalAlignment::Center)
+    };
+    StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(2.5)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+        .children((dot(), dot(), dot()))
+        .into()
 }
 
 fn zero_padding_overrides() -> ResourceOverrides {
@@ -1087,7 +1108,7 @@ fn path_button(data: &str, width: f64, height: f64, enabled: bool, on_click: Cal
         .into()
 }
 
-fn square_icon_button(data: &str, fg: Color, enabled: bool, on_click: Callback<()>) -> View {
+fn square_view_button(content: View, fg: Color, enabled: bool, on_click: Callback<()>) -> View {
     let btn = Button::new()
         .min_width(32.0)
         .min_height(32.0)
@@ -1103,14 +1124,7 @@ fn square_icon_button(data: &str, fg: Color, enabled: bool, on_click: Callback<(
         .vertical_content_alignment(VerticalAlignment::Center)
         .is_enabled(enabled)
         .on_click(on_click)
-        .content(
-            PathIcon::new()
-                .data(data)
-                .width(15.0)
-                .height(15.0)
-                .horizontal_alignment(HorizontalAlignment::Center)
-                .vertical_alignment(VerticalAlignment::Center),
-        );
+        .content(content);
     Border::new()
         .width(32.0)
         .height(32.0)
@@ -1119,6 +1133,10 @@ fn square_icon_button(data: &str, fg: Color, enabled: bool, on_click: Callback<(
         .vertical_alignment(VerticalAlignment::Center)
         .content(btn)
         .into()
+}
+
+fn square_icon_button(glyph: &str, fg: Color, enabled: bool, on_click: Callback<()>) -> View {
+    square_view_button(vector_icon(glyph).into(), fg, enabled, on_click)
 }
 
 fn grouped_segment_button(
@@ -1312,11 +1330,7 @@ fn downloads_progress_button(
             .horizontal_alignment(HorizontalAlignment::Center)
             .vertical_alignment(VerticalAlignment::Center)
             .children((
-                PathIcon::new()
-                    .data(ICON_DOWNLOAD_ARROW)
-                    .width(14.0)
-                    .height(14.0)
-                    .horizontal_alignment(HorizontalAlignment::Center),
+                vector_icon(GLYPH_DOWNLOAD),
                 Border::new()
                     .width(22.0)
                     .height(3.0)
@@ -1334,7 +1348,7 @@ fn downloads_progress_button(
             ))
             .into()
     } else {
-        vector_icon(ICON_DOWNLOAD_ARROW).into()
+        vector_icon(GLYPH_DOWNLOAD).into()
     };
 
     let bounce_pad = (bounce.clamp(0.0, 1.0) * 3.0).round();

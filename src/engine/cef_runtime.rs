@@ -830,6 +830,7 @@ mod imp {
                             false,
                             &[],
                         );
+                        host.was_hidden(0);
                         host.was_resized();
                     }
                 } else {

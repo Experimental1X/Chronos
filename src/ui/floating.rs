@@ -1662,7 +1662,15 @@ impl Component for FloatingToolbarPopoverWindow {
                 .children((caret, body_slot))
         };
 
-        Border::new().content(layout).into()
+        let root_bg = if is_light {
+            Color::rgb(0xFC, 0xFC, 0xFD)
+        } else {
+            Color::rgb(0x1C, 0x1C, 0x1E)
+        };
+        Border::new()
+            .background(Brush::from(root_bg))
+            .content(layout)
+            .into()
     }
 
     fn update(&mut self, message: Self::Message, context: &ComponentContext<Self>) {
@@ -1767,8 +1775,8 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.enter_anim = 0.0;
                     } else if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
-                        if self.paint_wait_ticks >= 3 {
-                            self.enter_anim = 0.05;
+                        if self.paint_wait_ticks >= 4 {
+                            self.enter_anim = 0.15;
                             host::show_floating_popup_window(win, false);
                             self.popup_shown = true;
                             self.opened_at = Instant::now();

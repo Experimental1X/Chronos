@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows_reactor::{
-    App, Border, ChildrenControl, Component, ComponentContext, CompositionHostEvent,
+    App, Border, Brush, ChildrenControl, Color, Component, ComponentContext, CompositionHostEvent,
     ContentControl, ElementRef, Grid, GridChildExt, GridLength, LayoutControl, TextBox, Thickness,
     View, ViewContext, WindowBackdrop, WindowSize, WindowVisuals,
 };
@@ -2833,14 +2833,23 @@ impl Component for ChronosNaviApp {
         let row0_h = cfg.tab_bar_mode.top_bar_height();
         let row1_h = cfg.tab_bar_mode.tab_strip_height();
 
-        Grid::new()
+        let root_bg = if cfg.theme.is_light() {
+            Color::rgb(0xF5, 0xF5, 0xF7)
+        } else {
+            Color::rgb(0x1C, 0x1C, 0x1E)
+        };
+        let shell = Grid::new()
             .columns([GridLength::Star(1.0)])
             .rows([
                 GridLength::Pixel(row0_h),
                 GridLength::Pixel(row1_h),
                 GridLength::Star(1.0),
             ])
-            .children((top_bar_wrap, tab_strip_wrap, main_pane, sidebar_view))
+            .children((top_bar_wrap, tab_strip_wrap, main_pane, sidebar_view));
+        Border::new()
+            .background(Brush::from(root_bg))
+            .content(shell)
+            .into()
     }
 
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
@@ -3422,14 +3431,17 @@ impl Component for ChronosNaviApp {
                 if let Some(started) = self.sidebar_anim_started {
                     let elapsed = started.elapsed().as_secs_f64();
                     let eased = platform::composition::apple_spring_progress_params(
-                        elapsed, 0.22, 0.88, 0.050,
+                        elapsed, 0.20, 0.92, 0.048,
                     );
                     self.sidebar_anim =
                         self.sidebar_anim_from + (target_sidebar - self.sidebar_anim_from) * eased;
-                    if elapsed >= 0.22 {
+                    if elapsed >= 0.20 {
                         self.sidebar_anim = target_sidebar;
                         self.sidebar_anim_from = target_sidebar;
                         self.sidebar_anim_started = None;
+                        if !self.sidebar_visible {
+                            need_viewport_sync = true;
+                        }
                     }
                 } else {
                     self.sidebar_anim = target_sidebar;
@@ -4047,9 +4059,6 @@ impl ChronosNaviApp {
         context: &mut ViewContext<Self>,
     ) -> View {
         let vertical_tabs_mode = cfg.tab_bar_mode == TabBarMode::Vertical;
-        if !self.sidebar_visible && self.sidebar_anim <= 0.01 {
-            return View::empty();
-        }
         let active_id = self.tabs.active_tab_id();
         let tabs: Vec<ui::sidebar::SidebarTabEntry> = self
             .tabs
