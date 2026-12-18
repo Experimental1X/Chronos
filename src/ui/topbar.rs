@@ -8,9 +8,8 @@ use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
     ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontWeight, Grid,
     GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator, KeyAccelerators,
-    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, ScrollBarVisibility,
-    ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming, Thickness, VerticalAlignment, View,
-    ViewContext,
+    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, StackPanel, TextBlock,
+    TextBox, TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
 };
 
 use crate::tabs::{TabBarMode, TabId, ToolbarConfig, ToolbarItemId};
@@ -38,8 +37,6 @@ const COMPACT_ADD_BTN_W: f64 = 38.0;
 const SEPARATE_ADDRESS_PILL_W: f64 = 520.0;
 
 // Authentic macOS 27 Golden Gate Safari SF-Symbol 16x16 thin-stroke vector paths.
-// `plus.square.on.square`: crisp overlapping squares with a centered `+` (zero sub-pixel arcs).
-const ICON_TAB_GROUP: &str = "M 2,2 H 10 V 4.5 H 8.7 V 3.3 H 3.3 V 8.7 H 4.5 V 10 H 2 Z M 5.5,5.5 H 14 V 14 H 5.5 Z M 6.8,6.8 V 12.7 H 12.7 V 6.8 Z M 9.15,7.7 H 10.35 V 9.15 H 11.8 V 10.35 H 10.35 V 11.8 H 9.15 V 10.35 H 7.7 V 9.15 H 9.15 Z";
 // `sidebar.left`: rounded rect, divider at x=5.4, 2 horizontal bars in left pane.
 const ICON_SIDEBAR: &str = "M 3.2,2.4 H 12.8 A 1.8,1.8 0 0 1 14.6,4.2 V 11.8 A 1.8,1.8 0 0 1 12.8,13.6 H 3.2 A 1.8,1.8 0 0 1 1.4,11.8 V 4.2 A 1.8,1.8 0 0 1 3.2,2.4 Z M 3.2,3.6 A 0.6,0.6 0 0 0 2.6,4.2 V 11.8 A 0.6,0.6 0 0 0 3.2,12.4 H 5.6 V 3.6 Z M 6.8,3.6 V 12.4 H 12.8 A 0.6,0.6 0 0 0 13.4,11.8 V 4.2 A 0.6,0.6 0 0 0 12.8,3.6 Z M 3.3,5.1 H 5.0 V 6.0 H 3.3 Z M 3.3,7.5 H 5.0 V 8.4 H 3.3 Z M 3.3,9.9 H 5.0 V 10.8 H 3.3 Z";
 // `chevron.left` & `chevron.right`: crisp 1.4px thin chevrons.
@@ -56,6 +53,9 @@ const ICON_RELOAD: &str = "M 12.7,8 A 4.7,4.7 0 1 1 11.1,4.4 L 9.4,4.4 V 5.7 H 1
 // `plus`: thin-stroke plus.
 const ICON_PLUS: &str =
     "M 7.3,2.5 H 8.7 V 7.3 H 13.5 V 8.7 H 8.7 V 13.5 H 7.3 V 8.7 H 2.5 V 7.3 H 7.3 Z";
+// Centered 12x12 thin-stroke plus for the 24x24 URL capsule quick-bookmark button.
+const ICON_PLUS_12: &str =
+    "M 5.3,1.5 H 6.7 V 5.3 H 10.5 V 6.7 H 6.7 V 10.5 H 5.3 V 6.7 H 1.5 V 5.3 H 5.3 Z";
 // `square.and.arrow.up`: rounded square open at top with upward arrow.
 const ICON_SHARE: &str = "M 8,1.8 L 10.9,4.7 L 9.9,5.7 L 8.7,4.5 V 10.2 H 7.3 V 4.5 L 6.1,5.7 L 5.1,4.7 Z M 4.2,6.2 H 5.8 V 7.5 H 4.2 A 0.4,0.4 0 0 0 3.8,7.9 V 12.6 A 0.4,0.4 0 0 0 4.2,13.0 H 11.8 A 0.4,0.4 0 0 0 12.2,12.6 V 7.9 A 0.4,0.4 0 0 0 11.8,7.5 H 10.2 V 6.2 H 11.8 A 1.7,1.7 0 0 1 13.5,7.9 V 12.6 A 1.7,1.7 0 0 1 11.8,14.3 H 4.2 A 1.7,1.7 0 0 1 2.5,12.6 V 7.9 A 1.7,1.7 0 0 1 4.2,6.2 Z";
 // `square.on.square`: two overlapping rounded squares for Tab Overview / Split.
@@ -135,7 +135,6 @@ pub struct TopBarModel {
 pub struct TopBarCallbacks {
     pub address_ref: ElementRef<TextBox>,
     pub on_sidebar: Callback<()>,
-    pub on_create_group: Callback<()>,
     pub on_back: Callback<()>,
     pub on_forward: Callback<()>,
     pub on_reload: Callback<()>,
@@ -172,21 +171,22 @@ pub fn compute_drag_layout(
     total_tabs: usize,
     downloads_visible: bool,
 ) -> TopBarDragLayout {
-    let sidebar_width = if sidebar_open { 240.0 } else { 0.0 };
+    let _ = sidebar_open;
+    let sidebar_width = 0.0;
     let brand_width = 0.0;
-    let sidebar_btn_w = if !sidebar_open && toolbar.is_visible(ToolbarItemId::Sidebar) {
+    let sidebar_btn_w = if toolbar.is_visible(ToolbarItemId::Sidebar) {
         48.0
     } else {
         0.0
     };
     let shield_w = if toolbar.is_visible(ToolbarItemId::PrivacyShield) {
-        48.0
+        70.0
     } else {
         0.0
     };
-    let left_controls_width = sidebar_width + 10.0 + sidebar_btn_w + 76.0 + shield_w + 8.0;
+    let left_controls_width = 14.0 + sidebar_btn_w + 80.0 + shield_w + 12.0;
 
-    let mut right_btn_count = 2usize; // Always-present New Tab (+) + More / Browser Menu
+    let mut right_btn_count = 1usize; // More / Browser Menu
     if downloads_visible {
         right_btn_count += 1;
     }
@@ -208,9 +208,11 @@ pub fn compute_drag_layout(
     if toolbar.is_visible(ToolbarItemId::PasswordVault) {
         right_btn_count += 1;
     }
-    // Right cluster: margins + glass pill borders/spacings + action buttons + divider + 3 caption buttons.
-    let right_controls_width =
-        56.0 + (right_btn_count as f64) * (TOOLBAR_BTN_W + 4.0) + 11.0 + 3.0 * (40.0 + 2.0);
+    // Right cluster: margin(4,6) + action buttons + divider(9) + 3 caption buttons(40) + spacing(2).
+    let right_controls_width = 10.0
+        + (right_btn_count as f64) * (TOOLBAR_BTN_W + 2.0)
+        + 11.0
+        + 3.0 * (TOOLBAR_BTN_W + 2.0);
 
     let inactive_tabs = total_tabs.saturating_sub(1);
     let compact_content_width = 6.0
@@ -235,34 +237,25 @@ pub fn compute_drag_layout(
 /// Builds the live, interactive Liquid Glass top bar for Compact or Separate mode.
 pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> View {
     let light = model.is_light && !model.is_private;
-    let glyph_fg = if light {
-        Color::rgb(0x3A, 0x3A, 0x3C)
-    } else {
-        Color::rgb(0xE5, 0xE5, 0xEA)
-    };
     let (pulse_kind, pulse_amt) = model.nav_press_pulse;
     let back_pulse = if pulse_kind == 1 { pulse_amt } else { 0.0 };
     let fwd_pulse = if pulse_kind == 2 { pulse_amt } else { 0.0 };
 
-    let sidebar_toggle_pill = || -> View {
-        let sb_btn: View = compact_button(38.0, 32.0, true, callbacks.on_sidebar.clone())
-            .resource_overrides(zero_padding_fg_overrides(glyph_fg))
-            .content(
-                PathIcon::new()
-                    .data(ICON_SIDEBAR)
-                    .width(15.0)
-                    .height(15.0)
-                    .horizontal_alignment(HorizontalAlignment::Center)
-                    .vertical_alignment(VerticalAlignment::Center),
-            )
-            .into();
-        floating_glass_pill(
-            wrap_active_tint(sb_btn, model.sidebar_visible),
+    let mut left_items: Vec<View> = Vec::new();
+    if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
+        left_items.push(floating_glass_pill(
+            accent_path_button(
+                ICON_SIDEBAR,
+                38.0,
+                TOOLBAR_BTN_H,
+                true,
+                model.sidebar_visible,
+                callbacks.on_sidebar,
+            ),
             light,
             model.sidebar_visible,
-        )
-    };
-
+        ));
+    }
     let nav_pill = floating_glass_pill(
         StackPanel::new()
             .orientation(Orientation::Horizontal)
@@ -291,14 +284,9 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         light,
         false,
     );
-
-    let mut content_left_items: Vec<View> = Vec::new();
-    if !model.sidebar_visible && model.toolbar.is_visible(ToolbarItemId::Sidebar) {
-        content_left_items.push(sidebar_toggle_pill());
-    }
-    content_left_items.push(nav_pill);
+    left_items.push(nav_pill);
     if model.toolbar.is_visible(ToolbarItemId::PrivacyShield) {
-        content_left_items.push(floating_glass_pill(
+        left_items.push(floating_glass_pill(
             privacy_shield_button(
                 model.blocked_site_count,
                 model.active_popover == PopoverKind::PrivacyReport,
@@ -310,74 +298,18 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         ));
     }
 
-    let keyed_content_left: Vec<(Key, View)> = content_left_items
+    let keyed_left: Vec<(Key, View)> = left_items
         .into_iter()
         .enumerate()
         .map(|(i, v)| (Key::from(i), v))
         .collect();
-    let content_left_stack = StackPanel::new()
+    let left_controls = StackPanel::new()
         .orientation(Orientation::Horizontal)
         .spacing(6.0)
         .margin(Thickness::new(10.0, 0.0, 4.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
-        .keyed_children(keyed_content_left);
-
-    let left_controls: View = if model.sidebar_visible {
-        let sb_divider = if light {
-            Color::rgb(0xD2, 0xD2, 0xD7)
-        } else {
-            Color::argb(0x28, 0xFF, 0xFF, 0xFF)
-        };
-        let group_btn: View = compact_button(38.0, 32.0, true, callbacks.on_create_group)
-            .resource_overrides(zero_padding_fg_overrides(glyph_fg))
-            .content(
-                PathIcon::new()
-                    .data(ICON_TAB_GROUP)
-                    .width(15.0)
-                    .height(15.0)
-                    .horizontal_alignment(HorizontalAlignment::Center)
-                    .vertical_alignment(VerticalAlignment::Center),
-            )
-            .into();
-        let new_group_pill = floating_glass_pill(group_btn, light, false);
-        let sidebar_header_slot = Border::new()
-            .width(crate::ui::sidebar::SIDEBAR_WIDTH_DIPS)
-            .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
-            .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
-            .border_brush(Brush::from(sb_divider))
-            .vertical_alignment(VerticalAlignment::Stretch)
-            .content(
-                Grid::new()
-                    .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
-                    .children((
-                        Border::new()
-                            .vertical_alignment(VerticalAlignment::Center)
-                            .grid_column(0)
-                            .content(if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
-                                sidebar_toggle_pill()
-                            } else {
-                                View::empty()
-                            }),
-                        drag_spacer(1),
-                        Border::new()
-                            .vertical_alignment(VerticalAlignment::Center)
-                            .grid_column(2)
-                            .content(new_group_pill),
-                    )),
-            );
-        StackPanel::new()
-            .orientation(Orientation::Horizontal)
-            .spacing(0.0)
-            .vertical_alignment(VerticalAlignment::Stretch)
-            .grid_column(0)
-            .children((sidebar_header_slot, content_left_stack))
-            .into()
-    } else {
-        Border::new()
-            .grid_column(0)
-            .content(content_left_stack)
-            .into()
-    };
+        .grid_column(0)
+        .keyed_children(keyed_left);
 
     let address_pill = build_address_pill(
         model,
@@ -401,10 +333,10 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             model.always_show_website_titles,
             light,
         );
-        Border::new()
+        Grid::new()
+            .columns([GridLength::Auto, GridLength::Star(1.0)])
             .grid_column(1)
-            .vertical_alignment(VerticalAlignment::Center)
-            .content(strip)
+            .children((strip, drag_spacer(1)))
             .into()
     } else {
         let pill_wrap = Border::new()
@@ -642,30 +574,30 @@ fn build_address_pill(
     on_suggest_down: Callback<()>,
 ) -> View {
     let _ = (on_suggest_up, on_suggest_down);
-    let placeholder = if model.address_editing {
-        ""
-    } else if model.is_private {
+    let placeholder = if model.is_private {
         "Private Browsing — Search or enter website"
     } else {
         "Search or enter website name"
     };
 
-    let light = model.is_light && !model.is_private;
-    let capsule_fg = if light {
-        Color::rgb(0x3A, 0x3A, 0x3C)
-    } else {
-        Color::rgb(0xE5, 0xE5, 0xEA)
-    };
     let unfocused_domain = !model.show_full_url && !model.address_editing && model.has_active_url;
     let mut leading_items: Vec<(Key, View)> = Vec::new();
     if model.has_active_url {
         leading_items.push((
             Key::from("add-bookmark"),
-            compact_button(36.0, 28.0, true, on_add_bookmark)
-                .resource_overrides(zero_padding_fg_overrides(capsule_fg))
+            Button::new()
+                .min_width(0.0)
+                .min_height(0.0)
+                .width(24.0)
+                .height(24.0)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding_overrides())
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .on_click(on_add_bookmark)
                 .content(
                     PathIcon::new()
-                        .data(ICON_PLUS)
+                        .data(ICON_PLUS_12)
                         .width(12.0)
                         .height(12.0)
                         .horizontal_alignment(HorizontalAlignment::Center)
@@ -674,10 +606,10 @@ fn build_address_pill(
                 .into(),
         ));
     } else {
-        // Reserve fixed 36px space on the left so Lock/URL never jump horizontally.
+        // Reserve fixed 24px space on the left so Lock/URL never jump horizontally.
         leading_items.push((
             Key::from("add-bookmark-spacer"),
-            Border::new().width(36.0).height(28.0).into(),
+            Border::new().width(24.0).height(24.0).into(),
         ));
     }
     if !unfocused_domain {
@@ -715,6 +647,7 @@ fn build_address_pill(
         .grid_column(0)
         .keyed_children(leading_items);
 
+    let light = model.is_light && !model.is_private;
     let primary_fg = if light {
         Color::rgb(0x1D, 0x1D, 0x1F)
     } else {
@@ -867,13 +800,14 @@ fn build_compact_strip(
     always_show_titles: bool,
     light: bool,
 ) -> View {
-    let address_wrap = Border::new()
+    let mut children: Vec<(Key, View)> = Vec::new();
+    let address_wrap: View = Border::new()
         .width(COMPACT_ADDRESS_PILL_W)
         .margin(Thickness::new(2.0, 4.0, 2.0, 4.0))
         .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(0)
-        .content(address_pill);
-    let mut children: Vec<(Key, View)> = Vec::new();
+        .content(address_pill)
+        .into();
+    children.push((Key::from("compact-address-capsule"), address_wrap));
 
     let _ = show_color;
     for tab in tabs {
@@ -970,39 +904,23 @@ fn build_compact_strip(
         children.push((Key::from(format!("tab-{}", tab.id)), pill.into()));
     }
 
-    let tabs_scroll = ScrollViewer::new()
-        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Hidden)
-        .vertical_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-        .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(1)
-        .content(
-            StackPanel::new()
-                .orientation(Orientation::Horizontal)
-                .spacing(4.0)
-                .vertical_alignment(VerticalAlignment::Center)
-                .keyed_children(children),
-        );
+    let add_btn = path_button(ICON_PLUS, COMPACT_ADD_BTN_W, 28.0, true, on_new_tab);
+    children.push((Key::from("compact-add"), add_btn));
 
-    let add_btn_view = path_button(ICON_PLUS, COMPACT_ADD_BTN_W, 28.0, true, on_new_tab);
-    let add_btn = Border::new()
-        .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(2)
-        .content(add_btn_view);
-
-    Grid::new()
-        .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
-        .column_spacing(4.0)
+    StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(4.0)
         .margin(Thickness::new(6.0, 0.0, 6.0, 0.0))
         .vertical_alignment(VerticalAlignment::Center)
-        .children((address_wrap, tabs_scroll, add_btn))
+        .grid_column(0)
+        .keyed_children(children)
         .into()
 }
 
 fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
-    let btn: View = compact_button(38.0, 28.0, true, on_click)
+    let btn = compact_button(38.0, 28.0, true, on_click)
         .vertical_alignment(VerticalAlignment::Center)
-        .content(vector_icon(ICON_PAGE_MENU))
-        .into();
+        .content(vector_icon(ICON_PAGE_MENU));
     if active {
         Border::new()
             .corner_radius(CornerRadius::uniform(6.0))
@@ -1013,7 +931,7 @@ fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
             .content(btn)
             .into()
     } else {
-        btn
+        btn.into()
     }
 }
 
@@ -1074,17 +992,6 @@ fn zero_padding_overrides() -> ResourceOverrides {
     )
 }
 
-fn zero_padding_fg_overrides(fg: Color) -> ResourceOverrides {
-    ResourceOverrides::new()
-        .set(
-            "ButtonPadding",
-            ResourceValue::Thickness(Thickness::uniform(0.0)),
-        )
-        .set("ButtonForeground", fg)
-        .set("ButtonForegroundPointerOver", fg)
-        .set("ButtonForegroundPressed", fg)
-}
-
 fn compact_button(width: f64, height: f64, enabled: bool, on_click: Callback<()>) -> Button {
     let overrides = ResourceOverrides::new().set(
         "ButtonPadding",
@@ -1141,9 +1048,7 @@ fn accent_path_button(
     active: bool,
     on_click: Callback<()>,
 ) -> View {
-    let btn_w = if active { width.min(30.0) } else { width };
-    let btn_h = if active { height.min(30.0) } else { height };
-    let view: View = compact_button(btn_w, btn_h, enabled, on_click)
+    let view: View = compact_button(width, height, enabled, on_click)
         .content(vector_icon(data))
         .into();
     wrap_active_tint(view, active)
@@ -1187,14 +1092,12 @@ fn wrap_active_tint(child: View, active: bool) -> View {
         return child;
     }
     Border::new()
-        .height(30.0)
-        .min_width(30.0)
-        .margin(Thickness::new(2.0, 0.0, 2.0, 0.0))
+        .height(TOOLBAR_BTN_H - 4.0)
+        .margin(Thickness::new(2.0, 2.0, 2.0, 2.0))
         .corner_radius(CornerRadius::uniform(15.0))
-        .background(Brush::from(Color::argb(0x3C, 0x0A, 0x84, 0xFF)))
+        .background(Brush::from(Color::argb(0x36, 0x0A, 0x84, 0xFF)))
         .border_thickness(Thickness::uniform(1.0))
-        .border_brush(Brush::from(Color::argb(0x80, 0x5A, 0xAD, 0xFF)))
-        .horizontal_alignment(HorizontalAlignment::Center)
+        .border_brush(Brush::from(Color::argb(0x66, 0x5A, 0xAD, 0xFF)))
         .vertical_alignment(VerticalAlignment::Center)
         .content(child)
         .into()
