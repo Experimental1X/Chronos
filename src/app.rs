@@ -362,6 +362,8 @@ pub struct ChronosNaviApp {
     download_bounce: f64,
     popover_anim_started: Option<Instant>,
     popover_opened_at: Instant,
+    last_dismissed_popover: Option<(PopoverKind, Instant)>,
+    pending_address_focus_ticks: u8,
     overview_phase: Option<OverviewTransitionPhase>,
     load_bar_progress: f64,
     load_bar_opacity: f64,
@@ -484,6 +486,7 @@ impl ChronosNaviApp {
             || self.closing_tab_anim.is_some()
             || self.nav_press_pulse.is_some()
             || self.pending_cef_resync.is_some()
+            || self.pending_address_focus_ticks > 0
     }
 
     fn tab_width_factor(&self, id: TabId) -> f64 {
@@ -1340,6 +1343,15 @@ impl ChronosNaviApp {
 
     fn open_new_tab(&mut self, raw_url: Option<&str>, context: &ComponentContext<Self>) {
         self.capture_visible_tab_thumbnails();
+        let prev_visible_hwnds: Vec<NativeWindow> = self
+            .tabs
+            .visible_tab_ids()
+            .into_iter()
+            .filter_map(|id| self.tabs.tab_by_id(id).and_then(|t| t.cef_window))
+            .collect();
+        for old_hwnd in prev_visible_hwnds {
+            window::host::set_child_visible(old_hwnd, false);
+        }
         let cfg = self.services.snapshot_config();
         let target = raw_url
             .map(|u| normalize_input_url(u, cfg.search_engine))
@@ -2133,6 +2145,7 @@ impl ChronosNaviApp {
                 (drag.left_controls_width - 42.0).clamp(40.0, client_w_dips - 80.0)
             }
             PopoverKind::AddBookmark => (pill_x + 20.0).clamp(40.0, client_w_dips - 80.0),
+            PopoverKind::StartPageEdit => (client_w_dips - 44.0).clamp(40.0, client_w_dips - 24.0),
             _ => menu_center,
         };
 
@@ -2150,11 +2163,8 @@ impl ChronosNaviApp {
         } else {
             cfg.tab_bar_mode.top_bar_height() + 2.0
         };
-        let caret_right_margin_dips = if kind == PopoverKind::StartPageEdit {
-            28.0
-        } else {
-            (left_dips + width_dips - target_center_dips - 7.0).clamp(18.0, width_dips - 32.0)
-        };
+        let caret_right_margin_dips =
+            (left_dips + width_dips - target_center_dips - 7.0).clamp(18.0, width_dips - 32.0);
 
         let (sx, sy) = window::host::client_to_screen_point(
             parent,
@@ -2451,6 +2461,8 @@ impl Component for ChronosNaviApp {
             download_bounce: 0.0,
             popover_anim_started: None,
             popover_opened_at: Instant::now(),
+            last_dismissed_popover: None,
+            pending_address_focus_ticks: 0,
             overview_phase: None,
             load_bar_progress: 0.0,
             load_bar_opacity: 0.0,
@@ -2876,10 +2888,17 @@ impl Component for ChronosNaviApp {
                 }
             }
             Message::BeginAddressEdit => {
+                let active_id = self.tabs.active_tab_id();
+                self.cef.set_focus(active_id, false);
+                if let Some(parent) = self.native_window {
+                    window::host::focus_winui_host(parent);
+                }
                 self.address_editing = true;
+                self.pending_address_focus_ticks = 3;
                 self.suggestion_selected = None;
                 self.sync_address_from_active();
                 let _ = self.address_ref.request_focus();
+                self.ensure_animation_loop(context);
                 if !self.address_draft.trim().is_empty() {
                     self.set_popover(PopoverKind::SearchSuggestions, context);
                     let q = self.address_draft.clone();
@@ -2935,9 +2954,26 @@ impl Component for ChronosNaviApp {
                     return;
                 }
                 let prev_active = self.tabs.active_tab_id();
+                let target_is_start = self
+                    .tabs
+                    .tab_by_id(id)
+                    .is_some_and(|t| t.url.is_empty() || t.url == START_PAGE_TOKEN);
                 let prev_snap = if prev_active != id {
                     self.capture_visible_tab_thumbnails();
-                    self.capture_transition_snapshot(prev_active)
+                    if target_is_start {
+                        let prev_visible_hwnds: Vec<NativeWindow> = self
+                            .tabs
+                            .visible_tab_ids()
+                            .into_iter()
+                            .filter_map(|tid| self.tabs.tab_by_id(tid).and_then(|t| t.cef_window))
+                            .collect();
+                        for old_hwnd in prev_visible_hwnds {
+                            window::host::set_child_visible(old_hwnd, false);
+                        }
+                        None
+                    } else {
+                        self.capture_transition_snapshot(prev_active)
+                    }
                 } else {
                     None
                 };
@@ -3291,6 +3327,15 @@ impl Component for ChronosNaviApp {
             }
             Message::TogglePopover(kind) => {
                 self.vault_error = None;
+                if self.active_popover == PopoverKind::None
+                    && let Some((last_kind, at)) = self.last_dismissed_popover
+                    && last_kind == kind
+                    && at.elapsed() < Duration::from_millis(250)
+                {
+                    self.last_dismissed_popover = None;
+                    return;
+                }
+                self.last_dismissed_popover = None;
                 let next = if self.active_popover == kind {
                     PopoverKind::None
                 } else {
@@ -3491,9 +3536,11 @@ impl Component for ChronosNaviApp {
                         ..
                     }) => {
                         let elapsed = started.elapsed();
-                        self.popover_anim = platform::composition::apple_spring_progress(
+                        self.popover_anim = platform::composition::apple_spring_progress_params(
                             elapsed.as_secs_f64(),
                             0.22,
+                            0.85,
+                            0.055,
                         );
                         if elapsed >= Duration::from_millis(220) {
                             self.popover_anim = 1.0;
@@ -3513,10 +3560,10 @@ impl Component for ChronosNaviApp {
                         let elapsed = started.elapsed();
                         let prog = platform::composition::apple_spring_progress(
                             elapsed.as_secs_f64(),
-                            0.16,
+                            0.15,
                         );
                         self.popover_anim = (1.0 - prog).clamp(0.0, 1.0);
-                        if elapsed >= Duration::from_millis(160) {
+                        if elapsed >= Duration::from_millis(150) {
                             if let Some(tid) = target_tab {
                                 self.tabs.switch_to(tid);
                                 self.address_editing = false;
@@ -3615,6 +3662,16 @@ impl Component for ChronosNaviApp {
                     self.closing_tab_anim = None;
                     self.finish_close_tab(closing_id, context);
                     need_viewport_sync = false;
+                }
+
+                if self.pending_address_focus_ticks > 0 {
+                    self.pending_address_focus_ticks -= 1;
+                    if self.address_editing {
+                        if let Some(parent) = self.native_window {
+                            window::host::focus_winui_host(parent);
+                        }
+                        let _ = self.address_ref.request_focus();
+                    }
                 }
 
                 if let Some(started) = self.pending_cef_resync
@@ -3775,6 +3832,10 @@ impl Component for ChronosNaviApp {
                                 if self.popover_opened_at.elapsed() < Duration::from_millis(360) {
                                     self.sync_floating_toolbar_popover(context);
                                     return;
+                                }
+                                if self.active_popover != PopoverKind::None {
+                                    self.last_dismissed_popover =
+                                        Some((self.active_popover, Instant::now()));
                                 }
                                 Message::DismissOverlay
                             }

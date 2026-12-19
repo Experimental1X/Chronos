@@ -2548,6 +2548,31 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
 
 /// Disables DWM open/close transitions (`DWMWA_TRANSITIONS_FORCEDISABLED = 1`)
 /// on `window` so secondary windows never warp or shear on open/close.
+/// Moves Win32 keyboard focus back to the main WinUI 3 host window (and its
+/// XAML island child if present), releasing focus from any embedded CEF child HWND.
+pub fn focus_winui_host(window: NativeWindow) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetFocus(hwnd: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+        }
+        // SAFETY: valid top-level WinUI 3 HWND owned by this process.
+        unsafe {
+            let _ = SetForegroundWindow(window.as_raw());
+            let _ = SetFocus(window.as_raw());
+        }
+    }
+}
+
 pub fn disable_window_transitions(window: NativeWindow) {
     #[cfg(not(target_os = "windows"))]
     {

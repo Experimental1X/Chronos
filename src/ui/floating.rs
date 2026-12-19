@@ -1191,6 +1191,7 @@ pub struct FloatingToolbarPopoverWindow {
     popup_shown: bool,
     paint_wait_ticks: u8,
     enter_anim: f64,
+    anim_started: bool,
     opened_at: Instant,
     closed: bool,
 }
@@ -1211,6 +1212,7 @@ impl Component for FloatingToolbarPopoverWindow {
             popup_shown: false,
             paint_wait_ticks: 0,
             enter_anim: 0.0,
+            anim_started: false,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -1760,6 +1762,7 @@ impl Component for FloatingToolbarPopoverWindow {
                     self.popup_shown = false;
                     self.paint_wait_ticks = 0;
                     self.enter_anim = 0.0;
+                    self.anim_started = false;
                 } else if let Some(win) = self.popup_hwnd {
                     if theme_changed {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
@@ -1773,10 +1776,12 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.popup_shown = false;
                         self.paint_wait_ticks = 0;
                         self.enter_anim = 0.0;
+                        self.anim_started = false;
                     } else if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
-                        if self.paint_wait_ticks >= 4 {
-                            self.enter_anim = 0.15;
+                        if self.paint_wait_ticks >= 3 {
+                            self.enter_anim = 0.0;
+                            self.anim_started = false;
                             host::show_floating_popup_window(win, false);
                             self.popup_shown = true;
                             self.opened_at = Instant::now();
@@ -1797,11 +1802,19 @@ impl Component for FloatingToolbarPopoverWindow {
                 }
 
                 if self.popup_shown && self.enter_anim < 1.0 {
-                    let elapsed = self.opened_at.elapsed().as_secs_f64();
-                    self.enter_anim =
-                        crate::platform::composition::apple_spring_progress(elapsed, 0.15);
-                    if elapsed >= 0.15 {
-                        self.enter_anim = 1.0;
+                    if !self.anim_started {
+                        self.anim_started = true;
+                        self.opened_at = Instant::now();
+                        self.enter_anim = 0.02;
+                    } else {
+                        let elapsed = self.opened_at.elapsed().as_secs_f64();
+                        self.enter_anim =
+                            crate::platform::composition::apple_spring_progress_params(
+                                elapsed, 0.18, 0.85, 0.055,
+                            );
+                        if elapsed >= 0.18 {
+                            self.enter_anim = 1.0;
+                        }
                     }
                 }
                 let delay_ms = if !self.popup_shown

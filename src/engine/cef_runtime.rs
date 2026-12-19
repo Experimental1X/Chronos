@@ -188,6 +188,11 @@ impl CefController {
         self.inner.reload_or_stop(tab_id, stop);
     }
 
+    /// Explicitly grants or releases Chromium keyboard focus on `tab_id`.
+    pub fn set_focus(&self, tab_id: TabId, focus: bool) {
+        self.inner.set_focus(tab_id, focus);
+    }
+
     /// Updates the target download directory used by CEF's `DownloadHandler`.
     pub fn set_download_dir(&self, dir: &str) {
         self.inner.set_download_dir(dir);
@@ -960,6 +965,15 @@ mod imp {
                 && browser.can_go_forward() != 0
             {
                 browser.go_forward();
+            }
+        }
+
+        pub(super) fn set_focus(&self, tab_id: TabId, focus: bool) {
+            let guard = self.state.lock().expect("cef state lock");
+            if let Some(browser) = guard.browsers.get(&tab_id).and_then(|e| e.browser.as_ref())
+                && let Some(host) = browser.host()
+            {
+                host.set_focus(i32::from(focus));
             }
         }
 
@@ -1981,6 +1995,7 @@ mod imp {
         pub(super) fn go_back(&self, _tab_id: TabId) {}
         pub(super) fn go_forward(&self, _tab_id: TabId) {}
         pub(super) fn reload_or_stop(&self, _tab_id: TabId, _stop: bool) {}
+        pub(super) fn set_focus(&self, _tab_id: TabId, _focus: bool) {}
         pub(super) fn set_zoom_level(&self, _tab_id: TabId, _level: f64) {}
         pub(super) fn execute_script(&self, _tab_id: TabId, _code: &str) {}
         pub(super) fn show_dev_tools(&self, _tab_id: TabId) {}

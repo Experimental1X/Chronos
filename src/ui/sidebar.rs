@@ -103,22 +103,7 @@ pub fn build(model: SidebarModel) -> View {
         Color::argb(0xA4, 0xFF, 0xFF, 0xFF)
     };
 
-    let header_title = if model.is_private {
-        "Chronos Navi Private"
-    } else {
-        "Chronos Navi"
-    };
-
-    let header_row: View = TextBlock::new()
-        .text(header_title)
-        .font_size(14.0)
-        .font_weight(FontWeight::SEMI_BOLD)
-        .foreground(Brush::from(primary_fg))
-        .margin(Thickness::new(2.0, 4.0, 0.0, 4.0))
-        .into();
-
     let mut rows: Vec<View> = vec![
-        header_row,
         sidebar_action_button("New Tab", primary_fg, model.on_new_tab),
         sidebar_action_button(
             "New Private Window",

@@ -9,7 +9,7 @@ use windows_reactor::{
     ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontIcon,
     FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator,
     KeyAccelerators, LayoutControl, Orientation, ResourceOverrides, ResourceValue,
-    ScrollBarVisibility, ScrollViewer, StackPanel, Symbol, SymbolIcon, TextBlock, TextBox,
+    ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox,
     TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
 };
 
@@ -37,17 +37,20 @@ const COMPACT_ADD_BTN_W: f64 = 38.0;
 const SEPARATE_ADDRESS_PILL_W: f64 = 520.0;
 
 // Verified Windows 11 Segoe Fluent Icons Unicode glyphs (16px crisp vector outlines).
-const GLYPH_SIDEBAR: &str = "\u{E8A0}"; // OpenPane
+const GLYPH_SIDEBAR: &str = "\u{E90C}"; // DockLeft
+const GLYPH_TAB_GROUP: &str = "\u{EA1A}"; // PageAdd
 const GLYPH_BACK: &str = "\u{E76B}"; // ChevronLeft
 const GLYPH_FORWARD: &str = "\u{E76C}"; // ChevronRight
-const GLYPH_SHIELD: &str = "\u{EA18}"; // DefenderApp
+const GLYPH_SHIELD: &str = "\u{EA18}"; // Shield
 const GLYPH_LOCK: &str = "\u{E72E}"; // Lock
 const GLYPH_SEARCH: &str = "\u{E721}"; // Search
 const GLYPH_RELOAD: &str = "\u{E72C}"; // Refresh
 const GLYPH_PLUS: &str = "\u{E710}"; // Add
 const GLYPH_SHARE: &str = "\u{E72D}"; // Share
-const GLYPH_TAB_OVERVIEW: &str = "\u{E8C8}"; // Copy (two overlapping rounded squares)
-const GLYPH_KEY: &str = "\u{E8D7}"; // Permissions (key outline)
+const GLYPH_SPLIT_VIEW: &str = "\u{E89A}"; // TwoPage
+const GLYPH_TAB_OVERVIEW: &str = "\u{E8C8}"; // Copy (overlapping rounded squares)
+const GLYPH_KEY: &str = "\u{E8D7}"; // Permissions (key)
+const GLYPH_MORE: &str = "\u{E712}"; // More (•••)
 const GLYPH_DOWNLOAD: &str = "\u{E896}"; // Download
 const GLYPH_READER: &str = "\u{E736}"; // ReadingMode
 const GLYPH_PIP: &str = "\u{E8A7}"; // OpenInNewWindow
@@ -288,12 +291,8 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         } else {
             Color::argb(0x28, 0xFF, 0xFF, 0xFF)
         };
-        let group_btn = square_view_button(
-            new_tab_group_icon(glyph_fg),
-            glyph_fg,
-            true,
-            callbacks.on_create_group,
-        );
+        let group_btn =
+            square_icon_button(GLYPH_TAB_GROUP, glyph_fg, true, callbacks.on_create_group);
         let new_group_pill = floating_glass_circle_frosted(group_btn, light, false);
         let mut header_right_btns: Vec<(Key, View)> =
             vec![(Key::from("sb-new-group"), new_group_pill)];
@@ -306,16 +305,28 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             .vertical_alignment(VerticalAlignment::Center)
             .grid_column(1)
             .keyed_children(header_right_btns);
+        let sb_title_text = if model.is_private {
+            "Chronos Navi Private"
+        } else {
+            "Chronos Navi"
+        };
+        let sb_title = TextBlock::new()
+            .text(sb_title_text)
+            .font_size(13.5)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .foreground(Brush::from(glyph_fg))
+            .vertical_alignment(VerticalAlignment::Center)
+            .grid_column(0);
         let sidebar_header_slot = Border::new()
             .width(crate::ui::sidebar::SIDEBAR_WIDTH_DIPS)
-            .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
+            .padding(Thickness::new(14.0, 0.0, 10.0, 0.0))
             .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
             .border_brush(Brush::from(sb_divider))
             .vertical_alignment(VerticalAlignment::Stretch)
             .content(
                 Grid::new()
                     .columns([GridLength::Star(1.0), GridLength::Auto])
-                    .children((drag_spacer(0), header_right_group)),
+                    .children((sb_title, header_right_group)),
             );
         StackPanel::new()
             .orientation(Orientation::Horizontal)
@@ -390,7 +401,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     if model.toolbar.is_visible(ToolbarItemId::SplitView) {
         right_items.push(floating_glass_circle(
-            square_view_button(split_view_icon(), glyph_fg, true, callbacks.on_split_view),
+            square_icon_button(GLYPH_SPLIT_VIEW, glyph_fg, true, callbacks.on_split_view),
             light,
             model.split_active,
         ));
@@ -461,7 +472,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     ));
 
     right_items.push(floating_glass_circle(
-        square_view_button(more_dots_icon(glyph_fg), glyph_fg, true, callbacks.on_menu),
+        square_icon_button(GLYPH_MORE, glyph_fg, true, callbacks.on_menu),
         light,
         model.active_popover == PopoverKind::ActionsAndCustomize,
     ));
@@ -577,10 +588,13 @@ fn build_address_pill(
         leading_items.push((
             Key::from("add-bookmark"),
             Border::new()
+                .width(24.0)
+                .height(24.0)
                 .margin(Thickness::new(4.0, 0.0, 0.0, 0.0))
                 .vertical_alignment(VerticalAlignment::Center)
                 .content(
-                    compact_button(24.0, 24.0, true, on_add_bookmark)
+                    compact_button(36.0, 28.0, true, on_add_bookmark)
+                        .margin(Thickness::new(-6.0, -2.0, -6.0, -2.0))
                         .resource_overrides(zero_padding_fg_overrides(capsule_fg))
                         .content(vector_icon(GLYPH_PLUS)),
                 )
@@ -734,12 +748,21 @@ fn build_address_pill(
         on_reload,
     );
 
-    let trailing = StackPanel::new()
-        .orientation(Orientation::Horizontal)
-        .spacing(2.0)
-        .vertical_alignment(VerticalAlignment::Center)
-        .grid_column(2)
-        .children((page_menu_btn, reload_button));
+    let trailing: View = if model.has_active_url {
+        StackPanel::new()
+            .orientation(Orientation::Horizontal)
+            .spacing(2.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .grid_column(2)
+            .children((page_menu_btn, reload_button))
+            .into()
+    } else {
+        Border::new()
+            .width(28.0)
+            .height(24.0)
+            .grid_column(2)
+            .into()
+    };
 
     let address_grid = Grid::new()
         .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
@@ -1020,51 +1043,6 @@ fn vector_icon(glyph: &str) -> FontIcon {
         .vertical_alignment(VerticalAlignment::Center)
 }
 
-fn split_view_icon() -> View {
-    SymbolIcon::new()
-        .symbol(Symbol::TwoPage)
-        .horizontal_alignment(HorizontalAlignment::Center)
-        .vertical_alignment(VerticalAlignment::Center)
-        .into()
-}
-
-fn new_tab_group_icon(fg: Color) -> View {
-    Grid::new()
-        .width(16.0)
-        .height(16.0)
-        .horizontal_alignment(HorizontalAlignment::Center)
-        .vertical_alignment(VerticalAlignment::Center)
-        .children((
-            vector_icon(GLYPH_TAB_OVERVIEW),
-            TextBlock::new()
-                .text("+")
-                .font_size(8.5)
-                .font_weight(FontWeight::BOLD)
-                .foreground(Brush::from(fg))
-                .margin(Thickness::new(3.0, 2.0, 0.0, 0.0))
-                .horizontal_alignment(HorizontalAlignment::Center)
-                .vertical_alignment(VerticalAlignment::Center),
-        ))
-        .into()
-}
-
-fn more_dots_icon(fg: Color) -> View {
-    let dot = || {
-        Border::new()
-            .width(3.0)
-            .height(3.0)
-            .corner_radius(CornerRadius::uniform(1.5))
-            .background(Brush::from(fg))
-            .vertical_alignment(VerticalAlignment::Center)
-    };
-    StackPanel::new()
-        .orientation(Orientation::Horizontal)
-        .spacing(2.5)
-        .horizontal_alignment(HorizontalAlignment::Center)
-        .vertical_alignment(VerticalAlignment::Center)
-        .children((dot(), dot(), dot()))
-        .into()
-}
 
 fn zero_padding_overrides() -> ResourceOverrides {
     ResourceOverrides::new().set(
@@ -1110,12 +1088,11 @@ fn path_button(data: &str, width: f64, height: f64, enabled: bool, on_click: Cal
 
 fn square_view_button(content: View, fg: Color, enabled: bool, on_click: Callback<()>) -> View {
     let btn = Button::new()
-        .min_width(32.0)
-        .min_height(32.0)
-        .max_width(32.0)
-        .max_height(32.0)
-        .width(32.0)
-        .height(32.0)
+        .min_width(44.0)
+        .min_height(34.0)
+        .width(44.0)
+        .height(34.0)
+        .margin(Thickness::new(-6.0, -1.0, -6.0, -1.0))
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
         .style(ButtonStyle::Subtle)
@@ -1148,12 +1125,11 @@ fn grouped_segment_button(
 ) -> View {
     let p = pulse.clamp(0.0, 1.0);
     let btn = Button::new()
-        .min_width(30.0)
-        .min_height(28.0)
-        .max_width(30.0)
-        .max_height(28.0)
-        .width(30.0)
-        .height(28.0)
+        .min_width(44.0)
+        .min_height(32.0)
+        .width(44.0)
+        .height(32.0)
+        .margin(Thickness::new(-7.0, -2.0, -7.0, -2.0))
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
         .style(ButtonStyle::Subtle)
@@ -1188,8 +1164,15 @@ fn pulsed_path_button(
     on_click: Callback<()>,
 ) -> View {
     let p = pulse.clamp(0.0, 1.0);
-    let btn: View = compact_button(width, height, enabled, on_click)
-        .content(vector_icon(data))
+    let btn: View = Border::new()
+        .width(width)
+        .height(height)
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(
+            compact_button(width + 10.0, height + 4.0, enabled, on_click)
+                .margin(Thickness::new(-5.0, -2.0, -5.0, -2.0))
+                .content(vector_icon(data)),
+        )
         .into();
     if p <= 0.01 {
         return btn;

@@ -895,9 +895,9 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .grid_row(1)
         .content(grid_container);
 
-    let scale = 0.93 + 0.07 * anim;
-    let inset_x = (model.viewport_width_dips * (1.0 - scale) * 0.5).clamp(0.0, 56.0);
-    let inset_y = (model.viewport_height_dips * (1.0 - scale) * 0.5).clamp(0.0, 38.0);
+    let scale = 0.90 + 0.10 * anim;
+    let inset_x = (model.viewport_width_dips * (1.0 - scale) * 0.5).clamp(0.0, 72.0);
+    let inset_y = (model.viewport_height_dips * (1.0 - scale) * 0.5).clamp(0.0, 52.0);
     let layout = Border::new()
         .opacity(anim)
         .margin(Thickness::new(inset_x, inset_y, inset_x, inset_y))
@@ -2052,7 +2052,8 @@ fn wrap_popover_card_with_width(
     let _ = width;
     let pal = PopoverPalette::for_theme(is_light);
     let anim = anim_progress.clamp(0.0, 1.0);
-    let slide_y = -6.0 * (1.0 - anim);
+    let slide_y = -8.0 * (1.0 - anim);
+    let scale_inset = 6.0 * (1.0 - anim);
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
@@ -2067,10 +2068,15 @@ fn wrap_popover_card_with_width(
                 .content(StackPanel::new().spacing(7.0).keyed_children(keyed)),
         );
 
-    let content_opacity = (0.15 + 0.85 * anim).clamp(0.0, 1.0);
+    let content_opacity = anim.clamp(0.0, 1.0);
     let animated_body = Border::new()
         .opacity(content_opacity)
-        .margin(Thickness::new(0.0, slide_y, 0.0, 0.0))
+        .margin(Thickness::new(
+            scale_inset,
+            slide_y + scale_inset * 0.5,
+            scale_inset,
+            scale_inset * 0.5,
+        ))
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .content(scroll);
