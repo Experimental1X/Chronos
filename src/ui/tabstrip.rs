@@ -178,14 +178,14 @@ pub fn build_interactive(model: &TabStripModel, callbacks: TabStripCallbacks) ->
         .keyed_children(right_actions);
 
     let tint = model.glass_tint.clamp(0.0, 1.0);
-    let alpha = (56.0 + tint * 168.0).round().clamp(40.0, 224.0) as u8;
+    let alpha = (44.0 + tint * 108.0).round().clamp(40.0, 160.0) as u8;
     let strip_bg = if model.is_private {
-        Brush::from(Color::argb(alpha, 0x20, 0x17, 0x31))
+        Brush::from(Color::argb(alpha, 0x22, 0x18, 0x34))
     } else if light {
-        let light_alpha = (190.0 + tint * 54.0).round().clamp(176.0, 244.0) as u8;
-        Brush::from(Color::argb(light_alpha, 0xEC, 0xEC, 0xEF))
+        let light_alpha = (118.0 + tint * 78.0).round().clamp(108.0, 200.0) as u8;
+        Brush::from(Color::argb(light_alpha, 0xF2, 0xF3, 0xF7))
     } else {
-        Brush::from(Color::argb(alpha, 0x18, 0x1A, 0x20))
+        Brush::from(Color::argb(alpha, 0x1A, 0x1C, 0x22))
     };
     let strip_border = if light {
         Color::argb(0xEE, 0xD2, 0xD2, 0xD7)

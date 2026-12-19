@@ -273,23 +273,23 @@ impl PopoverPalette {
     fn for_theme(is_light: bool) -> Self {
         if is_light {
             Self {
-                card_bg: Color::argb(0xF6, 0xF5, 0xF5, 0xF7),
-                card_border: Color::rgb(0xD2, 0xD2, 0xD7),
-                inner_bg: Color::rgb(0xFF, 0xFF, 0xFF),
-                inner_border: Color::rgb(0xD2, 0xD2, 0xD7),
+                card_bg: Color::argb(0xBD, 0xF8, 0xF8, 0xFA),
+                card_border: Color::argb(0xA8, 0xFF, 0xFF, 0xFF),
+                inner_bg: Color::argb(0xB8, 0xFF, 0xFF, 0xFF),
+                inner_border: Color::argb(0x40, 0x00, 0x00, 0x00),
                 primary_fg: Color::rgb(0x1D, 0x1D, 0x1F),
                 secondary_fg: Color::rgb(0x6E, 0x6E, 0x73),
-                overview_bg: Color::argb(0xE8, 0xEC, 0xEC, 0xEF),
+                overview_bg: Color::argb(0xCC, 0xEC, 0xEC, 0xEF),
             }
         } else {
             Self {
-                card_bg: Color::argb(0xF0, 0x22, 0x22, 0x27),
-                card_border: Color::argb(0x36, 0xFF, 0xFF, 0xFF),
-                inner_bg: Color::argb(0x16, 0xFF, 0xFF, 0xFF),
-                inner_border: Color::argb(0x22, 0xFF, 0xFF, 0xFF),
+                card_bg: Color::argb(0xAD, 0x20, 0x22, 0x28),
+                card_border: Color::argb(0x46, 0xFF, 0xFF, 0xFF),
+                inner_bg: Color::argb(0xA8, 0x2A, 0x2C, 0x32),
+                inner_border: Color::argb(0x36, 0xFF, 0xFF, 0xFF),
                 primary_fg: Color::rgb(0xF5, 0xF5, 0xF7),
                 secondary_fg: Color::argb(0xA4, 0xFF, 0xFF, 0xFF),
-                overview_bg: Color::argb(0xD9, 0x16, 0x18, 0x1E),
+                overview_bg: Color::argb(0xC8, 0x16, 0x18, 0x1E),
             }
         }
     }
@@ -1403,13 +1403,7 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
     }
 
     let _ = model.title;
-    wrap_popover_card(
-        rows,
-        HorizontalAlignment::Right,
-        model.anim_progress,
-        model.is_light,
-        model.needs_scroll,
-    )
+    wrap_popover_card_compact(rows, 12.0, 5.0, model.is_light, model.needs_scroll)
 }
 
 pub fn build_add_bookmark(model: AddBookmarkPopoverModel) -> View {
@@ -1512,28 +1506,42 @@ pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
         let border_col = if active {
             Color::rgb(0x00, 0x7A, 0xFF)
         } else {
-            pal.inner_border
+            pal.card_border
         };
+        let swatch_overrides = ResourceOverrides::new()
+            .set(
+                "ButtonPadding",
+                ResourceValue::Thickness(Thickness::uniform(0.0)),
+            )
+            .set("ButtonBackground", col)
+            .set("ButtonBackgroundPointerOver", col)
+            .set("ButtonBackgroundPressed", col);
         let swatch = Border::new()
-            .width(36.0)
-            .height(36.0)
-            .corner_radius(CornerRadius::uniform(8.0))
+            .width(34.0)
+            .height(26.0)
+            .corner_radius(CornerRadius::uniform(6.0))
+            .background(Brush::from(col))
             .border_thickness(Thickness::uniform(if active { 2.0 } else { 1.0 }))
             .border_brush(Brush::from(border_col))
+            .vertical_alignment(VerticalAlignment::Center)
             .content(
                 Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(34.0)
-                    .height(34.0)
+                    .width(30.0)
+                    .height(22.0)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .vertical_alignment(VerticalAlignment::Stretch)
+                    .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                    .vertical_content_alignment(VerticalAlignment::Stretch)
                     .style(ButtonStyle::Subtle)
-                    .resource_overrides(zero_padding_overrides())
+                    .resource_overrides(swatch_overrides)
                     .on_click(on_click)
                     .content(
                         Border::new()
-                            .width(32.0)
-                            .height(32.0)
-                            .corner_radius(CornerRadius::uniform(6.0))
+                            .width(30.0)
+                            .height(22.0)
+                            .corner_radius(CornerRadius::uniform(4.0))
                             .background(Brush::from(col)),
                     ),
             )
@@ -1544,38 +1552,29 @@ pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
     let swatch_row = StackPanel::new()
         .orientation(Orientation::Horizontal)
         .spacing(8.0)
-        .margin(Thickness::new(0.0, 4.0, 0.0, 0.0))
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .margin(Thickness::new(0.0, 2.0, 0.0, 2.0))
         .keyed_children(swatches);
 
     let rows: Vec<View> = vec![
-        popover_header(
-            "Customize Start Page",
-            "Saved automatically to settings.json",
-            model.on_close,
-        ),
-        TextBlock::new()
-            .text("Drag to Reorder")
-            .font_size(11.0)
-            .font_weight(FontWeight::SEMI_BOLD)
-            .foreground(Brush::from(pal.secondary_fg))
-            .into(),
-        toggle_row("Favorites", model.show_favorites, model.on_toggle_favorites),
-        toggle_row(
+        popover_header("Customize Start Page", "", model.on_close),
+        compact_toggle_row("Favorites", model.show_favorites, model.on_toggle_favorites),
+        compact_toggle_row(
             "Suggestions",
             model.show_suggestions,
             model.on_toggle_suggestions,
         ),
-        toggle_row(
+        compact_toggle_row(
             "Privacy Report",
             model.show_privacy,
             model.on_toggle_privacy,
         ),
-        toggle_row(
+        compact_toggle_row(
             "Reading List",
             model.show_reading_list,
             model.on_toggle_reading_list,
         ),
-        toggle_row(
+        compact_toggle_row(
             "Recently Closed Tabs",
             model.show_recently_closed,
             model.on_toggle_recently_closed,
@@ -1585,7 +1584,7 @@ pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
             .background(Brush::from(pal.inner_border))
             .margin(Thickness::new(0.0, 2.0, 0.0, 2.0))
             .into(),
-        toggle_row(
+        compact_toggle_row(
             "Background Image",
             model.show_background,
             model.on_toggle_background,
@@ -1593,13 +1592,8 @@ pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
         swatch_row.into(),
     ];
 
-    wrap_popover_card(
-        rows,
-        HorizontalAlignment::Right,
-        model.anim_progress,
-        model.is_light,
-        model.needs_scroll,
-    )
+    let _ = model.anim_progress;
+    wrap_popover_card_compact(rows, 14.0, 4.0, model.is_light, model.needs_scroll)
 }
 
 /// Renders an offline QR code for `payload` using merged horizontal module runs inside a
@@ -2111,7 +2105,7 @@ fn wrap_popover_card_with_width(
         .content(scroll);
 
     Border::new()
-        .corner_radius(CornerRadius::uniform(12.0))
+        .corner_radius(CornerRadius::uniform(14.0))
         .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(pal.card_border))
@@ -2119,6 +2113,109 @@ fn wrap_popover_card_with_width(
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .content(animated_body)
+        .into()
+}
+
+fn wrap_popover_card_compact(
+    rows: Vec<View>,
+    pad: f64,
+    spacing: f64,
+    is_light: bool,
+    needs_scroll: bool,
+) -> View {
+    let pal = PopoverPalette::for_theme(is_light);
+    let keyed: Vec<(Key, View)> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(i, v)| (Key::from(i), v))
+        .collect();
+    let body: View = if needs_scroll {
+        ScrollViewer::new()
+            .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+            .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+            .content(
+                Border::new()
+                    .padding(Thickness::new(0.0, 0.0, 4.0, 4.0))
+                    .content(StackPanel::new().spacing(spacing).keyed_children(keyed)),
+            )
+            .into()
+    } else {
+        StackPanel::new()
+            .spacing(spacing)
+            .keyed_children(keyed)
+            .into()
+    };
+
+    Border::new()
+        .corner_radius(CornerRadius::uniform(14.0))
+        .background(Brush::from(pal.card_bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(pal.card_border))
+        .padding(Thickness::new(pad, pad - 2.0, pad, pad - 2.0))
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .vertical_alignment(VerticalAlignment::Stretch)
+        .content(body)
+        .into()
+}
+
+fn compact_pill_switch(is_on: bool, on_toggled: Callback<()>) -> View {
+    let track_bg = if is_on {
+        Color::rgb(0x00, 0x7A, 0xFF)
+    } else {
+        Color::argb(0x44, 0x8E, 0x8E, 0x93)
+    };
+    let thumb_align = if is_on {
+        HorizontalAlignment::Right
+    } else {
+        HorizontalAlignment::Left
+    };
+    let thumb = Border::new()
+        .width(16.0)
+        .height(16.0)
+        .corner_radius(CornerRadius::uniform(8.0))
+        .background(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF)))
+        .horizontal_alignment(thumb_align)
+        .vertical_alignment(VerticalAlignment::Center);
+    let track = Border::new()
+        .width(38.0)
+        .height(22.0)
+        .corner_radius(CornerRadius::uniform(11.0))
+        .background(Brush::from(track_bg))
+        .padding(Thickness::uniform(3.0))
+        .content(thumb);
+    Button::new()
+        .min_width(0.0)
+        .min_height(0.0)
+        .width(46.0)
+        .height(28.0)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_overrides())
+        .horizontal_content_alignment(HorizontalAlignment::Center)
+        .vertical_content_alignment(VerticalAlignment::Center)
+        .on_click(on_toggled)
+        .content(track)
+        .into()
+}
+
+fn compact_toggle_row(label: &str, is_on: bool, on_toggled: Callback<()>) -> View {
+    Grid::new()
+        .height(30.0)
+        .columns([GridLength::Star(1.0), GridLength::Auto])
+        .column_spacing(8.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .children((
+            TextBlock::new()
+                .text(label)
+                .font_size(12.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .max_lines(1)
+                .text_trimming(TextTrimming::CharacterEllipsis)
+                .grid_column(0),
+            Border::new()
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(1)
+                .content(compact_pill_switch(is_on, on_toggled)),
+        ))
         .into()
 }
 

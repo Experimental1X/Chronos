@@ -344,13 +344,13 @@ impl Component for SettingsWindow {
 
         let (nav_bg, nav_border) = if is_light {
             (
-                Color::argb(0xF6, 0xF5, 0xF5, 0xF7),
-                Color::rgb(0xD2, 0xD2, 0xD7),
+                Color::argb(0xB8, 0xFF, 0xFF, 0xFF),
+                Color::argb(0x90, 0xFF, 0xFF, 0xFF),
             )
         } else {
             (
-                Color::argb(0x1E, 0xFF, 0xFF, 0xFF),
-                Color::argb(0x1E, 0xFF, 0xFF, 0xFF),
+                Color::argb(0x88, 0x22, 0x24, 0x2B),
+                Color::argb(0x36, 0xFF, 0xFF, 0xFF),
             )
         };
         let close_header_btn = Button::new()
@@ -415,7 +415,7 @@ impl Component for SettingsWindow {
             .grid_row(1)
             .content(
                 Border::new()
-                    .padding(Thickness::new(28.0, 20.0, 28.0, 48.0))
+                    .padding(Thickness::new(28.0, 20.0, 28.0, 64.0))
                     .content(body_content),
             );
 
@@ -486,9 +486,9 @@ impl Component for SettingsWindow {
             ));
 
         let root_bg = if is_light {
-            Color::rgb(0xF5, 0xF5, 0xF7)
+            Color::argb(0x98, 0xF5, 0xF5, 0xF7)
         } else {
-            Color::rgb(0x1C, 0x1C, 0x1E)
+            Color::argb(0x78, 0x18, 0x1A, 0x20)
         };
         Border::new()
             .background(Brush::from(root_bg))
@@ -3697,7 +3697,11 @@ fn stack_cards(cards: Vec<View>) -> View {
         .enumerate()
         .map(|(i, v)| (Key::from(i), v))
         .collect();
-    StackPanel::new().spacing(14.0).keyed_children(keyed).into()
+    StackPanel::new()
+        .spacing(14.0)
+        .margin(Thickness::new(0.0, 0.0, 0.0, 16.0))
+        .keyed_children(keyed)
+        .into()
 }
 
 fn setting_card(rows: Vec<View>) -> View {
@@ -3707,11 +3711,14 @@ fn setting_card(rows: Vec<View>) -> View {
         .map(|(i, v)| (Key::from(i), v))
         .collect();
     let (bg, border) = if settings_is_light() {
-        (Color::rgb(0xFF, 0xFF, 0xFF), Color::rgb(0xD2, 0xD2, 0xD7))
+        (
+            Color::argb(0xB8, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x90, 0xFF, 0xFF, 0xFF),
+        )
     } else {
         (
-            Color::argb(0x16, 0xFF, 0xFF, 0xFF),
-            Color::argb(0x22, 0xFF, 0xFF, 0xFF),
+            Color::argb(0xA8, 0x2A, 0x2C, 0x32),
+            Color::argb(0x42, 0xFF, 0xFF, 0xFF),
         )
     };
     Border::new()

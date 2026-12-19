@@ -917,7 +917,7 @@ impl ChronosNaviApp {
     fn sync_start_page_privacy_counts(&mut self) {
         let total_blocked = self.services.ledger.total_blocked();
         for tab in self.tabs.tabs() {
-            if tab.url == START_PAGE_TOKEN {
+            if tab.url == START_PAGE_TOKEN || tab.url.starts_with("data:text/html") {
                 self.cef
                     .sync_start_page_privacy_count(tab.id, total_blocked);
             }
@@ -1937,16 +1937,16 @@ impl ChronosNaviApp {
 
     fn compute_suggestions_anchor(&self, items: &[FloatingSuggestionItem]) -> FloatingAnchor {
         let cfg = self.services.snapshot_config();
-        let mut content_h = 20.0_f64;
+        let mut content_h = 14.0_f64;
         let mut last_section = "";
         for (idx, item) in items.iter().enumerate() {
             if item.section != last_section {
                 last_section = item.section;
-                content_h += if idx == 0 { 18.0 } else { 24.0 };
+                content_h += if idx == 0 { 18.0 } else { 22.0 };
             }
-            content_h += if item.subtitle.is_empty() { 38.0 } else { 46.0 };
+            content_h += if item.subtitle.is_empty() { 34.0 } else { 44.0 };
         }
-        let height_dips = content_h.clamp(68.0, 420.0);
+        let height_dips = content_h.clamp(56.0, 380.0);
         let Some(parent) = self.native_window else {
             return FloatingAnchor {
                 owner_hwnd: None,
@@ -2122,14 +2122,14 @@ impl ChronosNaviApp {
                         .map(|c| {
                             let dim = c.width() as f64;
                             let module_px = (140.0 / dim).floor().max(2.0);
-                            module_px * dim + 26.0
+                            module_px * dim + 24.0
                         })
                         .unwrap_or(0.0);
-                    let header_h = if active_url.len() > 42 { 51.0 } else { 36.0 };
-                    let h = header_h + qr_h + 22.0 + 152.0 + 30.0 + 41.0 + 8.0 + notice_extra;
-                    (360.0, h)
+                    let header_h = if active_url.len() > 38 { 48.0 } else { 34.0 };
+                    let h = header_h + qr_h + 24.0 + 152.0 + 35.0 + 28.0 + notice_extra;
+                    (316.0, h)
                 } else {
-                    (360.0, 267.0 + notice_extra)
+                    (316.0, 248.0 + notice_extra)
                 }
             }
             PopoverKind::VaultQuick => {
@@ -2164,7 +2164,7 @@ impl ChronosNaviApp {
                 (356.0, h)
             }
             PopoverKind::AddBookmark => (352.0, 245.0),
-            PopoverKind::StartPageEdit => (360.0, 403.0),
+            PopoverKind::StartPageEdit => (284.0, 326.0),
             _ => (352.0, 340.0),
         };
         let Some(parent) = self.native_window else {
@@ -2203,14 +2203,14 @@ impl ChronosNaviApp {
         let menu_center = (menu_right - 17.0).max(40.0);
         let grouped_right_edge = menu_right - 34.0 - 4.0;
         let grouped_w = 6.0
-            + 30.0
+            + 32.0
             + if cfg.toolbar.is_visible(ToolbarItemId::Share) {
-                31.0
+                33.0
             } else {
                 0.0
             }
             + if cfg.toolbar.is_visible(ToolbarItemId::TabOverview) {
-                31.0
+                33.0
             } else {
                 0.0
             };
@@ -2748,6 +2748,7 @@ impl Component for ChronosNaviApp {
             show_full_url: cfg.show_full_url,
             address_editing: self.address_editing,
             has_active_url: !active_url.is_empty() && active_url != START_PAGE_TOKEN,
+            is_web_url: active_url.starts_with("http://") || active_url.starts_with("https://"),
             downloads_visible: !self.downloads.is_empty(),
             downloads_active: self
                 .downloads
@@ -2957,11 +2958,7 @@ impl Component for ChronosNaviApp {
         let row0_h = cfg.tab_bar_mode.top_bar_height();
         let row1_h = cfg.tab_bar_mode.tab_strip_height();
 
-        let root_bg = if cfg.theme.is_light() {
-            Color::rgb(0xF5, 0xF5, 0xF7)
-        } else {
-            Color::rgb(0x1C, 0x1C, 0x1E)
-        };
+        let root_bg = Color::argb(0x00, 0x00, 0x00, 0x00);
         let shell = Grid::new()
             .columns([GridLength::Star(1.0)])
             .rows([
@@ -4029,7 +4026,10 @@ impl Component for ChronosNaviApp {
                 self.services.ledger.set_https_only_enabled(v);
                 self.services.update_config(|c| c.https_only_enabled = v);
             }
-            Message::ClearPrivacyStats => self.services.ledger.clear_stats(),
+            Message::ClearPrivacyStats => {
+                self.services.ledger.clear_stats();
+                self.sync_start_page_privacy_counts();
+            }
             Message::VaultMasterPasswordDraft(p) => self.vault_pw_draft = p,
             Message::VaultToggleSetupHello(v) => self.vault_setup_hello = v,
             Message::VaultSetup => {
@@ -4158,15 +4158,15 @@ impl Component for ChronosNaviApp {
                 );
             }
             Message::ExternalSync => {
+                let live_blocked = self.services.ledger.total_blocked();
+                if live_blocked != self.last_synced_blocked {
+                    self.sync_start_page_privacy_counts();
+                }
                 let cfg = self.services.snapshot_config();
                 if cfg.version != self.last_config_version {
                     self.last_config_version = cfg.version;
                     self.cef.set_download_dir(&cfg.download_dir);
                     let is_light = cfg.theme.is_light();
-                    let live_blocked = self.services.ledger.total_blocked();
-                    if live_blocked != self.last_synced_blocked {
-                        self.sync_start_page_privacy_counts();
-                    }
                     if is_light != self.last_is_light {
                         self.last_is_light = is_light;
                         self.cef.set_color_scheme(cfg.theme.web_color_scheme());
@@ -4665,6 +4665,11 @@ fn load_cached_favicon_data_uri(
     None
 }
 
+fn is_light_start_page_background(bg: &str) -> bool {
+    let lower = bg.trim().to_ascii_lowercase();
+    lower.contains("#dbeafe") || lower.contains("#ffedd5") || lower.contains("#cffafe")
+}
+
 fn start_page_data_url_with_config(
     blocked_total: u64,
     is_private: bool,
@@ -4677,6 +4682,9 @@ fn start_page_data_url_with_config(
     let show_reading_list = cfg.show_reading_list_on_start;
     let show_recently_closed = cfg.show_recently_closed_on_start;
     let is_light = cfg.theme.is_light();
+    let has_light_wallpaper = !is_private
+        && cfg.show_start_page_background
+        && is_light_start_page_background(&cfg.start_page_background);
     let bookmarks = &cfg.bookmarks;
     let fav_palette = [
         "linear-gradient(145deg,#ff2d20,#cc0000)",
@@ -4686,8 +4694,8 @@ fn start_page_data_url_with_config(
         "linear-gradient(145deg,#007aff,#0051d5)",
         "linear-gradient(145deg,#34c759,#1f9d45)",
     ];
-    let tile_bg = if is_light && !is_private {
-        "rgba(255,255,255,0.92)"
+    let tile_bg = if (is_light && !is_private) || has_light_wallpaper {
+        "rgba(255,255,255,0.84)"
     } else {
         "rgba(58,58,64,0.88)"
     };
@@ -4739,7 +4747,7 @@ fn start_page_data_url_with_config(
     } else {
         "Chronos Navi Start Page"
     };
-    let light = is_light && !is_private;
+    let light = (is_light && !is_private) || has_light_wallpaper;
     let scheme = if light { "light" } else { "dark" };
     let (
         page_bg,
@@ -4765,15 +4773,28 @@ fn start_page_data_url_with_config(
             "rgba(36, 32, 48, 0.96)",
             "rgba(255, 255, 255, 0.10)",
         )
+    } else if has_light_wallpaper {
+        (
+            "linear-gradient(180deg, #f5f5f7 0%, #eceef2 100%)",
+            "#1d1d1f",
+            "#48484a",
+            "rgba(255, 255, 255, 0.60)",
+            "rgba(255, 255, 255, 0.72)",
+            "0 6px 22px rgba(0, 0, 0, 0.08)",
+            "rgba(255, 255, 255, 0.64)",
+            "rgba(255, 255, 255, 0.84)",
+            "rgba(255, 255, 255, 0.92)",
+            "rgba(0, 0, 0, 0.10)",
+        )
     } else if light {
         (
             "linear-gradient(180deg, #f5f5f7 0%, #eceef2 100%)",
             "#1d1d1f",
             "#6e6e73",
-            "#ffffff",
+            "rgba(255, 255, 255, 0.86)",
             "rgba(0, 0, 0, 0.08)",
             "0 4px 18px rgba(0, 0, 0, 0.06)",
-            "rgba(255, 255, 255, 0.90)",
+            "rgba(255, 255, 255, 0.88)",
             "#ffffff",
             "rgba(255, 255, 255, 0.96)",
             "rgba(0, 0, 0, 0.08)",

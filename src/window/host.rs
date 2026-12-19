@@ -2306,6 +2306,7 @@ pub fn configure_floating_popup_window(
                 (&border_none as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
+            let _ = apply_liquid_glass_frame(popup, BackdropKind::Acrylic);
             set_window_dark_titlebar(popup, dark);
             if no_activate {
                 install_noactivate_subclass(hwnd);

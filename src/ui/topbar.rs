@@ -6,9 +6,9 @@
 
 use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
-    ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontIcon,
-    FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator,
-    KeyAccelerators, LayoutControl, Orientation, ResourceOverrides, ResourceValue,
+    ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontWeight, Grid,
+    GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator, KeyAccelerators,
+    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue,
     ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming, Thickness,
     VerticalAlignment, View, ViewContext,
 };
@@ -36,30 +36,34 @@ const COMPACT_TAB_PILL_W: f64 = 148.0;
 const COMPACT_ADD_BTN_W: f64 = 38.0;
 const SEPARATE_ADDRESS_PILL_W: f64 = 520.0;
 
-// Verified Windows 11 Segoe Fluent Icons Unicode glyphs (16px crisp vector outlines).
-const GLYPH_SIDEBAR: &str = "\u{E90C}"; // DockLeft
-const GLYPH_TAB_GROUP: &str = "\u{EA1A}"; // PageAdd
-const GLYPH_BACK: &str = "\u{E76B}"; // ChevronLeft
-const GLYPH_FORWARD: &str = "\u{E76C}"; // ChevronRight
-const GLYPH_SHIELD: &str = "\u{EA18}"; // Shield
-const GLYPH_LOCK: &str = "\u{E72E}"; // Lock
-const GLYPH_SEARCH: &str = "\u{E721}"; // Search
-const GLYPH_RELOAD: &str = "\u{E72C}"; // Refresh
-const GLYPH_PLUS: &str = "\u{E710}"; // Add
-const GLYPH_SHARE: &str = "\u{E72D}"; // Share
-const GLYPH_SPLIT_VIEW: &str = "\u{E89A}"; // TwoPage
-const GLYPH_TAB_OVERVIEW: &str = "\u{E8C8}"; // Copy (overlapping rounded squares)
-const GLYPH_KEY: &str = "\u{E8D7}"; // Permissions (key)
-const GLYPH_MORE: &str = "\u{E712}"; // More (•••)
-const GLYPH_DOWNLOAD: &str = "\u{E896}"; // Download
-const GLYPH_READER: &str = "\u{E736}"; // ReadingMode
-const GLYPH_PIP: &str = "\u{E8A7}"; // OpenInNewWindow
-const GLYPH_CLOSE: &str = "\u{E8BB}"; // ChromeClose
-const GLYPH_SMALL_CLOSE: &str = "\u{E711}"; // Cancel
-const GLYPH_GLOBE: &str = "\u{E774}"; // Globe
-const GLYPH_MINIMIZE: &str = "\u{E921}"; // ChromeMinimize
-const GLYPH_MAXIMIZE: &str = "\u{E922}"; // ChromeMaximize
-const GLYPH_RESTORE: &str = "\u{E923}"; // ChromeRestore
+// Crisp Safari Golden Gate vector icons sized to exact 12.5-13px toolbar & 10px caption DIPs.
+const GLYPH_SIDEBAR: &str = "M 1.4,2.0 H 11.6 A 1.0,1.0 0 0 1 12.6,3.0 V 10.0 A 1.0,1.0 0 0 1 11.6,11.0 H 1.4 A 1.0,1.0 0 0 1 0.4,10.0 V 3.0 A 1.0,1.0 0 0 1 1.4,2.0 Z M 1.6,3.2 V 9.8 H 4.4 V 3.2 Z M 5.5,3.2 V 9.8 H 11.4 V 3.2 Z";
+const GLYPH_TAB_GROUP: &str = "M 1.6,2.0 H 8.8 V 9.2 H 1.6 Z M 2.7,3.1 V 8.1 H 7.7 V 3.1 Z M 9.9,4.2 H 11.4 V 11.4 H 4.2 V 9.9 H 9.9 Z";
+const GLYPH_BACK: &str = "M 8.6,2.3 L 4.0,6.5 L 8.6,10.7 L 7.6,11.6 L 2.2,6.5 L 7.6,1.4 Z";
+const GLYPH_FORWARD: &str = "M 4.4,2.3 L 9.0,6.5 L 4.4,10.7 L 5.4,11.6 L 10.8,6.5 L 5.4,1.4 Z";
+const GLYPH_SHIELD: &str = "M 6.5,1.2 L 11.2,3.0 V 6.4 C 11.2,9.3 9.2,11.3 6.5,12.1 C 3.8,11.3 1.8,9.3 1.8,6.4 V 3.0 Z M 6.5,2.4 L 3.0,3.8 V 6.4 C 3.0,8.6 4.5,10.1 6.5,10.8 C 8.5,10.1 10.0,8.6 10.0,6.4 V 3.8 Z";
+const GLYPH_LOCK: &str = "M 6.0,1.4 A 2.4,2.4 0 0 0 3.6,3.8 V 5.0 H 2.8 A 0.8,0.8 0 0 0 2.0,5.8 V 10.0 A 0.8,0.8 0 0 0 2.8,10.8 H 9.2 A 0.8,0.8 0 0 0 10.0,10.0 V 5.8 A 0.8,0.8 0 0 0 9.2,5.0 H 8.4 V 3.8 A 2.4,2.4 0 0 0 6.0,1.4 Z M 4.7,3.8 A 1.3,1.3 0 1 1 7.3,3.8 V 5.0 H 4.7 Z M 3.1,6.1 H 8.9 V 9.7 H 3.1 Z";
+const GLYPH_SEARCH: &str = "M 5.4,1.4 A 4.0,4.0 0 1 0 8.1,8.3 L 10.6,10.8 L 11.4,10.0 L 8.9,7.5 A 4.0,4.0 0 0 0 5.4,1.4 Z M 5.4,2.5 A 2.9,2.9 0 1 1 5.4,8.3 A 2.9,2.9 0 1 1 5.4,2.5 Z";
+const GLYPH_RELOAD: &str = "M 6.2,1.6 A 4.6,4.6 0 1 0 10.6,7.6 H 9.4 A 3.5,3.5 0 1 1 6.2,2.7 C 7.4,2.7 8.4,3.3 9.0,4.2 H 7.2 V 5.3 H 10.8 V 1.7 H 9.7 V 3.1 C 8.8,2.2 7.6,1.6 6.2,1.6 Z";
+const GLYPH_PLUS: &str =
+    "M 5.65,1.8 H 6.85 V 5.65 H 10.7 V 6.85 H 6.85 V 10.7 H 5.65 V 6.85 H 1.8 V 5.65 H 5.65 Z";
+const GLYPH_QUICK_PLUS: &str =
+    "M 5.2,2.0 H 6.3 V 5.2 H 9.5 V 6.3 H 6.3 V 9.5 H 5.2 V 6.3 H 2.0 V 5.2 H 5.2 Z";
+const GLYPH_SHARE: &str = "M 6.5,1.0 L 3.8,3.7 L 4.6,4.5 L 5.9,3.2 V 8.2 H 7.1 V 3.2 L 8.4,4.5 L 9.2,3.7 Z M 2.4,5.4 H 4.4 V 6.5 H 3.5 V 10.9 H 9.5 V 6.5 H 8.6 V 5.4 H 10.6 V 12.0 H 2.4 Z";
+const GLYPH_SPLIT_VIEW: &str = "M 1.4,2.2 H 11.6 A 1.0,1.0 0 0 1 12.6,3.2 V 9.8 A 1.0,1.0 0 0 1 11.6,10.8 H 1.4 A 1.0,1.0 0 0 1 0.4,9.8 V 3.2 A 1.0,1.0 0 0 1 1.4,2.2 Z M 1.6,3.4 V 9.6 H 5.9 V 3.4 Z M 7.1,3.4 V 9.6 H 11.4 V 3.4 Z";
+const GLYPH_TAB_OVERVIEW: &str = "M 1.6,1.6 H 7.8 V 7.8 H 1.6 Z M 2.7,2.7 V 6.7 H 6.7 V 2.7 Z M 5.2,5.2 H 11.4 V 11.4 H 5.2 Z M 6.3,6.3 V 10.3 H 10.3 V 6.3 Z";
+const GLYPH_KEY: &str = "M 4.0,3.5 A 3.0,3.0 0 1 0 6.8,7.6 H 9.0 V 9.2 H 10.2 V 7.6 H 11.2 V 9.0 H 12.3 V 6.4 H 6.8 A 3.0,3.0 0 0 0 4.0,3.5 Z M 4.0,4.7 A 1.8,1.8 0 1 1 4.0,8.3 A 1.8,1.8 0 1 1 4.0,4.7 Z";
+const GLYPH_MORE: &str = "M 2.3,5.6 A 1.1,1.1 0 1 0 2.3,7.8 A 1.1,1.1 0 1 0 2.3,5.6 Z M 6.5,5.6 A 1.1,1.1 0 1 0 6.5,7.8 A 1.1,1.1 0 1 0 6.5,5.6 Z M 10.7,5.6 A 1.1,1.1 0 1 0 10.7,7.8 A 1.1,1.1 0 1 0 10.7,5.6 Z";
+const GLYPH_DOWNLOAD: &str = "M 5.9,1.5 H 7.1 V 7.4 L 9.1,5.4 L 9.9,6.2 L 6.5,9.6 L 3.1,6.2 L 3.9,5.4 L 5.9,7.4 Z M 2.0,10.5 H 11.0 V 11.7 H 2.0 Z";
+const GLYPH_READER: &str = "M 2.0,2.5 H 11.0 V 3.7 H 2.0 Z M 2.0,5.2 H 11.0 V 6.4 H 2.0 Z M 2.0,7.9 H 11.0 V 9.1 H 2.0 Z M 2.0,10.6 H 7.6 V 11.8 H 2.0 Z";
+const GLYPH_PIP: &str =
+    "M 1.4,2.2 H 11.6 V 10.8 H 1.4 Z M 2.5,3.3 V 9.7 H 10.5 V 3.3 Z M 6.4,6.2 H 9.7 V 8.9 H 6.4 Z";
+const GLYPH_CLOSE: &str = "M 1.7,1.0 L 5.0,4.3 L 8.3,1.0 L 9.0,1.7 L 5.7,5.0 L 9.0,8.3 L 8.3,9.0 L 5.0,5.7 L 1.7,9.0 L 1.0,8.3 L 4.3,5.0 L 1.0,1.7 Z";
+const GLYPH_SMALL_CLOSE: &str = "M 2.2,1.4 L 5.0,4.2 L 7.8,1.4 L 8.6,2.2 L 5.8,5.0 L 8.6,7.8 L 7.8,8.6 L 5.0,5.8 L 2.2,8.6 L 1.4,7.8 L 4.2,5.0 L 1.4,2.2 Z";
+const GLYPH_GLOBE: &str = "M 6.2,1.2 A 5.0,5.0 0 1 0 6.2,11.2 A 5.0,5.0 0 1 0 6.2,1.2 Z M 6.2,2.3 C 7.3,2.3 8.2,4.0 8.3,5.6 H 4.1 C 4.2,4.0 5.1,2.3 6.2,2.3 Z M 4.1,6.8 H 8.3 C 8.2,8.4 7.3,10.1 6.2,10.1 C 5.1,10.1 4.2,8.4 4.1,6.8 Z";
+const GLYPH_MINIMIZE: &str = "M 1.0,4.5 H 9.0 V 5.5 H 1.0 Z";
+const GLYPH_MAXIMIZE: &str = "M 1.2,1.2 H 8.8 V 8.8 H 1.2 Z M 2.2,2.2 V 7.8 H 7.8 V 2.2 Z";
+const GLYPH_RESTORE: &str = "M 3.0,1.0 H 9.0 V 7.0 H 7.8 V 2.2 H 3.0 Z M 1.0,3.0 H 7.0 V 9.0 H 1.0 Z M 2.0,4.0 V 8.0 H 6.0 V 4.0 Z";
 
 /// Tab representation displayed inline when [`TabBarMode::Compact`] is active.
 #[derive(Debug, Clone)]
@@ -102,6 +106,7 @@ pub struct TopBarModel {
     pub show_full_url: bool,
     pub address_editing: bool,
     pub has_active_url: bool,
+    pub is_web_url: bool,
     pub downloads_visible: bool,
     pub downloads_active: bool,
     pub downloads_progress: f64,
@@ -155,8 +160,8 @@ pub fn compute_drag_layout(
 ) -> TopBarDragLayout {
     let sidebar_width = if sidebar_open { 240.0 } else { 0.0 };
     let brand_width = 0.0;
-    // Margins (10+4) + nav pill (2 border + 4 padding + 30 + 1 + 30 = 67).
-    let mut left_controls_width = sidebar_width + 14.0 + 67.0;
+    // Margins (10+4) + nav pill (2 border + 4 padding + 32 + 1 + 32 = 71).
+    let mut left_controls_width = sidebar_width + 14.0 + 71.0;
     if !sidebar_open && toolbar.is_visible(ToolbarItemId::Sidebar) {
         left_controls_width += 40.0; // 34x34 circle pill + 6 spacing
     }
@@ -181,12 +186,12 @@ pub fn compute_drag_layout(
     if toolbar.is_visible(ToolbarItemId::PasswordVault) {
         right_controls_width += 38.0;
     }
-    let mut grouped_w = 30.0 + 6.0; // always-present New Tab (30) + pill border/padding (6)
+    let mut grouped_w = 32.0 + 6.0; // always-present New Tab (32) + pill border/padding (6)
     if toolbar.is_visible(ToolbarItemId::Share) {
-        grouped_w += 31.0; // Share (30) + divider (1)
+        grouped_w += 33.0; // Share (32) + divider (1)
     }
     if toolbar.is_visible(ToolbarItemId::TabOverview) {
-        grouped_w += 31.0; // divider (1) + Tab Overview (30)
+        grouped_w += 33.0; // divider (1) + Tab Overview (32)
     }
     right_controls_width += grouped_w + 4.0;
     right_controls_width += 38.0; // More / Browser Menu 34x34 circle + spacing (4)
@@ -408,13 +413,15 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             ),
         ));
     }
+    let active_fg = Color::rgb(0x0A, 0x84, 0xFF);
     if model.toolbar.is_visible(ToolbarItemId::SplitView) {
+        let fg = if model.split_active { active_fg } else { glyph_fg };
         keyed_right.push((
             Key::from("rt-split"),
             floating_glass_circle(
                 pulsed_square_icon_button(
                     GLYPH_SPLIT_VIEW,
-                    glyph_fg,
+                    fg,
                     true,
                     pulse_for(10),
                     callbacks.on_split_view,
@@ -425,20 +432,22 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::ReaderMode) {
+        let fg = if model.reader_active { active_fg } else { glyph_fg };
         keyed_right.push((
             Key::from("rt-reader"),
             floating_glass_circle(
-                square_icon_button(GLYPH_READER, glyph_fg, true, callbacks.on_reader_mode),
+                square_icon_button(GLYPH_READER, fg, true, callbacks.on_reader_mode),
                 light,
                 model.reader_active,
             ),
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::Pip) {
+        let fg = if model.pip_active { active_fg } else { glyph_fg };
         keyed_right.push((
             Key::from("rt-pip"),
             floating_glass_circle(
-                square_icon_button(GLYPH_PIP, glyph_fg, true, callbacks.on_pip),
+                square_icon_button(GLYPH_PIP, fg, true, callbacks.on_pip),
                 light,
                 model.pip_active,
             ),
@@ -446,12 +455,13 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     if model.toolbar.is_visible(ToolbarItemId::PasswordVault) {
         let vault_on = model.vault_unlocked || model.active_popover == PopoverKind::VaultQuick;
+        let fg = if vault_on { active_fg } else { glyph_fg };
         keyed_right.push((
             Key::from("rt-vault"),
             floating_glass_circle(
                 pulsed_square_icon_button(
                     GLYPH_KEY,
-                    glyph_fg,
+                    fg,
                     true,
                     pulse_for(11),
                     callbacks.on_vault,
@@ -507,12 +517,14 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         ),
     ));
 
+    let menu_active = model.active_popover == PopoverKind::ActionsAndCustomize;
+    let menu_fg = if menu_active { active_fg } else { glyph_fg };
     keyed_right.push((
         Key::from("rt-menu"),
         floating_glass_circle(
-            pulsed_square_icon_button(GLYPH_MORE, glyph_fg, true, pulse_for(15), callbacks.on_menu),
+            pulsed_square_icon_button(GLYPH_MORE, menu_fg, true, pulse_for(15), callbacks.on_menu),
             light,
-            model.active_popover == PopoverKind::ActionsAndCustomize,
+            menu_active,
         ),
     ));
 
@@ -559,15 +571,15 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
 
     let bar_height = model.tab_bar_mode.top_bar_height();
     let tint = model.glass_tint.clamp(0.0, 1.0);
-    // Maps 0.0 (Clear) -> 0x44, 0.75 (Golden Gate #CC1C1E24) -> 0xCC, 1.0 (Tinted) -> 0xEA.
-    let alpha = (68.0 + tint * 182.0).round().clamp(48.0, 234.0) as u8;
+    // Translucent acrylic tint so desktop/wallpaper luminance bleeds through smoothly.
+    let alpha = (44.0 + tint * 108.0).round().clamp(40.0, 160.0) as u8;
     let bar_bg = if model.is_private {
         Brush::from(Color::argb(alpha, 0x24, 0x1A, 0x36))
     } else if light {
-        let light_alpha = (196.0 + tint * 52.0).round().clamp(180.0, 248.0) as u8;
+        let light_alpha = (118.0 + tint * 78.0).round().clamp(108.0, 200.0) as u8;
         Brush::from(Color::argb(light_alpha, 0xF5, 0xF5, 0xF7))
     } else {
-        Brush::from(Color::argb(alpha, 0x1C, 0x1E, 0x24))
+        Brush::from(Color::argb(alpha, 0x1A, 0x1C, 0x22))
     };
     let bar_border = if light {
         Color::argb(0xEE, 0xD2, 0xD2, 0xD7)
@@ -622,20 +634,48 @@ fn build_address_pill(
     let unfocused_domain = !model.show_full_url && !model.address_editing && model.has_active_url;
     let unfocused_start = !model.address_editing && !model.has_active_url;
     let mut leading_items: Vec<(Key, View)> = Vec::new();
-    if model.has_active_url {
+    if model.is_web_url {
+        let muted_plus_fg = if light {
+            Color::argb(0x8C, 0x3A, 0x3A, 0x3C)
+        } else {
+            Color::argb(0x8C, 0xE5, 0xE5, 0xEA)
+        };
+        let hover_plus_bg = if light {
+            Color::argb(0x18, 0x00, 0x00, 0x00)
+        } else {
+            Color::argb(0x28, 0xFF, 0xFF, 0xFF)
+        };
+        let plus_overrides = ResourceOverrides::new()
+            .set(
+                "ButtonPadding",
+                ResourceValue::Thickness(Thickness::uniform(0.0)),
+            )
+            .set("ButtonForeground", muted_plus_fg)
+            .set("ButtonForegroundPointerOver", capsule_fg)
+            .set("ButtonForegroundPressed", capsule_fg)
+            .set("ButtonBackground", Color::argb(0x00, 0x00, 0x00, 0x00))
+            .set("ButtonBackgroundPointerOver", hover_plus_bg)
+            .set("ButtonBackgroundPressed", hover_plus_bg);
         leading_items.push((
             Key::from("add-bookmark"),
             Border::new()
                 .width(24.0)
                 .height(24.0)
                 .corner_radius(CornerRadius::uniform(12.0))
-                .margin(Thickness::new(4.0, 0.0, 0.0, 0.0))
+                .margin(Thickness::new(2.0, 0.0, 0.0, 0.0))
                 .vertical_alignment(VerticalAlignment::Center)
                 .content(
-                    compact_button(44.0, 28.0, true, on_add_bookmark)
-                        .margin(Thickness::new(-10.0, -2.0, -10.0, -2.0))
-                        .resource_overrides(zero_padding_fg_overrides(capsule_fg))
-                        .content(fluent_icon(GLYPH_PLUS, 12.0)),
+                    Button::new()
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .width(24.0)
+                        .height(24.0)
+                        .style(ButtonStyle::Subtle)
+                        .resource_overrides(plus_overrides)
+                        .horizontal_content_alignment(HorizontalAlignment::Center)
+                        .vertical_content_alignment(VerticalAlignment::Center)
+                        .on_click(on_add_bookmark)
+                        .content(fluent_icon(GLYPH_QUICK_PLUS, 11.5)),
                 )
                 .into(),
         ));
@@ -810,11 +850,11 @@ fn build_address_pill(
         .children((leading, address_center, trailing));
 
     let pill_bg = if model.is_private {
-        Color::argb(0x34, 0x5E, 0x45, 0x90)
+        Color::argb(0x8A, 0x3A, 0x29, 0x5A)
     } else if light {
-        Color::rgb(0xFF, 0xFF, 0xFF)
+        Color::argb(0xB8, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+        Color::argb(0xA8, 0x2A, 0x2C, 0x32)
     };
     let is_focused =
         model.address_editing || model.active_popover == PopoverKind::SearchSuggestions;
@@ -823,9 +863,9 @@ fn build_address_pill(
     } else if model.is_private {
         (Color::argb(0x66, 0xA8, 0x82, 0xFF), 1.0)
     } else if light {
-        (Color::argb(0xCC, 0xD2, 0xD2, 0xD7), 1.0)
+        (Color::argb(0x90, 0xFF, 0xFF, 0xFF), 1.0)
     } else {
-        (Color::argb(0x32, 0xFF, 0xFF, 0xFF), 1.0)
+        (Color::argb(0x42, 0xFF, 0xFF, 0xFF), 1.0)
     };
 
     let address_wrap = Border::new()
@@ -1072,15 +1112,17 @@ fn drag_spacer(col: i32) -> View {
         .into()
 }
 
-fn fluent_icon(glyph: &str, _size: f64) -> FontIcon {
-    FontIcon::new()
-        .glyph(glyph)
+fn fluent_icon(data: &str, size: f64) -> PathIcon {
+    PathIcon::new()
+        .data(data)
+        .width(size)
+        .height(size)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
 }
 
-fn vector_icon(glyph: &str) -> FontIcon {
-    fluent_icon(glyph, 13.5)
+fn vector_icon(data: &str) -> PathIcon {
+    fluent_icon(data, 13.0)
 }
 
 fn zero_padding_overrides() -> ResourceOverrides {
@@ -1126,12 +1168,11 @@ fn path_button(data: &str, width: f64, height: f64, enabled: bool, on_click: Cal
 }
 
 fn square_view_button(content: View, fg: Color, enabled: bool, on_click: Callback<()>) -> View {
-    let btn = Button::new()
-        .min_width(44.0)
-        .min_height(34.0)
-        .width(44.0)
-        .height(34.0)
-        .margin(Thickness::new(-6.0, -1.0, -6.0, -1.0))
+    Button::new()
+        .min_width(0.0)
+        .min_height(0.0)
+        .width(28.0)
+        .height(28.0)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
         .style(ButtonStyle::Subtle)
@@ -1140,14 +1181,7 @@ fn square_view_button(content: View, fg: Color, enabled: bool, on_click: Callbac
         .vertical_content_alignment(VerticalAlignment::Center)
         .is_enabled(enabled)
         .on_click(on_click)
-        .content(content);
-    Border::new()
-        .width(32.0)
-        .height(32.0)
-        .corner_radius(CornerRadius::uniform(16.0))
-        .horizontal_alignment(HorizontalAlignment::Center)
-        .vertical_alignment(VerticalAlignment::Center)
-        .content(btn)
+        .content(content)
         .into()
 }
 
@@ -1185,33 +1219,38 @@ fn grouped_segment_button(
     on_click: Callback<()>,
 ) -> View {
     let p = pulse.clamp(0.0, 1.0);
+    let overrides = if active {
+        zero_padding_fg_overrides(Color::rgb(0x0A, 0x84, 0xFF))
+    } else {
+        zero_padding_overrides()
+    };
     let btn = Button::new()
-        .min_width(44.0)
-        .min_height(32.0)
-        .width(44.0)
-        .height(32.0)
-        .margin(Thickness::new(-7.0, -2.0, -7.0, -2.0))
+        .min_width(0.0)
+        .min_height(0.0)
+        .width(32.0)
+        .height(30.0)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
         .style(ButtonStyle::Subtle)
-        .resource_overrides(zero_padding_overrides())
+        .resource_overrides(overrides)
         .horizontal_content_alignment(HorizontalAlignment::Center)
         .vertical_content_alignment(VerticalAlignment::Center)
         .is_enabled(enabled)
         .on_click(on_click)
         .content(vector_icon(data));
     let mut wrap = Border::new()
-        .width(30.0)
-        .height(28.0)
+        .width(32.0)
+        .height(30.0)
         .corner_radius(CornerRadius::uniform(14.0))
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
         .opacity(1.0 - p * 0.22);
     if active {
         wrap = wrap
-            .background(Brush::from(Color::argb(0x2A, 0x0A, 0x84, 0xFF)))
-            .border_thickness(Thickness::uniform(1.0))
-            .border_brush(Brush::from(Color::argb(0x74, 0x5A, 0xAD, 0xFF)));
+            .margin(Thickness::uniform(2.0))
+            .width(28.0)
+            .height(26.0)
+            .background(Brush::from(Color::argb(0x38, 0x00, 0x7A, 0xFF)));
     }
     wrap.content(btn).into()
 }
@@ -1261,7 +1300,7 @@ fn close_caption_overrides() -> ResourceOverrides {
 fn caption_path_button(data: &str, is_close: bool, on_click: Callback<()>) -> View {
     if !is_close {
         return compact_button(40.0, TOOLBAR_BTN_H, true, on_click)
-            .content(fluent_icon(data, 10.5))
+            .content(fluent_icon(data, 10.0))
             .into();
     }
     Button::new()
@@ -1274,7 +1313,7 @@ fn caption_path_button(data: &str, is_close: bool, on_click: Callback<()>) -> Vi
         .horizontal_content_alignment(HorizontalAlignment::Center)
         .vertical_content_alignment(VerticalAlignment::Center)
         .on_click(on_click)
-        .content(fluent_icon(data, 10.5))
+        .content(fluent_icon(data, 10.0))
         .into()
 }
 
@@ -1421,27 +1460,32 @@ fn downloads_progress_button(
 }
 
 fn floating_glass_circle_frosted(content: View, light: bool, active: bool) -> View {
-    let bg = if active {
-        if light {
-            Color::argb(0x20, 0x00, 0x00, 0x00)
-        } else {
-            Color::argb(0x3A, 0xFF, 0xFF, 0xFF)
-        }
-    } else if light {
-        Color::argb(0xF2, 0xFF, 0xFF, 0xFF)
+    let bg = if light {
+        Color::argb(0xB8, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+        Color::argb(0xA8, 0x2A, 0x2C, 0x32)
     };
-    let border = if active {
-        if light {
-            Color::argb(0x38, 0x00, 0x00, 0x00)
-        } else {
-            Color::argb(0x4E, 0xFF, 0xFF, 0xFF)
-        }
-    } else if light {
-        Color::argb(0xCC, 0xD2, 0xD2, 0xD7)
+    let border = if light {
+        Color::argb(0x90, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x42, 0xFF, 0xFF, 0xFF)
+    };
+    let inner: View = if active {
+        let active_bg = if light {
+            Color::argb(0x1E, 0x00, 0x00, 0x00)
+        } else {
+            Color::argb(0x2A, 0xFF, 0xFF, 0xFF)
+        };
+        Border::new()
+            .margin(Thickness::uniform(2.0))
+            .corner_radius(CornerRadius::uniform(14.0))
+            .background(Brush::from(active_bg))
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .vertical_alignment(VerticalAlignment::Stretch)
+            .content(content)
+            .into()
+    } else {
+        content
     };
     Border::new()
         .width(34.0)
@@ -1452,28 +1496,34 @@ fn floating_glass_circle_frosted(content: View, light: bool, active: bool) -> Vi
         .border_brush(Brush::from(border))
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
-        .content(content)
+        .content(inner)
         .into()
 }
 
 fn floating_glass_circle(content: View, light: bool, active: bool) -> View {
-    let bg = if active {
-        if light {
-            Color::argb(0x24, 0x00, 0x7A, 0xFF)
-        } else {
-            Color::argb(0x28, 0x0A, 0x84, 0xFF)
-        }
-    } else if light {
-        Color::argb(0xF2, 0xFF, 0xFF, 0xFF)
+    let bg = if light {
+        Color::argb(0xB8, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+        Color::argb(0xA8, 0x2A, 0x2C, 0x32)
     };
     let border = if active {
-        Color::argb(0x5E, 0x5A, 0xAD, 0xFF)
+        Color::argb(0x66, 0x0A, 0x84, 0xFF)
     } else if light {
-        Color::argb(0xCC, 0xD2, 0xD2, 0xD7)
+        Color::argb(0x90, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x42, 0xFF, 0xFF, 0xFF)
+    };
+    let inner: View = if active {
+        Border::new()
+            .margin(Thickness::uniform(2.0))
+            .corner_radius(CornerRadius::uniform(14.0))
+            .background(Brush::from(Color::argb(0x38, 0x00, 0x7A, 0xFF)))
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .vertical_alignment(VerticalAlignment::Stretch)
+            .content(content)
+            .into()
+    } else {
+        content
     };
     Border::new()
         .width(34.0)
@@ -1484,20 +1534,20 @@ fn floating_glass_circle(content: View, light: bool, active: bool) -> View {
         .border_brush(Brush::from(border))
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
-        .content(content)
+        .content(inner)
         .into()
 }
 
 fn floating_glass_grouped_pill(content: View, light: bool) -> View {
     let bg = if light {
-        Color::argb(0xF2, 0xFF, 0xFF, 0xFF)
+        Color::argb(0xB8, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+        Color::argb(0xA8, 0x2A, 0x2C, 0x32)
     };
     let border = if light {
-        Color::argb(0xCC, 0xD2, 0xD2, 0xD7)
+        Color::argb(0x90, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x42, 0xFF, 0xFF, 0xFF)
     };
     Border::new()
         .height(34.0)
@@ -1512,23 +1562,29 @@ fn floating_glass_grouped_pill(content: View, light: bool) -> View {
 }
 
 fn floating_glass_pill(content: View, light: bool, active: bool) -> View {
-    let bg = if active {
-        if light {
-            Color::argb(0x24, 0x00, 0x7A, 0xFF)
-        } else {
-            Color::argb(0x28, 0x0A, 0x84, 0xFF)
-        }
-    } else if light {
-        Color::argb(0xF2, 0xFF, 0xFF, 0xFF)
+    let bg = if light {
+        Color::argb(0xB8, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x22, 0xFF, 0xFF, 0xFF)
+        Color::argb(0xA8, 0x2A, 0x2C, 0x32)
     };
     let border = if active {
-        Color::argb(0x5E, 0x5A, 0xAD, 0xFF)
+        Color::argb(0x66, 0x0A, 0x84, 0xFF)
     } else if light {
-        Color::argb(0xCC, 0xD2, 0xD2, 0xD7)
+        Color::argb(0x90, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x42, 0xFF, 0xFF, 0xFF)
+    };
+    let inner: View = if active {
+        Border::new()
+            .margin(Thickness::uniform(2.0))
+            .corner_radius(CornerRadius::uniform(14.0))
+            .background(Brush::from(Color::argb(0x38, 0x00, 0x7A, 0xFF)))
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .vertical_alignment(VerticalAlignment::Stretch)
+            .content(content)
+            .into()
+    } else {
+        content
     };
     Border::new()
         .height(34.0)
@@ -1537,7 +1593,7 @@ fn floating_glass_pill(content: View, light: bool, active: bool) -> View {
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(border))
         .vertical_alignment(VerticalAlignment::Center)
-        .content(content)
+        .content(inner)
         .into()
 }
 
@@ -1549,8 +1605,8 @@ fn pill_divider(light: bool) -> View {
     };
     Border::new()
         .width(1.0)
-        .height(16.0)
-        .opacity(0.18)
+        .height(14.0)
+        .opacity(0.16)
         .background(Brush::from(color))
         .vertical_alignment(VerticalAlignment::Center)
         .into()

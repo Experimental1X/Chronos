@@ -349,20 +349,20 @@ pub fn build(model: SidebarModel) -> View {
         .children((scroll, settings_footer));
 
     let tint = model.glass_tint.clamp(0.0, 1.0);
-    // Maps 0.0 (Clear) -> 0x58, 0.75 (Golden Gate default) -> 0xE0, 1.0 (Tinted) -> 0xF4.
-    let alpha = (88.0 + tint * 156.0).round().clamp(64.0, 244.0) as u8;
+    // Maps 0.0 (Clear) -> 0x38, 0.75 (Golden Gate acrylic) -> 0x86, 1.0 (Tinted) -> 0xA0.
+    let alpha = (56.0 + tint * 104.0).round().clamp(48.0, 168.0) as u8;
     let sidebar_bg = if model.is_private {
-        Color::argb(alpha, 0x1E, 0x15, 0x2E)
+        Color::argb(alpha, 0x22, 0x18, 0x34)
     } else if light {
-        let light_alpha = (206.0 + tint * 44.0).round().clamp(192.0, 250.0) as u8;
-        Color::argb(light_alpha, 0xEC, 0xEC, 0xEF)
+        let light_alpha = (128.0 + tint * 68.0).round().clamp(116.0, 200.0) as u8;
+        Color::argb(light_alpha, 0xF2, 0xF3, 0xF7)
     } else {
-        Color::argb(alpha, 0x16, 0x18, 0x1D)
+        Color::argb(alpha, 0x1A, 0x1C, 0x22)
     };
     let sidebar_border = if light {
-        Color::rgb(0xD2, 0xD2, 0xD7)
+        Color::argb(0x88, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x38, 0xFF, 0xFF, 0xFF)
     };
 
     let slide_x = -SIDEBAR_WIDTH_DIPS * (1.0 - anim);

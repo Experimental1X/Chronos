@@ -157,7 +157,7 @@ impl Component for FloatingDownloadsWindow {
             };
             context.window_visuals(
                 WindowVisuals::new()
-                    .backdrop(WindowBackdrop::None)
+                    .backdrop(WindowBackdrop::Acrylic)
                     .client_size(
                         self.snapshot.anchor.width_dips,
                         self.snapshot.anchor.height_dips,
@@ -167,14 +167,14 @@ impl Component for FloatingDownloadsWindow {
         }
 
         let card_bg = if is_light {
-            Color::argb(0xF6, 0xF5, 0xF5, 0xF7)
+            Color::argb(0xBD, 0xF8, 0xF8, 0xFA)
         } else {
-            Color::argb(0xF2, 0x1E, 0x20, 0x28)
+            Color::argb(0xAD, 0x20, 0x22, 0x28)
         };
         let card_border = if is_light {
-            Color::rgb(0xD2, 0xD2, 0xD7)
+            Color::argb(0xA8, 0xFF, 0xFF, 0xFF)
         } else {
-            Color::argb(0x3C, 0xFF, 0xFF, 0xFF)
+            Color::argb(0x46, 0xFF, 0xFF, 0xFF)
         };
         let row_bg = if is_light {
             Color::rgb(0xFF, 0xFF, 0xFF)
@@ -707,7 +707,7 @@ impl Component for FloatingSuggestionsWindow {
             };
             context.window_visuals(
                 WindowVisuals::new()
-                    .backdrop(WindowBackdrop::None)
+                    .backdrop(WindowBackdrop::Acrylic)
                     .client_size(
                         self.snapshot.anchor.width_dips,
                         self.snapshot.anchor.height_dips,
@@ -717,14 +717,14 @@ impl Component for FloatingSuggestionsWindow {
         }
 
         let card_bg = if is_light {
-            Color::argb(0xF8, 0xF5, 0xF5, 0xF7)
+            Color::argb(0xBD, 0xF8, 0xF8, 0xFA)
         } else {
-            Color::argb(0xF4, 0x1D, 0x1F, 0x27)
+            Color::argb(0xAD, 0x20, 0x22, 0x28)
         };
         let card_border = if is_light {
-            Color::rgb(0xD2, 0xD2, 0xD7)
+            Color::argb(0xA8, 0xFF, 0xFF, 0xFF)
         } else {
-            Color::argb(0x3C, 0xFF, 0xFF, 0xFF)
+            Color::argb(0x46, 0xFF, 0xFF, 0xFF)
         };
         let primary_fg = if is_light {
             Color::rgb(0x1D, 0x1D, 0x1F)
@@ -752,7 +752,7 @@ impl Component for FloatingSuggestionsWindow {
                         .foreground(Brush::from(secondary_fg))
                         .margin(Thickness::new(
                             10.0,
-                            if idx == 0 { 2.0 } else { 8.0 },
+                            if idx == 0 { 1.0 } else { 6.0 },
                             10.0,
                             2.0,
                         ))
@@ -839,7 +839,7 @@ impl Component for FloatingSuggestionsWindow {
                     .background(Brush::from(row_bg))
                     .content(
                         Button::new()
-                            .min_height(32.0)
+                            .min_height(30.0)
                             .horizontal_alignment(HorizontalAlignment::Stretch)
                             .horizontal_content_alignment(HorizontalAlignment::Stretch)
                             .style(ButtonStyle::Subtle)
@@ -850,7 +850,7 @@ impl Component for FloatingSuggestionsWindow {
                             )
                             .content(
                                 Border::new()
-                                    .padding(Thickness::new(10.0, 5.0, 10.0, 5.0))
+                                    .padding(Thickness::new(10.0, 4.0, 10.0, 4.0))
                                     .content(
                                         Grid::new()
                                             .columns([GridLength::Auto, GridLength::Star(1.0)])
@@ -871,7 +871,7 @@ impl Component for FloatingSuggestionsWindow {
             .background(Brush::from(card_bg))
             .border_thickness(Thickness::uniform(1.0))
             .border_brush(Brush::from(card_border))
-            .padding(Thickness::new(8.0, 8.0, 8.0, 8.0))
+            .padding(Thickness::new(6.0, 6.0, 6.0, 6.0))
             .content(
                 ScrollViewer::new()
                     .horizontal_alignment(HorizontalAlignment::Stretch)
@@ -1247,7 +1247,7 @@ impl Component for FloatingToolbarPopoverWindow {
             };
             context.window_visuals(
                 WindowVisuals::new()
-                    .backdrop(WindowBackdrop::None)
+                    .backdrop(WindowBackdrop::Acrylic)
                     .client_size(
                         self.snapshot.anchor.width_dips,
                         self.snapshot.anchor.height_dips,
@@ -1689,13 +1689,8 @@ impl Component for FloatingToolbarPopoverWindow {
                 .children((caret, body_slot))
         };
 
-        let root_bg = if is_light {
-            Color::rgb(0xFC, 0xFC, 0xFD)
-        } else {
-            Color::rgb(0x1C, 0x1C, 0x1E)
-        };
         Border::new()
-            .background(Brush::from(root_bg))
+            .background(Brush::from(Color::argb(0x00, 0x00, 0x00, 0x00)))
             .content(layout)
             .into()
     }
