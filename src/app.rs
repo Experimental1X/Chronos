@@ -2181,11 +2181,7 @@ impl ChronosNaviApp {
         let grouped_left_edge = grouped_right_edge - grouped_w;
         let share_center = (grouped_left_edge + 18.0).max(40.0);
         let vault_center = (grouped_left_edge - 4.0 - 17.0).max(40.0);
-        let blocked_count = self
-            .services
-            .ledger
-            .report_for_url(active_url)
-            .site_blocked;
+        let blocked_count = self.services.ledger.report_for_url(active_url).site_blocked;
         let shield_center = if blocked_count > 0 {
             drag.left_controls_width - 33.0
         } else {
