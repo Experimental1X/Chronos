@@ -952,7 +952,7 @@ fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
             TextBlock::new()
                 .text("aA")
                 .font_size(12.0)
-                .font_weight(FontWeight::SemiBold)
+                .font_weight(FontWeight::SEMI_BOLD)
                 .horizontal_alignment(HorizontalAlignment::Center)
                 .vertical_alignment(VerticalAlignment::Center),
         )
@@ -1039,7 +1039,7 @@ fn new_tab_group_icon(fg: Color) -> View {
             TextBlock::new()
                 .text("+")
                 .font_size(8.5)
-                .font_weight(FontWeight::Bold)
+                .font_weight(FontWeight::BOLD)
                 .foreground(Brush::from(fg))
                 .margin(Thickness::new(3.0, 2.0, 0.0, 0.0))
                 .horizontal_alignment(HorizontalAlignment::Center)
