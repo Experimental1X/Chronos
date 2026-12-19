@@ -2514,7 +2514,7 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
         }
 
         let hwnd = window.as_raw();
-        let scale = window_dpi_scale(window).max(1.0);
+        let scale = window_scale_factor(window).max(1.0);
         // SAFETY: valid top-level HWND owned by this process.
         unsafe {
             let disable_transitions: u32 = 1;

@@ -1559,7 +1559,7 @@ impl SettingsWindow {
                 context.callback(SettingsMessage::SetDownloadListRetention),
             ),
             toggle_setting(
-                "Open "safe" files after downloading:",
+                r#"Open "safe" files after downloading:"#,
                 cfg.open_safe_downloads,
                 context.message(SettingsMessage::ToggleOpenSafeDownloads(
                     !cfg.open_safe_downloads,
