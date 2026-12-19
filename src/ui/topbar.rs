@@ -113,6 +113,7 @@ pub struct TopBarModel {
     pub downloads_progress: f64,
     pub downloads_bounce: f64,
     pub is_light: bool,
+    pub chrome_tint_rgb: Option<(u8, u8, u8)>,
     pub nav_press_pulse: (u8, f64),
     pub load_progress: f64,
     pub load_progress_opacity: f64,
@@ -221,7 +222,20 @@ pub fn compute_drag_layout(
 
 /// Builds the live, interactive Liquid Glass top bar for Compact or Separate mode.
 pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> View {
-    let light = model.is_light && !model.is_private;
+    let base_light = model.is_light && !model.is_private;
+    let tinted_rgb = if model.is_private {
+        None
+    } else {
+        model
+            .chrome_tint_rgb
+            .map(|rgb| blend_chrome_tint_rgb(rgb, base_light))
+    };
+    let light = if let Some((r, g, b)) = tinted_rgb {
+        let luma = 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b);
+        luma > 158.0
+    } else {
+        base_light
+    };
     let glyph_fg = if light {
         Color::rgb(0x3A, 0x3A, 0x3C)
     } else {
@@ -589,28 +603,25 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
 
     let bar_height = model.tab_bar_mode.top_bar_height();
     let tint = model.glass_tint.clamp(0.0, 1.0);
-    // Translucent acrylic tint so desktop/wallpaper luminance bleeds through smoothly.
-    let alpha = if model.reduce_transparency {
-        0xF2
-    } else {
-        (44.0 + tint * 108.0).round().clamp(40.0, 160.0) as u8
-    };
+    let alpha = glass_surface_alpha(tint, light, model.reduce_transparency);
     let bar_bg = if model.is_private {
         Brush::from(Color::argb(alpha, 0x24, 0x1A, 0x36))
-    } else if light {
-        let light_alpha = if model.reduce_transparency {
-            0xF8
+    } else if let Some((r, g, b)) = tinted_rgb {
+        let tint_alpha = if model.reduce_transparency {
+            0xFF
         } else {
-            (118.0 + tint * 78.0).round().clamp(108.0, 200.0) as u8
+            alpha.max(0x42)
         };
-        Brush::from(Color::argb(light_alpha, 0xF5, 0xF5, 0xF7))
+        Brush::from(Color::argb(tint_alpha, r, g, b))
+    } else if light {
+        Brush::from(Color::argb(alpha, 0xF5, 0xF5, 0xF7))
     } else {
-        Brush::from(Color::argb(alpha, 0x1A, 0x1C, 0x22))
+        Brush::from(Color::argb(alpha, 0x16, 0x18, 0x1F))
     };
     let bar_border = if light {
-        Color::argb(0xEE, 0xD2, 0xD2, 0xD7)
+        Color::argb(0x88, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x40, 0xFF, 0xFF, 0xFF)
     };
 
     let bar_grid = Grid::new()
@@ -1170,6 +1181,8 @@ fn zero_padding_fg_overrides(fg: Color) -> ResourceOverrides {
             "ButtonPadding",
             ResourceValue::Thickness(Thickness::uniform(0.0)),
         )
+        .set("ButtonBackgroundPointerOver", Color::argb(0x22, 0x8E, 0x8E, 0x93))
+        .set("ButtonBackgroundPressed", Color::argb(0x38, 0x8E, 0x8E, 0x93))
         .set("ButtonForeground", fg)
         .set("ButtonForegroundPointerOver", fg)
         .set("ButtonForegroundPressed", fg)
@@ -1673,4 +1686,43 @@ fn pill_divider(light: bool) -> View {
         .background(Brush::from(color))
         .vertical_alignment(VerticalAlignment::Center)
         .into()
+}
+
+fn glass_surface_alpha(tint: f64, is_light: bool, reduce_transparency: bool) -> u8 {
+    if reduce_transparency {
+        return 0xFF;
+    }
+    let t = tint.clamp(0.0, 1.0);
+    let base_frac = if t <= 0.25 {
+        0.18 + (t / 0.25) * 0.16
+    } else if t <= 0.50 {
+        0.34 + ((t - 0.25) / 0.25) * 0.18
+    } else if t <= 0.75 {
+        0.52 + ((t - 0.50) / 0.25) * 0.16
+    } else {
+        0.68 + ((t - 0.75) / 0.25) * 0.22
+    };
+    let adjusted = if is_light {
+        (base_frac + 0.14).min(0.94)
+    } else {
+        base_frac
+    };
+    (adjusted * 255.0).round().clamp(36.0, 255.0) as u8
+}
+
+fn blend_chrome_tint_rgb(sample: (u8, u8, u8), base_light: bool) -> (u8, u8, u8) {
+    let (base_r, base_g, base_b) = if base_light {
+        (245.0, 245.0, 247.0)
+    } else {
+        (22.0, 24.0, 31.0)
+    };
+    // Clamp extreme pure black/white samples slightly so Liquid Glass always retains depth.
+    let sr = f64::from(sample.0).clamp(18.0, 246.0);
+    let sg = f64::from(sample.1).clamp(18.0, 246.0);
+    let sb = f64::from(sample.2).clamp(18.0, 246.0);
+    let weight = 0.62;
+    let r = (base_r * (1.0 - weight) + sr * weight).round().clamp(0.0, 255.0) as u8;
+    let g = (base_g * (1.0 - weight) + sg * weight).round().clamp(0.0, 255.0) as u8;
+    let b = (base_b * (1.0 - weight) + sb * weight).round().clamp(0.0, 255.0) as u8;
+    (r, g, b)
 }

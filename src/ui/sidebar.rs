@@ -350,28 +350,18 @@ pub fn build(model: SidebarModel) -> View {
         .children((scroll, settings_footer));
 
     let tint = model.glass_tint.clamp(0.0, 1.0);
-    // Maps 0.0 (Clear) -> 0x38, 0.75 (Golden Gate acrylic) -> 0x86, 1.0 (Tinted) -> 0xA0.
-    let alpha = if model.reduce_transparency {
-        0xF2
-    } else {
-        (56.0 + tint * 104.0).round().clamp(48.0, 168.0) as u8
-    };
+    let alpha = glass_surface_alpha(tint, light, model.reduce_transparency);
     let sidebar_bg = if model.is_private {
         Color::argb(alpha, 0x22, 0x18, 0x34)
     } else if light {
-        let light_alpha = if model.reduce_transparency {
-            0xF8
-        } else {
-            (128.0 + tint * 68.0).round().clamp(116.0, 200.0) as u8
-        };
-        Color::argb(light_alpha, 0xF2, 0xF3, 0xF7)
+        Color::argb(alpha, 0xF2, 0xF3, 0xF7)
     } else {
-        Color::argb(alpha, 0x1A, 0x1C, 0x22)
+        Color::argb(alpha, 0x16, 0x18, 0x1F)
     };
     let sidebar_border = if light {
         Color::argb(0x88, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(0x38, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x40, 0xFF, 0xFF, 0xFF)
     };
 
     // Keep full 240 DIP layout width intact while gliding subtly without clipping left text.
@@ -422,11 +412,15 @@ fn section_header(text: &str, fg: Color) -> View {
 }
 
 fn sidebar_action_button(label: &str, fg: Color, on_click: Callback<()>) -> View {
+    let overrides = ResourceOverrides::new()
+        .set("ButtonBackgroundPointerOver", Color::argb(0x22, 0x8E, 0x8E, 0x93))
+        .set("ButtonBackgroundPressed", Color::argb(0x36, 0x8E, 0x8E, 0x93));
     Button::new()
         .height(28.0)
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .horizontal_content_alignment(HorizontalAlignment::Left)
         .style(ButtonStyle::Subtle)
+        .resource_overrides(overrides)
         .on_click(on_click)
         .content(
             TextBlock::new()
@@ -606,4 +600,26 @@ fn sidebar_history_button(
                 )),
         )
         .into()
+}
+
+fn glass_surface_alpha(tint: f64, is_light: bool, reduce_transparency: bool) -> u8 {
+    if reduce_transparency {
+        return 0xFF;
+    }
+    let t = tint.clamp(0.0, 1.0);
+    let base_frac = if t <= 0.25 {
+        0.18 + (t / 0.25) * 0.16
+    } else if t <= 0.50 {
+        0.34 + ((t - 0.25) / 0.25) * 0.18
+    } else if t <= 0.75 {
+        0.52 + ((t - 0.50) / 0.25) * 0.16
+    } else {
+        0.68 + ((t - 0.75) / 0.25) * 0.22
+    };
+    let adjusted = if is_light {
+        (base_frac + 0.14).min(0.94)
+    } else {
+        base_frac
+    };
+    (adjusted * 255.0).round().clamp(36.0, 255.0) as u8
 }

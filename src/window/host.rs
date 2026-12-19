@@ -2510,13 +2510,36 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
             && let Ok(presenter) = aw.Presenter()
             && let Ok(overlapped) = presenter.cast::<OverlappedPresenter>()
         {
-            let _ = overlapped.SetBorderAndTitleBar(true, false);
+            let _ = overlapped.SetBorderAndTitleBar(false, false);
         }
 
         let hwnd = window.as_raw();
         let scale = window_scale_factor(window).max(1.0);
         // SAFETY: valid top-level HWND owned by this process.
         unsafe {
+            const WS_BORDER: isize = 0x0080_0000;
+            const WS_THICKFRAME: isize = 0x0004_0000;
+            const WS_CAPTION: isize = 0x00C0_0000;
+            const WS_DLGFRAME: isize = 0x0040_0000;
+            const WS_SYSMENU: isize = 0x0008_0000;
+            const SWP_FRAMECHANGED: u32 = 0x0020;
+
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let stripped =
+                style & !(WS_BORDER | WS_THICKFRAME | WS_CAPTION | WS_DLGFRAME | WS_SYSMENU);
+            if stripped != style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, stripped);
+                SetWindowPos(
+                    hwnd,
+                    core::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+
             let disable_transitions: u32 = 1;
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -2538,6 +2561,7 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
                 (&border_none as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
+            let _ = apply_liquid_glass_frame(window, BackdropKind::Acrylic);
             set_window_dark_titlebar(window, dark);
 
             let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
@@ -2583,9 +2607,102 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
                         Height: target_h,
                     });
                 }
+                if let Ok(source) = InputNonClientPointerSource::GetForWindowId(window_id) {
+                    let header_h = (76.0 * scale).round() as i32;
+                    let caption_rect = RectInt32 {
+                        X: 0,
+                        Y: 0,
+                        Width: target_w,
+                        Height: header_h,
+                    };
+                    let _ = source.SetRegionRects(NonClientRegionKind::Caption, &[caption_rect]);
+
+                    let close_w = (36.0 * scale).round() as i32;
+                    let close_h = (32.0 * scale).round() as i32;
+                    let pad_r = (10.0 * scale).round() as i32;
+                    let close_x = (target_w - pad_r - close_w).max(0);
+                    let close_y = (24.0 * scale).round() as i32;
+
+                    let pad_l = (12.0 * scale).round() as i32;
+                    let col0_w = (close_x - pad_l).max(1);
+                    let tabs_w = ((876.0 * scale).round() as i32).min(col0_w);
+                    let tabs_x = pad_l + ((col0_w - tabs_w) / 2).max(0);
+                    let tabs_y = (14.0 * scale).round() as i32;
+                    let tabs_h = (52.0 * scale).round() as i32;
+
+                    let passthrough = [
+                        RectInt32 {
+                            X: tabs_x,
+                            Y: tabs_y,
+                            Width: tabs_w,
+                            Height: tabs_h,
+                        },
+                        RectInt32 {
+                            X: close_x,
+                            Y: close_y,
+                            Width: close_w,
+                            Height: close_h,
+                        },
+                    ];
+                    let _ = source.SetRegionRects(NonClientRegionKind::Passthrough, &passthrough);
+                }
             }
         }
     }
+}
+
+/// Samples the average `(r, g, b)` color of the top 4 pixel rows of a 24-bit
+/// or 32-bit BMP thumbnail so the top toolbar can softly tint to match the page.
+pub fn sample_bmp_top_edge_rgb(path: &std::path::Path) -> Option<(u8, u8, u8)> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() < 54 || &bytes[0..2] != b"BM" {
+        return None;
+    }
+    let data_offset = u32::from_le_bytes([bytes[10], bytes[11], bytes[12], bytes[13]]) as usize;
+    let width = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
+    let raw_height = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]);
+    let bpp = u16::from_le_bytes([bytes[28], bytes[29]]) as usize;
+    if width <= 0 || raw_height == 0 || (bpp != 24 && bpp != 32) {
+        return None;
+    }
+    let abs_height = raw_height.unsigned_abs() as usize;
+    let w = width as usize;
+    let bytes_per_px = bpp / 8;
+    let row_stride = (w * bytes_per_px + 3) & !3;
+    let rows_to_sample = abs_height.min(4);
+    let step_x = (w / 48).max(1);
+    let mut sum_r: u64 = 0;
+    let mut sum_g: u64 = 0;
+    let mut sum_b: u64 = 0;
+    let mut count: u64 = 0;
+    for row_idx in 0..rows_to_sample {
+        let bmp_row = if raw_height > 0 {
+            abs_height - 1 - row_idx
+        } else {
+            row_idx
+        };
+        let row_start = data_offset.checked_add(bmp_row.checked_mul(row_stride)?)?;
+        let mut x = 0;
+        while x < w {
+            let px = row_start.checked_add(x * bytes_per_px)?;
+            if px + 2 >= bytes.len() {
+                break;
+            }
+            sum_b += u64::from(bytes[px]);
+            sum_g += u64::from(bytes[px + 1]);
+            sum_r += u64::from(bytes[px + 2]);
+            count += 1;
+            x += step_x;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    Some((
+        (sum_r / count) as u8,
+        (sum_g / count) as u8,
+        (sum_b / count) as u8,
+    ))
 }
 
 /// Disables DWM open/close transitions (`DWMWA_TRANSITIONS_FORCEDISABLED = 1`)

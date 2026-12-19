@@ -403,6 +403,11 @@ pub struct ChronosNaviApp {
     composition: Arc<Mutex<Option<platform::composition::CompositionContext>>>,
     devtools_pending: bool,
     pending_cef_resync: Option<Instant>,
+    tab_chrome_tints: HashMap<TabId, (u8, u8, u8)>,
+    chrome_tint_current: Option<(f64, f64, f64)>,
+    chrome_tint_from: Option<(f64, f64, f64)>,
+    chrome_tint_target: Option<(f64, f64, f64)>,
+    chrome_tint_started: Option<Instant>,
 }
 
 static NEXT_GLOBAL_TAB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -445,6 +450,9 @@ impl ChronosNaviApp {
         if window::host::capture_window_thumbnail_bmp(hwnd, &out_path, 488, 264)
             && validate_bmp_snapshot(&out_path)
         {
+            if let Some(rgb) = window::host::sample_bmp_top_edge_rgb(&out_path) {
+                self.tab_chrome_tints.insert(tab_id, rgb);
+            }
             if let Some(old_path) = self.tabs.set_tab_thumbnail(tab_id, out_path) {
                 let _ = std::fs::remove_file(old_path);
             }
@@ -488,6 +496,62 @@ impl ChronosNaviApp {
             || self.nav_press_pulse.is_some()
             || self.pending_cef_resync.is_some()
             || self.pending_address_focus_ticks > 0
+            || self.chrome_tint_started.is_some()
+    }
+
+    fn desired_chrome_tint_rgb(
+        &self,
+        cfg: &crate::state::BrowserConfigData,
+    ) -> Option<(u8, u8, u8)> {
+        if !cfg.tint_window_chrome || self.tabs.is_private_window() {
+            return None;
+        }
+        let active_id = self.tabs.active_tab_id();
+        let active_url = self
+            .tabs
+            .tab_by_id(active_id)
+            .map(|t| t.url.as_str())
+            .unwrap_or(START_PAGE_TOKEN);
+        if active_url == START_PAGE_TOKEN {
+            start_page_wallpaper_top_rgb(cfg, false)
+        } else {
+            self.tab_chrome_tints.get(&active_id).copied()
+        }
+    }
+
+    fn refresh_chrome_tint(&mut self, context: &ComponentContext<Self>) {
+        let cfg = self.services.snapshot_config();
+        let next = self
+            .desired_chrome_tint_rgb(&cfg)
+            .map(|(r, g, b)| (f64::from(r), f64::from(g), f64::from(b)));
+        if next == self.chrome_tint_target {
+            return;
+        }
+        self.chrome_tint_from = self.chrome_tint_current;
+        self.chrome_tint_target = next;
+        if cfg.reduce_motion {
+            self.chrome_tint_current = next;
+            self.chrome_tint_started = None;
+        } else {
+            self.chrome_tint_started = Some(Instant::now());
+            self.ensure_animation_loop(context);
+        }
+    }
+
+    fn active_chrome_tint_rgb(
+        &self,
+        cfg: &crate::state::BrowserConfigData,
+    ) -> Option<(u8, u8, u8)> {
+        if !cfg.tint_window_chrome || self.tabs.is_private_window() {
+            return None;
+        }
+        self.chrome_tint_current.map(|(r, g, b)| {
+            (
+                r.round().clamp(0.0, 255.0) as u8,
+                g.round().clamp(0.0, 255.0) as u8,
+                b.round().clamp(0.0, 255.0) as u8,
+            )
+        })
     }
 
     fn tab_width_factor(&self, id: TabId) -> f64 {
@@ -601,10 +665,9 @@ impl ChronosNaviApp {
         }
         self.sidebar_anim_from = self.sidebar_anim;
         self.sidebar_anim_started = Some(Instant::now());
-        if visible {
-            // Resize active CEF HWND once at start of open so sidebar slides cleanly into view.
-            self.sync_viewports(context);
-        }
+        // Resize active CEF HWND immediately on both open and close so closing
+        // expands CEF to full width right away with zero 240px dark gutter.
+        self.sync_viewports(context);
         self.ensure_animation_loop(context);
     }
 
@@ -689,7 +752,8 @@ impl ChronosNaviApp {
             cleanup_snapshot: false,
             card_index,
         });
-        // Pre-resize target tab CEF HWND to the exact full viewport rect before showing it.
+        self.refresh_chrome_tint(context);
+        // Immediately show & resize target tab CEF HWND before dismissing Tab Overview.
         self.sync_viewports(context);
         self.ensure_animation_loop(context);
     }
@@ -1285,6 +1349,7 @@ impl ChronosNaviApp {
                 self.overview_phase,
                 Some(
                     OverviewTransitionPhase::EnteringPendingPaint { .. }
+                        | OverviewTransitionPhase::Exiting { .. }
                         | OverviewTransitionPhase::ExitingPendingCleanup { .. }
                 )
             );
@@ -1455,6 +1520,7 @@ impl ChronosNaviApp {
                             self.ensure_animation_loop(context);
                         }
                         self.capture_tab_thumbnail(tab_id);
+                        self.refresh_chrome_tint(context);
                     }
                 }
             }
@@ -2616,6 +2682,13 @@ impl Component for ChronosNaviApp {
             composition: Arc::new(Mutex::new(None)),
             devtools_pending: input.options.dev_tools && !input.is_private,
             pending_cef_resync: None,
+            tab_chrome_tints: HashMap::new(),
+            chrome_tint_current: start_page_wallpaper_top_rgb(&cfg, input.is_private)
+                .map(|(r, g, b)| (f64::from(r), f64::from(g), f64::from(b))),
+            chrome_tint_from: None,
+            chrome_tint_target: start_page_wallpaper_top_rgb(&cfg, input.is_private)
+                .map(|(r, g, b)| (f64::from(r), f64::from(g), f64::from(b))),
+            chrome_tint_started: None,
         };
         for bm in &cfg.bookmarks {
             app.request_favicon(&bm.url, context);
@@ -2625,9 +2698,14 @@ impl Component for ChronosNaviApp {
 
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
         let cfg = self.services.snapshot_config();
+        let backdrop = if cfg.reduce_transparency {
+            WindowBackdrop::None
+        } else {
+            WindowBackdrop::Acrylic
+        };
         context.window_visuals(
             WindowVisuals::new()
-                .backdrop(WindowBackdrop::Acrylic)
+                .backdrop(backdrop)
                 .client_size(1440.0, 900.0)
                 .theme(cfg.theme.to_window_theme()),
         );
@@ -2773,6 +2851,7 @@ impl Component for ChronosNaviApp {
             },
             downloads_bounce: self.download_bounce,
             is_light: cfg.theme.is_light(),
+            chrome_tint_rgb: self.active_chrome_tint_rgb(&cfg),
             nav_press_pulse: self.current_nav_pulse(),
             load_progress: self.load_bar_progress,
             load_progress_opacity: self.load_bar_opacity,
@@ -3099,6 +3178,7 @@ impl Component for ChronosNaviApp {
                     self.tab_overview_search.clear();
                     self.address_editing = false;
                     self.sync_address_from_active();
+                    self.refresh_chrome_tint(context);
                     if prev_snap.is_some() {
                         self.start_viewport_transition(
                             ui::popovers::ViewportTransitionKind::TabSwitch,
@@ -3378,6 +3458,7 @@ impl Component for ChronosNaviApp {
                     cfg.show_start_page_background = enabled;
                 });
                 self.reload_start_page_if_active();
+                self.refresh_chrome_tint(context);
             }
             Message::SelectStartBackground(bg) => {
                 let _ = self.services.update_config(|cfg| {
@@ -3385,6 +3466,7 @@ impl Component for ChronosNaviApp {
                     cfg.start_page_background = bg;
                 });
                 self.reload_start_page_if_active();
+                self.refresh_chrome_tint(context);
             }
             Message::TogglePip => {
                 if self.active_popover != PopoverKind::None {
@@ -3723,10 +3805,10 @@ impl Component for ChronosNaviApp {
                         let elapsed = started.elapsed();
                         let prog = platform::composition::apple_spring_progress(
                             elapsed.as_secs_f64(),
-                            0.15,
+                            0.09,
                         );
                         self.popover_anim = (1.0 - prog).clamp(0.0, 1.0);
-                        if elapsed >= Duration::from_millis(150) {
+                        if elapsed >= Duration::from_millis(90) {
                             if let Some(tid) = target_tab {
                                 self.tabs.switch_to(tid);
                                 self.address_editing = false;
@@ -3771,6 +3853,56 @@ impl Component for ChronosNaviApp {
                                 self.popover_anim_started = None;
                             }
                         }
+                    }
+                }
+
+                // Smooth 220ms toolbar chrome tint crossfade.
+                if let Some(started) = self.chrome_tint_started {
+                    let t = (started.elapsed().as_secs_f64() / 0.22).clamp(0.0, 1.0);
+                    let eased = safari_hero_ease(t);
+                    match (self.chrome_tint_from, self.chrome_tint_target) {
+                        (Some((fr, fg, fb)), Some((tr, tg, tb))) => {
+                            self.chrome_tint_current = Some((
+                                fr + (tr - fr) * eased,
+                                fg + (tg - fg) * eased,
+                                fb + (tb - fb) * eased,
+                            ));
+                        }
+                        (None, Some((tr, tg, tb))) => {
+                            let base = if self.last_is_light {
+                                (245.0, 245.0, 247.0)
+                            } else {
+                                (22.0, 24.0, 31.0)
+                            };
+                            self.chrome_tint_current = Some((
+                                base.0 + (tr - base.0) * eased,
+                                base.1 + (tg - base.1) * eased,
+                                base.2 + (tb - base.2) * eased,
+                            ));
+                        }
+                        (Some((fr, fg, fb)), None) => {
+                            if t >= 1.0 {
+                                self.chrome_tint_current = None;
+                            } else {
+                                let base = if self.last_is_light {
+                                    (245.0, 245.0, 247.0)
+                                } else {
+                                    (22.0, 24.0, 31.0)
+                                };
+                                self.chrome_tint_current = Some((
+                                    fr + (base.0 - fr) * eased,
+                                    fg + (base.1 - fg) * eased,
+                                    fb + (base.2 - fb) * eased,
+                                ));
+                            }
+                        }
+                        (None, None) => {
+                            self.chrome_tint_current = None;
+                        }
+                    }
+                    if t >= 1.0 {
+                        self.chrome_tint_current = self.chrome_tint_target;
+                        self.chrome_tint_started = None;
                     }
                 }
 
@@ -4234,6 +4366,7 @@ impl Component for ChronosNaviApp {
                     if !self.address_editing {
                         self.sync_address_from_active();
                     }
+                    self.refresh_chrome_tint(context);
                     self.sync_viewports(context);
                 }
                 if let Some(cmd) = self.services.take_command() {
@@ -4704,6 +4837,39 @@ fn load_cached_favicon_data_uri(
 fn is_light_start_page_background(bg: &str) -> bool {
     let lower = bg.trim().to_ascii_lowercase();
     lower.contains("#dbeafe") || lower.contains("#ffedd5") || lower.contains("#cffafe")
+}
+
+fn parse_first_hex_rgb(text: &str) -> Option<(u8, u8, u8)> {
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len() {
+        if bytes[i] == b'#' && i + 7 <= bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 7]).ok()?;
+            if hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+                let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+                let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                return Some((r, g, b));
+            }
+        }
+    }
+    None
+}
+
+fn start_page_wallpaper_top_rgb(
+    cfg: &crate::state::BrowserConfigData,
+    is_private: bool,
+) -> Option<(u8, u8, u8)> {
+    if is_private || !cfg.show_start_page_background {
+        return None;
+    }
+    if let Some(rgb) = parse_first_hex_rgb(&cfg.start_page_background) {
+        return Some(rgb);
+    }
+    if cfg.theme.is_light() {
+        Some((0xE8, 0xEC, 0xF4))
+    } else {
+        Some((0x1E, 0x22, 0x2E))
+    }
 }
 
 fn start_page_data_url_with_config(

@@ -261,9 +261,14 @@ impl Component for SettingsWindow {
         let cfg = self.services.snapshot_config();
         let is_light = cfg.theme.is_light();
         SETTINGS_IS_LIGHT.with(|c| c.set(is_light));
+        let backdrop = if cfg.reduce_transparency {
+            WindowBackdrop::None
+        } else {
+            WindowBackdrop::Acrylic
+        };
         context.window_visuals(
             WindowVisuals::new()
-                .backdrop(WindowBackdrop::Acrylic)
+                .backdrop(backdrop)
                 .client_size(940.0, 560.0)
                 .theme(cfg.theme.to_window_theme()),
         );
@@ -360,15 +365,17 @@ impl Component for SettingsWindow {
             })
             .collect();
 
+        let tint = cfg.glass_tint.clamp(0.0, 1.0);
+        let nav_alpha = glass_surface_alpha(tint, is_light, cfg.reduce_transparency, true);
         let (nav_bg, nav_border) = if is_light {
             (
-                Color::argb(0xB8, 0xFF, 0xFF, 0xFF),
-                Color::argb(0x90, 0xFF, 0xFF, 0xFF),
+                Color::argb(nav_alpha, 0xF8, 0xF8, 0xFA),
+                Color::argb(0x88, 0xFF, 0xFF, 0xFF),
             )
         } else {
             (
-                Color::argb(0x88, 0x22, 0x24, 0x2B),
-                Color::argb(0x36, 0xFF, 0xFF, 0xFF),
+                Color::argb(nav_alpha, 0x1E, 0x20, 0x28),
+                Color::argb(0x40, 0xFF, 0xFF, 0xFF),
             )
         };
         let close_header_btn = Button::new()
@@ -390,7 +397,7 @@ impl Component for SettingsWindow {
                     .foreground(Brush::from(primary_text_color())),
             );
         let top_nav = Border::new()
-            .padding(Thickness::new(12.0, 10.0, 10.0, 10.0))
+            .padding(Thickness::new(12.0, 14.0, 10.0, 10.0))
             .background(Brush::from(nav_bg))
             .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
             .border_brush(Brush::from(nav_border))
@@ -503,21 +510,11 @@ impl Component for SettingsWindow {
                     .content(TextBlock::new().text("Done").font_size(12.0)),
             ));
 
-        let tint = cfg.glass_tint.clamp(0.0, 1.0);
+        let root_alpha = glass_surface_alpha(tint, is_light, cfg.reduce_transparency, false);
         let root_bg = if is_light {
-            let a = if cfg.reduce_transparency {
-                0xF8
-            } else {
-                (118.0 + tint * 82.0).round().clamp(112.0, 210.0) as u8
-            };
-            Color::argb(a, 0xF5, 0xF5, 0xF7)
+            Color::argb(root_alpha, 0xF5, 0xF5, 0xF7)
         } else {
-            let a = if cfg.reduce_transparency {
-                0xF2
-            } else {
-                (76.0 + tint * 96.0).round().clamp(68.0, 184.0) as u8
-            };
-            Color::argb(a, 0x18, 0x1A, 0x20)
+            Color::argb(root_alpha, 0x16, 0x18, 0x1F)
         };
         Border::new()
             .background(Brush::from(root_bg))
@@ -3274,6 +3271,7 @@ impl SettingsWindow {
                 .font_size(15.0)
                 .font_weight(FontWeight::SEMI_BOLD)
                 .foreground(Brush::from(primary_text_color()))
+                .margin(Thickness::new(0.0, 4.0, 0.0, 0.0))
                 .into(),
             TextBlock::new()
                 .text(cat_desc)
@@ -3298,7 +3296,7 @@ impl SettingsWindow {
             .background(Brush::from(pane_bg))
             .border_thickness(Thickness::uniform(1.0))
             .border_brush(Brush::from(pane_border))
-            .padding(Thickness::uniform(18.0))
+            .padding(Thickness::new(18.0, 24.0, 18.0, 18.0))
             .grid_column(1)
             .content(StackPanel::new().spacing(12.0).keyed_children(keyed_right));
 
@@ -4249,4 +4247,36 @@ fn layout_choice_card(
                 ),
         )
         .into()
+}
+
+fn glass_surface_alpha(
+    tint: f64,
+    is_light: bool,
+    reduce_transparency: bool,
+    is_header: bool,
+) -> u8 {
+    if reduce_transparency {
+        return 0xFF;
+    }
+    let t = tint.clamp(0.0, 1.0);
+    // Exact Golden Gate glass clarity stops:
+    // Clear 0% -> 0.18, Light Glass 25% -> 0.34, Medium 50% -> 0.52,
+    // Golden Gate 75% -> 0.68, Tinted 100% -> 0.90.
+    let base_frac = if t <= 0.25 {
+        0.18 + (t / 0.25) * 0.16
+    } else if t <= 0.50 {
+        0.34 + ((t - 0.25) / 0.25) * 0.18
+    } else if t <= 0.75 {
+        0.52 + ((t - 0.50) / 0.25) * 0.16
+    } else {
+        0.68 + ((t - 0.75) / 0.25) * 0.22
+    };
+    let adjusted = if is_light {
+        (base_frac + 0.14).min(0.94)
+    } else if is_header {
+        (base_frac + 0.05).min(0.94)
+    } else {
+        base_frac
+    };
+    (adjusted * 255.0).round().clamp(36.0, 255.0) as u8
 }

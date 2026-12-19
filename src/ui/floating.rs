@@ -121,6 +121,7 @@ pub struct FloatingDownloadsWindow {
     snapshot: FloatingDownloadsState,
     popup_hwnd: Option<NativeWindow>,
     popup_shown: bool,
+    is_fresh_spawn: bool,
     paint_wait_ticks: u8,
     opened_at: Instant,
     closed: bool,
@@ -140,6 +141,7 @@ impl Component for FloatingDownloadsWindow {
             snapshot,
             popup_hwnd: None,
             popup_shown: false,
+            is_fresh_spawn: true,
             paint_wait_ticks: 0,
             opened_at: Instant::now(),
             closed: false,
@@ -1806,21 +1808,23 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.anim_started = false;
                     } else if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
-                        if self.paint_wait_ticks >= 4 {
+                        let required_ticks = if self.is_fresh_spawn { 6 } else { 3 };
+                        if self.paint_wait_ticks >= required_ticks {
                             let a = self.snapshot.anchor;
                             let slide_px = if matches!(
                                 self.snapshot.content,
                                 FloatingToolbarContent::StartPageEdit { .. }
                             ) {
-                                8
+                                10
                             } else {
-                                -8
+                                -10
                             };
                             self.enter_anim = 0.0;
                             self.anim_started = false;
                             host::move_floating_popup_pos(win, a.x, a.y + slide_px);
                             host::show_floating_popup_window(win, self.snapshot.no_activate);
                             self.popup_shown = true;
+                            self.is_fresh_spawn = false;
                             self.opened_at = Instant::now();
                         }
                     } else if !hello_busy {
@@ -1867,9 +1871,9 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.snapshot.content,
                         FloatingToolbarContent::StartPageEdit { .. }
                     ) {
-                        8.0
+                        10.0
                     } else {
-                        -8.0
+                        -10.0
                     };
                     if !self.anim_started {
                         self.anim_started = true;
@@ -1877,8 +1881,10 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.enter_anim = 0.05;
                     } else {
                         let elapsed = self.opened_at.elapsed().as_secs_f64();
-                        let t = (elapsed / 0.14).clamp(0.0, 1.0);
-                        let eased = cubic_bezier_ease_out(t);
+                        let t = (elapsed / 0.18).clamp(0.0, 1.0);
+                        let eased = crate::platform::composition::apple_spring_progress_params(
+                            elapsed, 0.18, 0.88, 0.045,
+                        );
                         let offset_y = (slide_px * (1.0 - eased)).round() as i32;
                         if t >= 1.0 {
                             self.enter_anim = 1.0;
