@@ -8,9 +8,9 @@ use windows_reactor::{
     AcceleratorKey, AcceleratorModifiers, Border, Brush, Button, ButtonStyle, Callback,
     ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontWeight, Grid,
     GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator, KeyAccelerators,
-    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue,
-    ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming, Thickness,
-    VerticalAlignment, View, ViewContext,
+    LayoutControl, Orientation, PathIcon, ResourceOverrides, ResourceValue, ScrollBarVisibility,
+    ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming, Thickness, VerticalAlignment, View,
+    ViewContext,
 };
 
 use crate::tabs::{TabBarMode, TabId, ToolbarConfig, ToolbarItemId};
@@ -415,7 +415,11 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     let active_fg = Color::rgb(0x0A, 0x84, 0xFF);
     if model.toolbar.is_visible(ToolbarItemId::SplitView) {
-        let fg = if model.split_active { active_fg } else { glyph_fg };
+        let fg = if model.split_active {
+            active_fg
+        } else {
+            glyph_fg
+        };
         keyed_right.push((
             Key::from("rt-split"),
             floating_glass_circle(
@@ -432,7 +436,11 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::ReaderMode) {
-        let fg = if model.reader_active { active_fg } else { glyph_fg };
+        let fg = if model.reader_active {
+            active_fg
+        } else {
+            glyph_fg
+        };
         keyed_right.push((
             Key::from("rt-reader"),
             floating_glass_circle(
@@ -443,7 +451,11 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         ));
     }
     if model.toolbar.is_visible(ToolbarItemId::Pip) {
-        let fg = if model.pip_active { active_fg } else { glyph_fg };
+        let fg = if model.pip_active {
+            active_fg
+        } else {
+            glyph_fg
+        };
         keyed_right.push((
             Key::from("rt-pip"),
             floating_glass_circle(
@@ -459,13 +471,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         keyed_right.push((
             Key::from("rt-vault"),
             floating_glass_circle(
-                pulsed_square_icon_button(
-                    GLYPH_KEY,
-                    fg,
-                    true,
-                    pulse_for(11),
-                    callbacks.on_vault,
-                ),
+                pulsed_square_icon_button(GLYPH_KEY, fg, true, pulse_for(11), callbacks.on_vault),
                 light,
                 vault_on,
             ),
