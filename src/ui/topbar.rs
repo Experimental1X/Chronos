@@ -9,8 +9,8 @@ use windows_reactor::{
     ChildrenControl, Color, Component, ContentControl, CornerRadius, ElementRef, FontIcon,
     FontWeight, Grid, GridChildExt, GridLength, HorizontalAlignment, Image, Key, KeyAccelerator,
     KeyAccelerators, LayoutControl, Orientation, ResourceOverrides, ResourceValue,
-    ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox,
-    TextTrimming, Thickness, VerticalAlignment, View, ViewContext,
+    ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextBox, TextTrimming, Thickness,
+    VerticalAlignment, View, ViewContext,
 };
 
 use crate::tabs::{TabBarMode, TabId, ToolbarConfig, ToolbarItemId};
@@ -757,11 +757,7 @@ fn build_address_pill(
             .children((page_menu_btn, reload_button))
             .into()
     } else {
-        Border::new()
-            .width(28.0)
-            .height(24.0)
-            .grid_column(2)
-            .into()
+        Border::new().width(28.0).height(24.0).grid_column(2).into()
     };
 
     let address_grid = Grid::new()
@@ -1042,7 +1038,6 @@ fn vector_icon(glyph: &str) -> FontIcon {
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
 }
-
 
 fn zero_padding_overrides() -> ResourceOverrides {
     ResourceOverrides::new().set(
