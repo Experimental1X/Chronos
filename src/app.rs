@@ -2086,11 +2086,7 @@ impl ChronosNaviApp {
 
     fn compute_toolbar_popover_anchor(&self, kind: PopoverKind) -> FloatingAnchor {
         let cfg = self.services.snapshot_config();
-        let active_url = self
-            .tabs
-            .active_tab()
-            .map(|t| t.url.as_str())
-            .unwrap_or("");
+        let active_url = self.tabs.active_tab().map(|t| t.url.as_str()).unwrap_or("");
         let has_shareable_url =
             active_url.starts_with("http://") || active_url.starts_with("https://");
         let notice_extra = if self.share_notice.is_some() {
@@ -2187,7 +2183,11 @@ impl ChronosNaviApp {
         let share_center = (grouped_left_edge + 18.0).max(40.0);
         let vault_center = (grouped_left_edge - 4.0 - 17.0).max(40.0);
         let site_host = extract_clean_domain(active_url);
-        let blocked_count = self.services.ledger.report_for_site(&site_host).site_blocked;
+        let blocked_count = self
+            .services
+            .ledger
+            .report_for_site(&site_host)
+            .site_blocked;
         let shield_center = if blocked_count > 0 {
             drag.left_controls_width - 33.0
         } else {

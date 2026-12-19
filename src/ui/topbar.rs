@@ -479,13 +479,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     grouped_right.push((
         Key::from("grp-new-tab"),
-        grouped_segment_button(
-            GLYPH_PLUS,
-            true,
-            false,
-            pulse_for(13),
-            callbacks.on_new_tab,
-        ),
+        grouped_segment_button(GLYPH_PLUS, true, false, pulse_for(13), callbacks.on_new_tab),
     ));
     if model.toolbar.is_visible(ToolbarItemId::TabOverview) {
         grouped_right.push((Key::from("grp-div-2"), pill_divider(light)));
@@ -516,13 +510,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     keyed_right.push((
         Key::from("rt-menu"),
         floating_glass_circle(
-            pulsed_square_icon_button(
-                GLYPH_MORE,
-                glyph_fg,
-                true,
-                pulse_for(15),
-                callbacks.on_menu,
-            ),
+            pulsed_square_icon_button(GLYPH_MORE, glyph_fg, true, pulse_for(15), callbacks.on_menu),
             light,
             model.active_popover == PopoverKind::ActionsAndCustomize,
         ),
@@ -1043,12 +1031,7 @@ fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
     wrap.into()
 }
 
-fn privacy_shield_button(
-    blocked: u64,
-    light: bool,
-    pulse: f64,
-    on_click: Callback<()>,
-) -> View {
+fn privacy_shield_button(blocked: u64, light: bool, pulse: f64, on_click: Callback<()>) -> View {
     let fg = if light {
         Color::rgb(0x1D, 0x1D, 0x1F)
     } else {
