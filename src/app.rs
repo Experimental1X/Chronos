@@ -362,6 +362,7 @@ pub struct ChronosNaviApp {
     download_bounce: f64,
     popover_anim_started: Option<Instant>,
     popover_opened_at: Instant,
+    popover_window_seq: u64,
     last_dismissed_popover: Option<(PopoverKind, Instant)>,
     pending_address_focus_ticks: u8,
     overview_phase: Option<OverviewTransitionPhase>,
@@ -595,6 +596,9 @@ impl ChronosNaviApp {
         self.pending_sidebar_visible = None;
         self.sidebar_visible = visible;
         self.sidebar_anim_start_visible = visible;
+        if visible && self.sidebar_anim < 0.08 {
+            self.sidebar_anim = 0.08;
+        }
         self.sidebar_anim_from = self.sidebar_anim;
         self.sidebar_anim_started = Some(Instant::now());
         if visible {
@@ -2064,7 +2068,10 @@ impl ChronosNaviApp {
     }
 
     fn toolbar_popover_title(&self) -> String {
-        format!("{TOOLBAR_POPOVER_TITLE_PREFIX}-{}", self.window_id)
+        format!(
+            "{TOOLBAR_POPOVER_TITLE_PREFIX}-{}-{}",
+            self.window_id, self.popover_window_seq
+        )
     }
 
     fn close_floating_toolbar_popover(&mut self) {
@@ -2079,25 +2086,58 @@ impl ChronosNaviApp {
 
     fn compute_toolbar_popover_anchor(&self, kind: PopoverKind) -> FloatingAnchor {
         let cfg = self.services.snapshot_config();
-        let has_shareable_url = self
+        let active_url = self
             .tabs
             .active_tab()
-            .is_some_and(|t| !t.url.is_empty() && t.url != START_PAGE_TOKEN);
+            .map(|t| t.url.as_str())
+            .unwrap_or("");
+        let has_shareable_url =
+            active_url.starts_with("http://") || active_url.starts_with("https://");
+        let notice_extra = if self.share_notice.is_some() {
+            26.0
+        } else {
+            0.0
+        };
+        let vault_extra = if self.vault_error.is_some() {
+            24.0
+        } else {
+            0.0
+        };
         let (width_dips, height_dips) = match kind {
-            PopoverKind::PageMenu => (360.0, 368.0),
-            PopoverKind::ActionsAndCustomize => (364.0, 700.0),
+            PopoverKind::PageMenu => (348.0, 316.0),
+            PopoverKind::ActionsAndCustomize => (356.0, 648.0),
             PopoverKind::ShareHandoff => {
                 if has_shareable_url {
-                    (368.0, 520.0)
+                    (360.0, 464.0 + notice_extra)
                 } else {
-                    (368.0, 310.0)
+                    (360.0, 276.0 + notice_extra)
                 }
             }
-            PopoverKind::VaultQuick => (368.0, 396.0),
-            PopoverKind::PrivacyReport => (364.0, 360.0),
-            PopoverKind::AddBookmark => (360.0, 280.0),
-            PopoverKind::StartPageEdit => (368.0, 428.0),
-            _ => (360.0, 368.0),
+            PopoverKind::VaultQuick => {
+                let h = match self.services.vault.status() {
+                    vault::VaultStatus::Uninitialized => 264.0 + vault_extra,
+                    vault::VaultStatus::Locked => 232.0 + vault_extra,
+                    vault::VaultStatus::Unlocked => {
+                        let matches = self
+                            .services
+                            .vault
+                            .find_for_url(active_url)
+                            .map(|v| v.len())
+                            .unwrap_or(0);
+                        (268.0 + (matches.min(3) as f64) * 44.0).min(420.0) + vault_extra
+                    }
+                };
+                (360.0, h)
+            }
+            PopoverKind::PrivacyReport => {
+                let site_host = extract_clean_domain(active_url);
+                let report = self.services.ledger.report_for_site(&site_host);
+                let tracker_rows = report.top_trackers.len().min(4) as f64;
+                (356.0, (276.0 + tracker_rows * 24.0).min(384.0))
+            }
+            PopoverKind::AddBookmark => (352.0, 240.0),
+            PopoverKind::StartPageEdit => (360.0, 392.0),
+            _ => (352.0, 316.0),
         };
         let Some(parent) = self.native_window else {
             return FloatingAnchor {
@@ -2126,25 +2166,41 @@ impl ChronosNaviApp {
             !self.downloads.is_empty(),
         );
         let (pill_x, pill_w) = self.compute_url_capsule_rect(client_w_dips);
-        let caption_w = 136.0; // Minimize / Maximize / Close + right padding
-        let menu_center = (client_w_dips - caption_w - 20.0).max(40.0);
-        let right_pill_w = if cfg.toolbar.is_visible(ToolbarItemId::Share) {
-            106.0
+        // Exact right-controls geometry from topbar.rs:
+        // right_margin(6) + 3*caption(40) + 3*gap(4) + divider(9) + gap(4) = 151.0
+        let menu_right = client_w_dips - 151.0;
+        let menu_center = (menu_right - 17.0).max(40.0);
+        let grouped_right_edge = menu_right - 34.0 - 4.0;
+        let grouped_w = 6.0
+            + 30.0
+            + if cfg.toolbar.is_visible(ToolbarItemId::Share) {
+                31.0
+            } else {
+                0.0
+            }
+            + if cfg.toolbar.is_visible(ToolbarItemId::TabOverview) {
+                31.0
+            } else {
+                0.0
+            };
+        let grouped_left_edge = grouped_right_edge - grouped_w;
+        let share_center = (grouped_left_edge + 18.0).max(40.0);
+        let vault_center = (grouped_left_edge - 4.0 - 17.0).max(40.0);
+        let site_host = extract_clean_domain(active_url);
+        let blocked_count = self.services.ledger.report_for_site(&site_host).site_blocked;
+        let shield_center = if blocked_count > 0 {
+            drag.left_controls_width - 33.0
         } else {
-            70.0
+            drag.left_controls_width - 21.0
         };
-        let share_center = (client_w_dips - caption_w - 46.0 - right_pill_w + 18.0).max(40.0);
-        let vault_center = (client_w_dips - caption_w - 46.0 - right_pill_w - 22.0).max(40.0);
 
         let target_center_dips = match kind {
             PopoverKind::ActionsAndCustomize => menu_center,
             PopoverKind::ShareHandoff => share_center,
             PopoverKind::VaultQuick => vault_center,
-            PopoverKind::PageMenu => (pill_x + pill_w - 50.0).clamp(40.0, client_w_dips - 40.0),
-            PopoverKind::PrivacyReport => {
-                (drag.left_controls_width - 42.0).clamp(40.0, client_w_dips - 80.0)
-            }
-            PopoverKind::AddBookmark => (pill_x + 20.0).clamp(40.0, client_w_dips - 80.0),
+            PopoverKind::PageMenu => (pill_x + pill_w - 53.0).clamp(40.0, client_w_dips - 40.0),
+            PopoverKind::PrivacyReport => shield_center.clamp(40.0, client_w_dips - 80.0),
+            PopoverKind::AddBookmark => (pill_x + 16.0).clamp(40.0, client_w_dips - 80.0),
             PopoverKind::StartPageEdit => (client_w_dips - 44.0).clamp(40.0, client_w_dips - 24.0),
             _ => menu_center,
         };
@@ -2222,10 +2278,10 @@ impl ChronosNaviApp {
                     .active_tab()
                     .map(|t| (t.display_title().to_owned(), t.url.clone()))
                     .unwrap_or_default();
-                let clean_url = if url == START_PAGE_TOKEN {
-                    String::new()
-                } else {
+                let clean_url = if url.starts_with("http://") || url.starts_with("https://") {
                     url
+                } else {
+                    String::new()
                 };
                 Some(FloatingToolbarContent::ShareHandoff {
                     title,
@@ -2357,7 +2413,9 @@ impl ChronosNaviApp {
                 let _ = guard.send(FloatingCommand::Toolbar(action));
             }
         });
+        self.popover_window_seq = self.popover_window_seq.wrapping_add(1);
         let input = FloatingToolbarPopoverInput {
+            seq: self.popover_window_seq,
             window_title: self.toolbar_popover_title(),
             state: shared,
             on_action,
@@ -2461,6 +2519,7 @@ impl Component for ChronosNaviApp {
             download_bounce: 0.0,
             popover_anim_started: None,
             popover_opened_at: Instant::now(),
+            popover_window_seq: 0,
             last_dismissed_popover: None,
             pending_address_focus_ticks: 0,
             overview_phase: None,
@@ -2942,7 +3001,10 @@ impl Component for ChronosNaviApp {
                 let id = self.tabs.active_tab_id();
                 self.navigate_tab(id, &target, context);
             }
-            Message::NewTab(url) => self.open_new_tab(url.as_deref(), context),
+            Message::NewTab(url) => {
+                self.nav_press_pulse = Some((13, Instant::now()));
+                self.open_new_tab(url.as_deref(), context);
+            }
             Message::DuplicateActiveTab => {
                 let cur = self.tabs.active_tab().map(|t| t.url.clone());
                 self.open_new_tab(cur.as_deref(), context);
@@ -3016,7 +3078,11 @@ impl Component for ChronosNaviApp {
             }
             Message::ToggleGroupCollapsed(gid) => self.tabs.toggle_group_collapsed(gid),
             Message::CycleGroupColor(gid) => self.tabs.cycle_group_color(gid),
-            Message::ToggleSplitView => self.toggle_split_view(context),
+            Message::ToggleSplitView => {
+                self.nav_press_pulse = Some((10, Instant::now()));
+                self.ensure_animation_loop(context);
+                self.toggle_split_view(context);
+            }
             Message::OpenTabInSplitView(tid) => {
                 let cfg = self.services.snapshot_config();
                 let default_url = normalize_input_url(&cfg.home_url, cfg.search_engine);
@@ -3327,6 +3393,18 @@ impl Component for ChronosNaviApp {
             }
             Message::TogglePopover(kind) => {
                 self.vault_error = None;
+                let pulse_id = match kind {
+                    PopoverKind::PrivacyReport => 6,
+                    PopoverKind::VaultQuick => 11,
+                    PopoverKind::ShareHandoff => 12,
+                    PopoverKind::TabOverview => 14,
+                    PopoverKind::ActionsAndCustomize => 15,
+                    _ => 0,
+                };
+                if pulse_id != 0 {
+                    self.nav_press_pulse = Some((pulse_id, Instant::now()));
+                    self.ensure_animation_loop(context);
+                }
                 if self.active_popover == PopoverKind::None
                     && let Some((last_kind, at)) = self.last_dismissed_popover
                     && last_kind == kind
@@ -3828,8 +3906,11 @@ impl Component for ChronosNaviApp {
                             FloatingToolbarAction::SelectStartBackground(bg) => {
                                 Message::SelectStartBackground(bg)
                             }
-                            FloatingToolbarAction::FocusLost => {
-                                if self.popover_opened_at.elapsed() < Duration::from_millis(360) {
+                            FloatingToolbarAction::FocusLost(seq) => {
+                                if seq != self.popover_window_seq {
+                                    return;
+                                }
+                                if self.popover_opened_at.elapsed() < Duration::from_millis(320) {
                                     self.sync_floating_toolbar_popover(context);
                                     return;
                                 }

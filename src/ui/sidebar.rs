@@ -366,10 +366,15 @@ pub fn build(model: SidebarModel) -> View {
     };
 
     let slide_x = -SIDEBAR_WIDTH_DIPS * (1.0 - anim);
+    let surface_opacity = if model.visible || anim > 0.005 {
+        1.0
+    } else {
+        0.0
+    };
 
     Border::new()
         .width(SIDEBAR_WIDTH_DIPS)
-        .opacity(anim)
+        .opacity(surface_opacity)
         .margin(Thickness::new(slide_x, 0.0, 0.0, 0.0))
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Stretch)

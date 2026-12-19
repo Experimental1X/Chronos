@@ -1345,23 +1345,26 @@ fn miniature_start_page_preview(is_light: bool) -> View {
 }
 
 pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
-    let subtitle = if model.url.trim().is_empty() {
-        "Open a website to share or hand off".to_owned()
+    let trimmed = model.url.trim();
+    let is_web_url = trimmed.starts_with("http://") || trimmed.starts_with("https://");
+    let subtitle = if is_web_url {
+        trimmed.to_owned()
     } else {
-        model.url.clone()
+        "Open a website to share or hand off".to_owned()
     };
 
     let mut rows: Vec<View> = vec![popover_header("Share & Handoff", &subtitle, model.on_close)];
 
-    if !model.url.trim().is_empty() {
-        if let Some(qr_view) = render_offline_qr_card(&model.url) {
+    if is_web_url {
+        if let Some(qr_view) = render_offline_qr_card(trimmed) {
             rows.push(qr_view);
         }
         rows.push(
             TextBlock::new()
-                .text("Scan with your phone camera for instant offline URL handoff — generated 100% locally with zero network requests.")
+                .text("Scan with your phone camera for instant offline URL handoff")
                 .font_size(11.0)
                 .foreground(Brush::from(Color::rgb(0x8E, 0x8E, 0x93)))
+                .horizontal_alignment(HorizontalAlignment::Center)
                 .text_wrapping(TextWrapping::Wrap)
                 .into(),
         );
@@ -1588,7 +1591,7 @@ fn render_offline_qr_card(payload: &str) -> Option<View> {
     if dim == 0 {
         return None;
     }
-    let target_size = 180.0_f64;
+    let target_size = 140.0_f64;
     let module_px = (target_size / (dim as f64)).floor().max(2.0);
     let actual_size = module_px * (dim as f64);
 
@@ -1635,7 +1638,7 @@ fn render_offline_qr_card(payload: &str) -> Option<View> {
         Border::new()
             .corner_radius(CornerRadius::uniform(12.0))
             .background(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF)))
-            .padding(Thickness::uniform(14.0))
+            .padding(Thickness::uniform(10.0))
             .horizontal_alignment(HorizontalAlignment::Center)
             .content(qr_grid)
             .into(),
@@ -2052,8 +2055,7 @@ fn wrap_popover_card_with_width(
     let _ = width;
     let pal = PopoverPalette::for_theme(is_light);
     let anim = anim_progress.clamp(0.0, 1.0);
-    let slide_y = -8.0 * (1.0 - anim);
-    let scale_inset = 6.0 * (1.0 - anim);
+    let scale_inset = 4.0 * (1.0 - anim);
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
@@ -2064,16 +2066,14 @@ fn wrap_popover_card_with_width(
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
         .content(
             Border::new()
-                .padding(Thickness::new(0.0, 0.0, 6.0, 14.0))
-                .content(StackPanel::new().spacing(7.0).keyed_children(keyed)),
+                .padding(Thickness::new(0.0, 0.0, 4.0, 6.0))
+                .content(StackPanel::new().spacing(6.0).keyed_children(keyed)),
         );
 
-    let content_opacity = anim.clamp(0.0, 1.0);
     let animated_body = Border::new()
-        .opacity(content_opacity)
         .margin(Thickness::new(
             scale_inset,
-            slide_y + scale_inset * 0.5,
+            scale_inset * 0.5,
             scale_inset,
             scale_inset * 0.5,
         ))

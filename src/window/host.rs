@@ -2353,6 +2353,89 @@ pub fn show_floating_popup_window(popup: NativeWindow, no_activate: bool) {
     }
 }
 
+/// Applies a GPU-composited window-level alpha (0..=255) to a floating popup
+/// HWND using `WS_EX_LAYERED` + `SetLayeredWindowAttributes(LWA_ALPHA)`.
+pub fn set_floating_popup_alpha(popup: NativeWindow, alpha: u8) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (popup, alpha);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !popup.is_valid() {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetWindowLongPtrW(hwnd: *mut core::ffi::c_void, index: i32) -> isize;
+            fn SetWindowLongPtrW(
+                hwnd: *mut core::ffi::c_void,
+                index: i32,
+                new_long: isize,
+            ) -> isize;
+            fn SetLayeredWindowAttributes(
+                hwnd: *mut core::ffi::c_void,
+                cr_key: u32,
+                b_alpha: u8,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        const GWL_EXSTYLE: i32 = -20;
+        const WS_EX_LAYERED: isize = 0x0008_0000;
+        const LWA_ALPHA: u32 = 0x0000_0002;
+        let hwnd = popup.as_raw();
+        // SAFETY: valid top-level WinUI 3 popup HWND owned by this process.
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if (ex & WS_EX_LAYERED) == 0 {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+            }
+            let _ = SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+        }
+    }
+}
+
+/// Moves a floating popup HWND to `(x, y)` without resizing or changing focus.
+pub fn move_floating_popup_pos(popup: NativeWindow, x: i32, y: i32) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (popup, x, y);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !popup.is_valid() {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetWindowPos(
+                hwnd: *mut core::ffi::c_void,
+                hwnd_insert_after: *mut core::ffi::c_void,
+                x: i32,
+                y: i32,
+                cx: i32,
+                cy: i32,
+                flags: u32,
+            ) -> i32;
+        }
+        const SWP_NOSIZE: u32 = 0x0001;
+        const SWP_NOZORDER: u32 = 0x0004;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        // SAFETY: valid top-level WinUI 3 popup HWND owned by this process.
+        unsafe {
+            let _ = SetWindowPos(
+                popup.as_raw(),
+                core::ptr::null_mut(),
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
 /// Hides a floating popup window prior to repositioning/resizing so DWM never
 /// displays an intermediate resized swapchain frame.
 pub fn hide_floating_popup_window(popup: NativeWindow) {
