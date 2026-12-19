@@ -1772,19 +1772,16 @@ impl ChronosNaviApp {
         )
         .unwrap_or((160, 80));
 
-        (
-            FloatingAnchor {
-                owner_hwnd: Some(parent),
-                x: sx,
-                y: sy,
-                width: (width_dips * scale).ceil() as i32,
-                height: (height_dips * scale).ceil() as i32,
-                width_dips,
-                height_dips,
-                caret_right_margin_dips,
-            },
-            needs_scroll,
-        )
+        FloatingAnchor {
+            owner_hwnd: Some(parent),
+            x: sx,
+            y: sy,
+            width: (width_dips * scale).ceil() as i32,
+            height: (height_dips * scale).ceil() as i32,
+            width_dips,
+            height_dips,
+            caret_right_margin_dips,
+        }
     }
 
     fn build_floating_download_items(&self) -> Vec<FloatingDownloadItem> {
@@ -2102,7 +2099,7 @@ impl ChronosNaviApp {
         } else {
             0.0
         };
-        let (width_dips, desired_height_dips) = match kind {
+        let (width_dips, desired_height_dips): (f64, f64) = match kind {
             PopoverKind::PageMenu => (348.0, 349.0),
             PopoverKind::ActionsAndCustomize => (356.0, 887.0),
             PopoverKind::ShareHandoff => {
@@ -2250,16 +2247,19 @@ impl ChronosNaviApp {
         )
         .unwrap_or((160, 80));
 
-        FloatingAnchor {
-            owner_hwnd: Some(parent),
-            x: sx,
-            y: sy,
-            width: (width_dips * scale).round() as i32,
-            height: (height_dips * scale).round() as i32,
-            width_dips,
-            height_dips,
-            caret_right_margin_dips,
-        }
+        (
+            FloatingAnchor {
+                owner_hwnd: Some(parent),
+                x: sx,
+                y: sy,
+                width: (width_dips * scale).ceil() as i32,
+                height: (height_dips * scale).ceil() as i32,
+                width_dips,
+                height_dips,
+                caret_right_margin_dips,
+            },
+            needs_scroll,
+        )
     }
 
     fn build_floating_toolbar_content(&self, kind: PopoverKind) -> Option<FloatingToolbarContent> {

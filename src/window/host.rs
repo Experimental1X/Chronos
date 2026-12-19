@@ -879,16 +879,9 @@ pub fn set_child_bounds(
     // SAFETY: `window` is a live child HWND; `HWND_TOP` + `SWP_SHOWWINDOW` ensures
     // WinUI's `DesktopChildSiteBridge` does not occlude the Chromium surface.
     unsafe {
-        const LWA_ALPHA: u32 = 0x0000_0002;
         #[link(name = "user32")]
         unsafe extern "system" {
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
-            fn SetLayeredWindowAttributes(
-                hwnd: *mut core::ffi::c_void,
-                cr_key: u32,
-                b_alpha: u8,
-                dw_flags: u32,
-            ) -> i32;
         }
         SetWindowPos(
             window.as_raw(),
@@ -2202,6 +2195,7 @@ pub fn configure_floating_popup_window(
         const DWMWCP_ROUND: u32 = 2;
         const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
         const SW_HIDE: i32 = 0;
+        const LWA_ALPHA: u32 = 0x0000_0002;
 
         #[link(name = "dwmapi")]
         unsafe extern "system" {
@@ -2215,6 +2209,12 @@ pub fn configure_floating_popup_window(
         #[link(name = "user32")]
         unsafe extern "system" {
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+            fn SetLayeredWindowAttributes(
+                hwnd: *mut core::ffi::c_void,
+                cr_key: u32,
+                b_alpha: u8,
+                dw_flags: u32,
+            ) -> i32;
         }
 
         let hwnd = popup.as_raw();
