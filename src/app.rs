@@ -2127,7 +2127,7 @@ impl ChronosNaviApp {
             }
             PopoverKind::PrivacyReport => {
                 let report = self.services.ledger.report_for_url(active_url);
-                let tracker_rows = report.top_trackers.len().min(4) as f64;
+                let tracker_rows = report.blocked_domains.len().min(4) as f64;
                 (356.0, (276.0_f64 + tracker_rows * 24.0).min(384.0))
             }
             PopoverKind::AddBookmark => (352.0, 240.0),
