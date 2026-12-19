@@ -879,9 +879,16 @@ pub fn set_child_bounds(
     // SAFETY: `window` is a live child HWND; `HWND_TOP` + `SWP_SHOWWINDOW` ensures
     // WinUI's `DesktopChildSiteBridge` does not occlude the Chromium surface.
     unsafe {
+        const LWA_ALPHA: u32 = 0x0000_0002;
         #[link(name = "user32")]
         unsafe extern "system" {
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+            fn SetLayeredWindowAttributes(
+                hwnd: *mut core::ffi::c_void,
+                cr_key: u32,
+                b_alpha: u8,
+                dw_flags: u32,
+            ) -> i32;
         }
         SetWindowPos(
             window.as_raw(),
@@ -2267,13 +2274,14 @@ pub fn configure_floating_popup_window(
             }
 
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let mut next_ex = (ex & !(WS_EX_APPWINDOW | WS_EX_LAYERED)) | WS_EX_TOOLWINDOW;
+            let mut next_ex = (ex & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
             if no_activate {
                 next_ex |= WS_EX_NOACTIVATE;
             } else {
                 next_ex &= !WS_EX_NOACTIVATE;
             }
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+            let _ = SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
             SetWindowPos(
                 hwnd,
                 core::ptr::null_mut(),
@@ -2333,20 +2341,14 @@ pub fn show_floating_popup_window(popup: NativeWindow, no_activate: bool) {
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
         }
         let hwnd = popup.as_raw();
-        let window_id = WinUiWindowId {
-            Value: popup.as_isize() as usize as u64,
-        };
-        let app_window = AppWindow::GetFromWindowId(window_id).ok();
         // SAFETY: valid top-level WinUI 3 HWND owned by this process.
+        // Use Win32 ShowWindow directly (not AppWindow::Show) so WS_EX_LAYERED +
+        // LWA_ALPHA = 0 remains intact until the post-ShowWindow fade/slide begins.
         unsafe {
             if no_activate {
                 ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
             } else {
-                if let Some(ref aw) = app_window {
-                    let _ = aw.Show();
-                } else {
-                    ShowWindow(hwnd, 5); // SW_SHOW
-                }
+                ShowWindow(hwnd, 5); // SW_SHOW
                 let _ = SetForegroundWindow(hwnd);
             }
         }
@@ -2908,6 +2910,7 @@ pub fn close_window_by_title(required_title: &str) {
     #[cfg(target_os = "windows")]
     {
         if let Some(win) = find_window_by_title(required_title) {
+            set_floating_popup_alpha(win, 0);
             hide_floating_popup_window(win);
             // SAFETY: posting WM_CLOSE to a window owned by this process.
             unsafe {

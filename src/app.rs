@@ -1772,16 +1772,19 @@ impl ChronosNaviApp {
         )
         .unwrap_or((160, 80));
 
-        FloatingAnchor {
-            owner_hwnd: Some(parent),
-            x: sx,
-            y: sy,
-            width: (width_dips * scale).round() as i32,
-            height: (height_dips * scale).round() as i32,
-            width_dips,
-            height_dips,
-            caret_right_margin_dips,
-        }
+        (
+            FloatingAnchor {
+                owner_hwnd: Some(parent),
+                x: sx,
+                y: sy,
+                width: (width_dips * scale).ceil() as i32,
+                height: (height_dips * scale).ceil() as i32,
+                width_dips,
+                height_dips,
+                caret_right_margin_dips,
+            },
+            needs_scroll,
+        )
     }
 
     fn build_floating_download_items(&self) -> Vec<FloatingDownloadItem> {
@@ -1911,13 +1914,13 @@ impl ChronosNaviApp {
         let center_w =
             (client_w_dips - drag.left_controls_width - drag.right_controls_width).max(260.0);
         if drag.compact_mode {
-            let pill_w = 320.0_f64.min((center_w - 16.0).max(240.0));
+            let pill_w = 320.0_f64.min(center_w.max(240.0));
             let min_x = drag.left_controls_width + 8.0;
             let max_x = (client_w_dips - drag.right_controls_width - pill_w - 8.0).max(min_x);
             let pill_x = min_x.clamp(min_x, max_x);
             (pill_x, pill_w)
         } else {
-            let pill_w = drag.separate_pill_width.min((center_w - 16.0).max(260.0));
+            let pill_w = drag.separate_pill_width.min(center_w.max(260.0));
             let pill_x = drag.left_controls_width + ((center_w - pill_w) * 0.5).max(0.0);
             (pill_x, pill_w)
         }
@@ -1966,8 +1969,8 @@ impl ChronosNaviApp {
             owner_hwnd: Some(parent),
             x: sx,
             y: sy,
-            width: (width_dips * scale).round() as i32,
-            height: (height_dips * scale).round() as i32,
+            width: (width_dips * scale).ceil() as i32,
+            height: (height_dips * scale).ceil() as i32,
             width_dips,
             height_dips,
             caret_right_margin_dips: 0.0,
@@ -2084,13 +2087,13 @@ impl ChronosNaviApp {
         window::host::close_window_by_title(&self.toolbar_popover_title());
     }
 
-    fn compute_toolbar_popover_anchor(&self, kind: PopoverKind) -> FloatingAnchor {
+    fn compute_toolbar_popover_anchor(&self, kind: PopoverKind) -> (FloatingAnchor, bool) {
         let cfg = self.services.snapshot_config();
         let active_url = self.tabs.active_tab().map(|t| t.url.as_str()).unwrap_or("");
         let has_shareable_url =
             active_url.starts_with("http://") || active_url.starts_with("https://");
         let notice_extra = if self.share_notice.is_some() {
-            26.0
+            24.0
         } else {
             0.0
         };
@@ -2099,20 +2102,31 @@ impl ChronosNaviApp {
         } else {
             0.0
         };
-        let (width_dips, height_dips) = match kind {
-            PopoverKind::PageMenu => (348.0, 316.0),
-            PopoverKind::ActionsAndCustomize => (356.0, 648.0),
+        let (width_dips, desired_height_dips) = match kind {
+            PopoverKind::PageMenu => (348.0, 349.0),
+            PopoverKind::ActionsAndCustomize => (356.0, 887.0),
             PopoverKind::ShareHandoff => {
                 if has_shareable_url {
-                    (360.0, 464.0 + notice_extra)
+                    let qr_h = qrcode::QrCode::new(active_url.as_bytes())
+                        .ok()
+                        .filter(|c| c.width() > 0)
+                        .map(|c| {
+                            let dim = c.width() as f64;
+                            let module_px = (140.0 / dim).floor().max(2.0);
+                            module_px * dim + 26.0
+                        })
+                        .unwrap_or(0.0);
+                    let header_h = if active_url.len() > 42 { 51.0 } else { 36.0 };
+                    let h = header_h + qr_h + 22.0 + 152.0 + 30.0 + 41.0 + 8.0 + notice_extra;
+                    (360.0, h)
                 } else {
-                    (360.0, 276.0 + notice_extra)
+                    (360.0, 267.0 + notice_extra)
                 }
             }
             PopoverKind::VaultQuick => {
                 let h = match self.services.vault.status() {
-                    vault::VaultStatus::Uninitialized => 264.0 + vault_extra,
-                    vault::VaultStatus::Locked { .. } => 232.0 + vault_extra,
+                    vault::VaultStatus::Uninitialized => 280.0 + vault_extra,
+                    vault::VaultStatus::Locked { .. } => 246.0 + vault_extra,
                     vault::VaultStatus::Unlocked { .. } => {
                         let matches = self
                             .services
@@ -2120,38 +2134,52 @@ impl ChronosNaviApp {
                             .find_for_url(active_url)
                             .map(|v| v.len())
                             .unwrap_or(0);
-                        (268.0 + (matches.min(3) as f64) * 44.0).min(420.0) + vault_extra
+                        (284.0 + (matches.min(3) as f64) * 44.0).min(436.0) + vault_extra
                     }
                 };
                 (360.0, h)
             }
             PopoverKind::PrivacyReport => {
                 let report = self.services.ledger.report_for_url(active_url);
-                let tracker_rows = report.blocked_domains.len().min(4) as f64;
-                (356.0, (276.0_f64 + tracker_rows * 24.0).min(384.0))
+                let private_extra = if self.tabs.is_private_window() {
+                    36.0
+                } else {
+                    0.0
+                };
+                let h = if report.blocked_domains.is_empty() {
+                    345.0 + private_extra
+                } else {
+                    let tracker_rows = report.blocked_domains.len().min(12) as f64;
+                    343.0 + tracker_rows * 34.0 + private_extra
+                };
+                (356.0, h)
             }
-            PopoverKind::AddBookmark => (352.0, 240.0),
-            PopoverKind::StartPageEdit => (360.0, 392.0),
-            _ => (352.0, 316.0),
+            PopoverKind::AddBookmark => (352.0, 245.0),
+            PopoverKind::StartPageEdit => (360.0, 403.0),
+            _ => (352.0, 340.0),
         };
         let Some(parent) = self.native_window else {
-            return FloatingAnchor {
-                owner_hwnd: None,
-                x: 240,
-                y: 80,
-                width: width_dips as i32,
-                height: height_dips as i32,
-                width_dips,
-                height_dips,
-                caret_right_margin_dips: 28.0,
-            };
+            return (
+                FloatingAnchor {
+                    owner_hwnd: None,
+                    x: 240,
+                    y: 80,
+                    width: width_dips.ceil() as i32,
+                    height: desired_height_dips.ceil() as i32,
+                    width_dips,
+                    height_dips: desired_height_dips,
+                    caret_right_margin_dips: 28.0,
+                },
+                false,
+            );
         };
         let scale = self.effective_scale(parent);
         let (client_w_dips, client_h_dips) = window::host::client_rect_pixels(parent)
             .map(|(cw, ch)| (cw as f64 / scale, ch as f64 / scale))
             .unwrap_or((self.window_size.width, self.window_size.height));
         let max_avail_h = (client_h_dips - cfg.tab_bar_mode.top_bar_height() - 16.0).max(220.0);
-        let height_dips = height_dips.min(max_avail_h);
+        let needs_scroll = desired_height_dips > max_avail_h;
+        let height_dips = desired_height_dips.min(max_avail_h);
 
         let drag = ui::topbar::compute_drag_layout(
             cfg.tab_bar_mode,
@@ -2161,9 +2189,8 @@ impl ChronosNaviApp {
             !self.downloads.is_empty(),
         );
         let (pill_x, pill_w) = self.compute_url_capsule_rect(client_w_dips);
-        // Exact right-controls geometry from topbar.rs:
-        // right_margin(6) + 3*caption(40) + 3*gap(4) + divider(9) + gap(4) = 151.0
-        let menu_right = client_w_dips - 151.0;
+        // Right-toolbar icon anchor offset calibrated against live WinUI 3 layout.
+        let menu_right = client_w_dips - 163.0;
         let menu_center = (menu_right - 17.0).max(40.0);
         let grouped_right_edge = menu_right - 34.0 - 4.0;
         let grouped_w = 6.0
@@ -2375,28 +2402,48 @@ impl ChronosNaviApp {
             self.close_floating_toolbar_popover();
             return;
         };
-        let is_light = self.services.snapshot_config().theme.is_light();
-        let anchor = self.compute_toolbar_popover_anchor(self.active_popover);
+        let cfg = self.services.snapshot_config();
+        let is_light = cfg.theme.is_light();
+        let (anchor, needs_scroll) = self.compute_toolbar_popover_anchor(self.active_popover);
+        let no_activate = !matches!(
+            self.active_popover,
+            PopoverKind::AddBookmark | PopoverKind::VaultQuick
+        );
+        let top_bar_px = self
+            .native_window
+            .map(|w| (cfg.tab_bar_mode.top_bar_height() * self.effective_scale(w)).ceil() as i32)
+            .unwrap_or(52);
 
-        let reuse_existing = self
-            .toolbar_popover_state
-            .as_ref()
-            .is_some_and(|st| st.lock().is_ok_and(|g| !g.should_close));
+        let reuse_existing = self.toolbar_popover_state.as_ref().is_some_and(|st| {
+            st.lock()
+                .is_ok_and(|g| !g.should_close && g.no_activate == no_activate)
+        });
         if reuse_existing
             && let Some(state) = self.toolbar_popover_state.as_ref()
             && let Ok(mut guard) = state.lock()
         {
             guard.is_light = is_light;
+            guard.owner_window = self.native_window;
+            guard.top_bar_px = top_bar_px;
+            guard.no_activate = no_activate;
+            guard.needs_scroll = needs_scroll;
             guard.anchor = anchor;
             guard.content = content;
             guard.version = guard.version.wrapping_add(1);
             return;
+        }
+        if self.toolbar_popover_state.is_some() {
+            self.close_floating_toolbar_popover();
         }
 
         let shared = Arc::new(Mutex::new(FloatingToolbarPopoverState {
             version: 1,
             should_close: false,
             is_light,
+            owner_window: self.native_window,
+            top_bar_px,
+            no_activate,
+            needs_scroll,
             anchor,
             content,
         }));

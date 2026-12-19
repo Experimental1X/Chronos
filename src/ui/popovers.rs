@@ -60,6 +60,7 @@ impl PopoverKind {
 pub struct PageMenuPopoverModel {
     pub anim_progress: f64,
     pub is_light: bool,
+    pub needs_scroll: bool,
     pub site_host: String,
     pub reader_active: bool,
     pub zoom_percent: u32,
@@ -115,6 +116,7 @@ pub struct TabOverviewPopoverModel {
 pub struct PrivacyPopoverModel {
     pub anim_progress: f64,
     pub is_light: bool,
+    pub needs_scroll: bool,
     pub site_host: String,
     pub is_private: bool,
     pub blocker_enabled: bool,
@@ -130,6 +132,7 @@ pub struct PrivacyPopoverModel {
 pub struct ShareHandoffPopoverModel {
     pub anim_progress: f64,
     pub is_light: bool,
+    pub needs_scroll: bool,
     pub title: String,
     pub url: String,
     pub status_notice: Option<String>,
@@ -144,6 +147,7 @@ pub struct ShareHandoffPopoverModel {
 pub struct AddBookmarkPopoverModel {
     pub anim_progress: f64,
     pub is_light: bool,
+    pub needs_scroll: bool,
     pub title_draft: String,
     pub url: String,
     pub folder_index: usize,
@@ -169,6 +173,7 @@ pub struct VaultQuickCard {
 pub struct VaultPopoverModel {
     pub anim_progress: f64,
     pub is_light: bool,
+    pub needs_scroll: bool,
     pub status: VaultStatus,
     pub current_origin: String,
     pub password_draft: String,
@@ -194,6 +199,7 @@ pub struct VaultPopoverModel {
 pub struct ActionsPopoverModel {
     pub anim_progress: f64,
     pub is_light: bool,
+    pub needs_scroll: bool,
     pub engine_connected: bool,
     pub tab_bar_mode: TabBarMode,
     pub toolbar: ToolbarConfig,
@@ -461,6 +467,7 @@ pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
         HorizontalAlignment::Left,
         model.anim_progress,
         model.is_light,
+        model.needs_scroll,
     )
 }
 
@@ -677,6 +684,7 @@ pub fn build_vault_quick(model: VaultPopoverModel) -> View {
         HorizontalAlignment::Right,
         model.anim_progress,
         model.is_light,
+        model.needs_scroll,
     )
 }
 
@@ -778,6 +786,7 @@ pub fn build_page_menu(model: PageMenuPopoverModel) -> View {
         340.0,
         model.anim_progress,
         model.is_light,
+        model.needs_scroll,
     )
 }
 
@@ -1399,6 +1408,7 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
         HorizontalAlignment::Right,
         model.anim_progress,
         model.is_light,
+        model.needs_scroll,
     )
 }
 
@@ -1471,12 +1481,14 @@ pub fn build_add_bookmark(model: AddBookmarkPopoverModel) -> View {
         HorizontalAlignment::Right,
         model.anim_progress,
         model.is_light,
+        model.needs_scroll,
     )
 }
 
 pub struct StartPageEditPopoverModel {
     pub anim_progress: f64,
     pub is_light: bool,
+    pub needs_scroll: bool,
     pub show_favorites: bool,
     pub show_suggestions: bool,
     pub show_privacy: bool,
@@ -1580,6 +1592,7 @@ pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
         HorizontalAlignment::Right,
         model.anim_progress,
         model.is_light,
+        model.needs_scroll,
     )
 }
 
@@ -1704,6 +1717,7 @@ pub fn build_actions_customize(model: ActionsPopoverModel) -> View {
         HorizontalAlignment::Right,
         model.anim_progress,
         model.is_light,
+        model.needs_scroll,
     )
 }
 
@@ -1887,6 +1901,7 @@ pub fn build_downloads_popover(model: DownloadsPopoverModel) -> View {
         360.0,
         model.anim_progress,
         model.is_light,
+        true,
     )
 }
 
@@ -2041,8 +2056,9 @@ fn wrap_popover_card(
     align: HorizontalAlignment,
     anim_progress: f64,
     is_light: bool,
+    needs_scroll: bool,
 ) -> View {
-    wrap_popover_card_with_width(rows, align, 356.0, anim_progress, is_light)
+    wrap_popover_card_with_width(rows, align, 356.0, anim_progress, is_light, needs_scroll)
 }
 
 fn wrap_popover_card_with_width(
@@ -2051,22 +2067,29 @@ fn wrap_popover_card_with_width(
     width: f64,
     anim_progress: f64,
     is_light: bool,
+    needs_scroll: bool,
 ) -> View {
     let _ = width;
     let pal = PopoverPalette::for_theme(is_light);
     let anim = anim_progress.clamp(0.0, 1.0);
-    let scale_inset = 4.0 * (1.0 - anim);
+    let scale_inset = 6.0 * (1.0 - anim);
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()
         .map(|(i, v)| (Key::from(i), v))
         .collect();
+    let v_scroll = if needs_scroll {
+        ScrollBarVisibility::Auto
+    } else {
+        ScrollBarVisibility::Disabled
+    };
+    let right_pad = if needs_scroll { 4.0 } else { 0.0 };
     let scroll = ScrollViewer::new()
-        .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+        .vertical_scroll_bar_visibility(v_scroll)
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
         .content(
             Border::new()
-                .padding(Thickness::new(0.0, 0.0, 4.0, 6.0))
+                .padding(Thickness::new(0.0, 0.0, right_pad, 8.0))
                 .content(StackPanel::new().spacing(6.0).keyed_children(keyed)),
         );
 
