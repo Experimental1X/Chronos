@@ -1020,15 +1020,14 @@ fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
         .width(32.0)
         .height(24.0)
         .corner_radius(CornerRadius::uniform(12.0))
-        .vertical_alignment(VerticalAlignment::Center)
-        .content(btn);
+        .vertical_alignment(VerticalAlignment::Center);
     if active {
         wrap = wrap
             .background(Brush::from(Color::argb(0x28, 0x0A, 0x84, 0xFF)))
             .border_thickness(Thickness::uniform(1.0))
             .border_brush(Brush::from(Color::argb(0x52, 0x5A, 0xAD, 0xFF)));
     }
-    wrap.into()
+    wrap.content(btn).into()
 }
 
 fn privacy_shield_button(blocked: u64, light: bool, pulse: f64, on_click: Callback<()>) -> View {
@@ -1073,10 +1072,9 @@ fn drag_spacer(col: i32) -> View {
         .into()
 }
 
-fn fluent_icon(glyph: &str, size: f64) -> FontIcon {
+fn fluent_icon(glyph: &str, _size: f64) -> FontIcon {
     FontIcon::new()
         .glyph(glyph)
-        .font_size(size)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
 }

@@ -2112,8 +2112,8 @@ impl ChronosNaviApp {
             PopoverKind::VaultQuick => {
                 let h = match self.services.vault.status() {
                     vault::VaultStatus::Uninitialized => 264.0 + vault_extra,
-                    vault::VaultStatus::Locked => 232.0 + vault_extra,
-                    vault::VaultStatus::Unlocked => {
+                    vault::VaultStatus::Locked { .. } => 232.0 + vault_extra,
+                    vault::VaultStatus::Unlocked { .. } => {
                         let matches = self
                             .services
                             .vault
@@ -2126,10 +2126,9 @@ impl ChronosNaviApp {
                 (360.0, h)
             }
             PopoverKind::PrivacyReport => {
-                let site_host = extract_clean_domain(active_url);
-                let report = self.services.ledger.report_for_site(&site_host);
+                let report = self.services.ledger.report_for_url(active_url);
                 let tracker_rows = report.top_trackers.len().min(4) as f64;
-                (356.0, (276.0 + tracker_rows * 24.0).min(384.0))
+                (356.0, (276.0_f64 + tracker_rows * 24.0).min(384.0))
             }
             PopoverKind::AddBookmark => (352.0, 240.0),
             PopoverKind::StartPageEdit => (360.0, 392.0),
@@ -2182,11 +2181,10 @@ impl ChronosNaviApp {
         let grouped_left_edge = grouped_right_edge - grouped_w;
         let share_center = (grouped_left_edge + 18.0).max(40.0);
         let vault_center = (grouped_left_edge - 4.0 - 17.0).max(40.0);
-        let site_host = extract_clean_domain(active_url);
         let blocked_count = self
             .services
             .ledger
-            .report_for_site(&site_host)
+            .report_for_url(active_url)
             .site_blocked;
         let shield_center = if blocked_count > 0 {
             drag.left_controls_width - 33.0

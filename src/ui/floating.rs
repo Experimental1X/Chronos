@@ -134,7 +134,6 @@ impl Component for FloatingDownloadsWindow {
         let snapshot = input.state.lock().map(|g| g.clone()).unwrap_or_default();
         schedule_downloads_poll(context, 16);
         Self {
-            seq: input.seq,
             window_title: input.window_title.clone(),
             state: Arc::clone(&input.state),
             on_action: Arc::clone(&input.on_action),
@@ -1207,6 +1206,7 @@ impl Component for FloatingToolbarPopoverWindow {
         let snapshot = input.state.lock().map(|g| g.clone()).unwrap_or_default();
         schedule_toolbar_popover_poll(context, 16);
         Self {
+            seq: input.seq,
             window_title: input.window_title.clone(),
             state: Arc::clone(&input.state),
             on_action: Arc::clone(&input.on_action),
