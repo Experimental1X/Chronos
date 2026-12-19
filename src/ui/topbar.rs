@@ -1181,8 +1181,14 @@ fn zero_padding_fg_overrides(fg: Color) -> ResourceOverrides {
             "ButtonPadding",
             ResourceValue::Thickness(Thickness::uniform(0.0)),
         )
-        .set("ButtonBackgroundPointerOver", Color::argb(0x22, 0x8E, 0x8E, 0x93))
-        .set("ButtonBackgroundPressed", Color::argb(0x38, 0x8E, 0x8E, 0x93))
+        .set(
+            "ButtonBackgroundPointerOver",
+            Color::argb(0x22, 0x8E, 0x8E, 0x93),
+        )
+        .set(
+            "ButtonBackgroundPressed",
+            Color::argb(0x38, 0x8E, 0x8E, 0x93),
+        )
         .set("ButtonForeground", fg)
         .set("ButtonForegroundPointerOver", fg)
         .set("ButtonForegroundPressed", fg)
@@ -1721,8 +1727,14 @@ fn blend_chrome_tint_rgb(sample: (u8, u8, u8), base_light: bool) -> (u8, u8, u8)
     let sg = f64::from(sample.1).clamp(18.0, 246.0);
     let sb = f64::from(sample.2).clamp(18.0, 246.0);
     let weight = 0.62;
-    let r = (base_r * (1.0 - weight) + sr * weight).round().clamp(0.0, 255.0) as u8;
-    let g = (base_g * (1.0 - weight) + sg * weight).round().clamp(0.0, 255.0) as u8;
-    let b = (base_b * (1.0 - weight) + sb * weight).round().clamp(0.0, 255.0) as u8;
+    let r = (base_r * (1.0 - weight) + sr * weight)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let g = (base_g * (1.0 - weight) + sg * weight)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let b = (base_b * (1.0 - weight) + sb * weight)
+        .round()
+        .clamp(0.0, 255.0) as u8;
     (r, g, b)
 }

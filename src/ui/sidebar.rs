@@ -413,8 +413,14 @@ fn section_header(text: &str, fg: Color) -> View {
 
 fn sidebar_action_button(label: &str, fg: Color, on_click: Callback<()>) -> View {
     let overrides = ResourceOverrides::new()
-        .set("ButtonBackgroundPointerOver", Color::argb(0x22, 0x8E, 0x8E, 0x93))
-        .set("ButtonBackgroundPressed", Color::argb(0x36, 0x8E, 0x8E, 0x93));
+        .set(
+            "ButtonBackgroundPointerOver",
+            Color::argb(0x22, 0x8E, 0x8E, 0x93),
+        )
+        .set(
+            "ButtonBackgroundPressed",
+            Color::argb(0x36, 0x8E, 0x8E, 0x93),
+        );
     Button::new()
         .height(28.0)
         .horizontal_alignment(HorizontalAlignment::Stretch)
