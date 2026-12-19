@@ -1520,7 +1520,6 @@ pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
             .corner_radius(CornerRadius::uniform(8.0))
             .border_thickness(Thickness::uniform(if active { 2.0 } else { 1.0 }))
             .border_brush(Brush::from(border_col))
-            .background(Brush::from(col))
             .content(
                 Button::new()
                     .min_width(0.0)
@@ -1529,7 +1528,14 @@ pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
                     .height(34.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(zero_padding_overrides())
-                    .on_click(on_click),
+                    .on_click(on_click)
+                    .content(
+                        Border::new()
+                            .width(32.0)
+                            .height(32.0)
+                            .corner_radius(CornerRadius::uniform(6.0))
+                            .background(Brush::from(col)),
+                    ),
             )
             .into();
         swatches.push((Key::from(idx), swatch));
@@ -2071,8 +2077,8 @@ fn wrap_popover_card_with_width(
 ) -> View {
     let _ = width;
     let pal = PopoverPalette::for_theme(is_light);
-    let anim = anim_progress.clamp(0.0, 1.0);
-    let scale_inset = 6.0 * (1.0 - anim);
+    let _ = anim_progress;
+    let scale_inset = 0.0;
     let keyed: Vec<(Key, View)> = rows
         .into_iter()
         .enumerate()

@@ -1280,7 +1280,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 zapper_active,
                 translation_target_label,
             } => popovers::build_page_menu(popovers::PageMenuPopoverModel {
-                anim_progress: self.enter_anim,
+                anim_progress: 1.0,
                 is_light,
                 needs_scroll: self.snapshot.needs_scroll,
                 site_host: site_host.clone(),
@@ -1347,7 +1347,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 })
                 .collect();
                 popovers::build_actions_customize(popovers::ActionsPopoverModel {
-                    anim_progress: self.enter_anim,
+                    anim_progress: 1.0,
                     is_light,
                     needs_scroll: self.snapshot.needs_scroll,
                     engine_connected: *engine_connected,
@@ -1401,7 +1401,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 url,
                 status_notice,
             } => popovers::build_share_handoff(popovers::ShareHandoffPopoverModel {
-                anim_progress: self.enter_anim,
+                anim_progress: 1.0,
                 is_light,
                 needs_scroll: self.snapshot.needs_scroll,
                 title: title.clone(),
@@ -1469,7 +1469,7 @@ impl Component for FloatingToolbarPopoverWindow {
                     })
                     .collect();
                 popovers::build_vault_quick(popovers::VaultPopoverModel {
-                    anim_progress: self.enter_anim,
+                    anim_progress: 1.0,
                     is_light,
                     needs_scroll: self.snapshot.needs_scroll,
                     status: status.clone(),
@@ -1530,7 +1530,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 rule_count,
                 report,
             } => popovers::build_privacy_report(popovers::PrivacyPopoverModel {
-                anim_progress: self.enter_anim,
+                anim_progress: 1.0,
                 is_light,
                 needs_scroll: self.snapshot.needs_scroll,
                 site_host: site_host.clone(),
@@ -1557,7 +1557,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 url,
                 folder_index,
             } => popovers::build_add_bookmark(popovers::AddBookmarkPopoverModel {
-                anim_progress: self.enter_anim,
+                anim_progress: 1.0,
                 is_light,
                 needs_scroll: self.snapshot.needs_scroll,
                 title_draft: title_draft.clone(),
@@ -1623,7 +1623,7 @@ impl Component for FloatingToolbarPopoverWindow {
                     })
                     .collect();
                 popovers::build_start_page_edit(popovers::StartPageEditPopoverModel {
-                    anim_progress: self.enter_anim,
+                    anim_progress: 1.0,
                     is_light,
                     needs_scroll: self.snapshot.needs_scroll,
                     show_favorites: *show_favorites,
@@ -1812,15 +1812,15 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.anim_started = false;
                     } else if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
-                        if self.paint_wait_ticks >= 2 {
+                        if self.paint_wait_ticks >= 4 {
                             let a = self.snapshot.anchor;
                             let slide_px = if matches!(
                                 self.snapshot.content,
                                 FloatingToolbarContent::StartPageEdit { .. }
                             ) {
-                                10
+                                8
                             } else {
-                                -10
+                                -8
                             };
                             self.enter_anim = 0.0;
                             self.anim_started = false;
@@ -1833,8 +1833,10 @@ impl Component for FloatingToolbarPopoverWindow {
                     } else if !hello_busy {
                         let should_dismiss = if self.snapshot.no_activate {
                             if let Some(owner) = self.snapshot.owner_window {
+                                let app_lost_focus = !host::is_window_foreground(owner)
+                                    && !host::is_window_foreground(win);
                                 self.opened_at.elapsed() >= Duration::from_millis(220)
-                                    && (!host::is_window_foreground(owner)
+                                    && (app_lost_focus
                                         || host::is_click_outside_popup_and_topbar(
                                             win,
                                             owner,
@@ -1872,18 +1874,18 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.snapshot.content,
                         FloatingToolbarContent::StartPageEdit { .. }
                     ) {
-                        10.0
+                        8.0
                     } else {
-                        -10.0
+                        -8.0
                     };
                     if !self.anim_started {
                         self.anim_started = true;
                         self.opened_at = Instant::now();
-                        self.enter_anim = 0.01;
-                        host::set_floating_popup_alpha(win, 12);
+                        self.enter_anim = 0.05;
+                        host::set_floating_popup_alpha(win, 28);
                     } else {
                         let elapsed = self.opened_at.elapsed().as_secs_f64();
-                        let t = (elapsed / 0.18).clamp(0.0, 1.0);
+                        let t = (elapsed / 0.14).clamp(0.0, 1.0);
                         let eased = cubic_bezier_ease_out(t);
                         let alpha = (eased * 255.0).round().clamp(0.0, 255.0) as u8;
                         let offset_y = (slide_px * (1.0 - eased)).round() as i32;
@@ -1900,9 +1902,9 @@ impl Component for FloatingToolbarPopoverWindow {
                 }
                 let delay_ms = if !self.popup_shown
                     || self.enter_anim < 1.0
-                    || self.opened_at.elapsed() < Duration::from_millis(200)
+                    || self.opened_at.elapsed() < Duration::from_millis(160)
                 {
-                    8
+                    16
                 } else {
                     32
                 };

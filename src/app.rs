@@ -1501,7 +1501,7 @@ impl ChronosNaviApp {
                 self.reload_start_page_if_active();
             }
             EngineEvent::OpenStartPageEdit => {
-                self.set_popover(PopoverKind::StartPageEdit, context);
+                self.update(Message::TogglePopover(PopoverKind::StartPageEdit), context);
             }
             EngineEvent::OpenTabRequested { url } => {
                 self.open_new_tab(Some(&url), context);
@@ -1908,17 +1908,29 @@ impl ChronosNaviApp {
             self.tabs.tabs().len(),
             !self.downloads.is_empty(),
         );
-        let center_w =
-            (client_w_dips - drag.left_controls_width - drag.right_controls_width).max(260.0);
+        let active_url = self.tabs.active_tab().map(|t| t.url.as_str()).unwrap_or("");
+        let is_web_page = active_url.starts_with("http://") || active_url.starts_with("https://");
+        let mut actual_right_w = drag.right_controls_width;
+        if !is_web_page {
+            if cfg.toolbar.is_visible(ToolbarItemId::ReaderMode) {
+                actual_right_w -= 38.0;
+            }
+            if cfg.toolbar.is_visible(ToolbarItemId::Pip) {
+                actual_right_w -= 38.0;
+            }
+        }
         if drag.compact_mode {
-            let pill_w = 320.0_f64.min(center_w.max(240.0));
+            let pill_w = 320.0_f64.min((client_w_dips - 24.0).max(240.0));
             let min_x = drag.left_controls_width + 8.0;
-            let max_x = (client_w_dips - drag.right_controls_width - pill_w - 8.0).max(min_x);
+            let max_x = (client_w_dips - actual_right_w - pill_w - 8.0).max(min_x);
             let pill_x = min_x.clamp(min_x, max_x);
             (pill_x, pill_w)
         } else {
-            let pill_w = drag.separate_pill_width.min(center_w.max(260.0));
-            let pill_x = drag.left_controls_width + ((center_w - pill_w) * 0.5).max(0.0);
+            let pill_w = drag
+                .separate_pill_width
+                .min((client_w_dips - 24.0).max(260.0));
+            let center_w = (client_w_dips - drag.left_controls_width - actual_right_w).max(pill_w);
+            let pill_x = drag.left_controls_width + (center_w - pill_w) * 0.5;
             (pill_x, pill_w)
         }
     }
@@ -3449,7 +3461,7 @@ impl Component for ChronosNaviApp {
                 if self.active_popover == PopoverKind::None
                     && let Some((last_kind, at)) = self.last_dismissed_popover
                     && last_kind == kind
-                    && at.elapsed() < Duration::from_millis(250)
+                    && at.elapsed() < Duration::from_millis(350)
                 {
                     self.last_dismissed_popover = None;
                     return;

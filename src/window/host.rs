@@ -2891,13 +2891,17 @@ pub fn is_click_outside_popup_and_topbar(
                     right: 0,
                     bottom: 0,
                 };
-                if GetWindowRect(owner.as_raw(), &mut or) != 0
-                    && pt.x >= or.left
-                    && pt.x <= or.right
-                    && pt.y >= or.top
-                    && pt.y <= or.top + top_bar_px
-                {
-                    return false;
+                if GetWindowRect(owner.as_raw(), &mut or) != 0 {
+                    let top_bar_bottom = client_to_screen_point(owner, 0, top_bar_px)
+                        .map(|(_, sy)| sy + 8)
+                        .unwrap_or(or.top + top_bar_px + 12);
+                    if pt.x >= or.left
+                        && pt.x <= or.right
+                        && pt.y >= or.top
+                        && pt.y <= top_bar_bottom
+                    {
+                        return false;
+                    }
                 }
             }
             true
