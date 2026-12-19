@@ -16,8 +16,9 @@ use windows_reactor::{
 
 use crate::engine::process;
 use crate::state::{
-    AppServices, AutoCloseTabs, AutoPlayPolicy, BrowserConfigData, CrossWindowCommand,
-    DiscoveredExtension, DohProvider, ExtensionEntry, MinimumFontSize, NewPageBehavior,
+    AppServices, AutoCloseTabs, AutoPlayPolicy, BookmarkFolder, BrowserConfigData,
+    CrossWindowCommand, DiscoveredExtension, DohProvider, DownloadListRetention, ExtensionEntry,
+    FingerprintingProtectionMode, HistoryRetention, MinimumFontSize, NewPageBehavior,
     NotifyInterval, NotifyWatcher, PageZoomLevel, PopupPolicy, ProfileRecord, START_PAGE_TOKEN,
     SearchEngine, SettingsPane, SitePermissionPolicy, StartupBehavior, TabOpenBehavior,
     ThemePreference, TranslationLanguage, discover_rich_extensions, uninstall_extension_path,
@@ -149,6 +150,23 @@ pub enum SettingsMessage {
     ClearCustomProxy,
     SelectWebsiteCategory(usize),
     SelectExtension(usize),
+    ToggleReduceTransparency(bool),
+    ToggleTintWindowChrome(bool),
+    SetHistoryRetention(Option<usize>),
+    SetStartPageFavoritesFolder(Option<usize>),
+    SetDownloadListRetention(Option<usize>),
+    ToggleOpenSafeDownloads(bool),
+    ToggleOrganizeTabsAutomatically(bool),
+    ToggleCtrlNumberSwitchesTabs(bool),
+    ToggleActivateNewTabs(bool),
+    SetPrivateSearchEngine(Option<usize>),
+    ToggleShowStartPageSuggestions(bool),
+    ToggleWarnFraudulentSites(bool),
+    ToggleEnableJavaScript(bool),
+    ToggleHideIpFromTrackers(bool),
+    ToggleTabHighlightsAllItems(bool),
+    SetFingerprintingProtection(Option<usize>),
+    ToggleReduceMotion(bool),
     ShowHelp,
     CloseWindow,
 }
@@ -485,10 +503,21 @@ impl Component for SettingsWindow {
                     .content(TextBlock::new().text("Done").font_size(12.0)),
             ));
 
+        let tint = cfg.glass_tint.clamp(0.0, 1.0);
         let root_bg = if is_light {
-            Color::argb(0x98, 0xF5, 0xF5, 0xF7)
+            let a = if cfg.reduce_transparency {
+                0xF8
+            } else {
+                (118.0 + tint * 82.0).round().clamp(112.0, 210.0) as u8
+            };
+            Color::argb(a, 0xF5, 0xF5, 0xF7)
         } else {
-            Color::argb(0x78, 0x18, 0x1A, 0x20)
+            let a = if cfg.reduce_transparency {
+                0xF2
+            } else {
+                (76.0 + tint * 96.0).round().clamp(68.0, 184.0) as u8
+            };
+            Color::argb(a, 0x18, 0x1A, 0x20)
         };
         Border::new()
             .background(Brush::from(root_bg))
@@ -1242,6 +1271,86 @@ impl Component for SettingsWindow {
                     self.selected_extension_idx = Some(idx);
                 }
             }
+            SettingsMessage::ToggleReduceTransparency(v) => {
+                self.services.update_config(|c| c.reduce_transparency = v);
+                self.status_message = Some(if v {
+                    "Reduced glass transparency for higher contrast.".to_owned()
+                } else {
+                    "Restored Liquid Glass translucency.".to_owned()
+                });
+            }
+            SettingsMessage::ToggleTintWindowChrome(v) => {
+                self.services.update_config(|c| c.tint_window_chrome = v);
+            }
+            SettingsMessage::SetHistoryRetention(Some(idx)) => {
+                let retention = HistoryRetention::from_index(idx);
+                self.services
+                    .update_config(|c| c.history_retention = retention);
+            }
+            SettingsMessage::SetHistoryRetention(None) => {}
+            SettingsMessage::SetStartPageFavoritesFolder(Some(idx)) => {
+                let folder = BookmarkFolder::from_index(idx);
+                self.services
+                    .update_config(|c| c.start_page_favorites_folder = folder);
+            }
+            SettingsMessage::SetStartPageFavoritesFolder(None) => {}
+            SettingsMessage::SetDownloadListRetention(Some(idx)) => {
+                let retention = DownloadListRetention::from_index(idx);
+                self.services
+                    .update_config(|c| c.download_list_retention = retention);
+            }
+            SettingsMessage::SetDownloadListRetention(None) => {}
+            SettingsMessage::ToggleOpenSafeDownloads(v) => {
+                self.services.update_config(|c| c.open_safe_downloads = v);
+            }
+            SettingsMessage::ToggleOrganizeTabsAutomatically(v) => {
+                self.services
+                    .update_config(|c| c.organize_tabs_automatically = v);
+            }
+            SettingsMessage::ToggleCtrlNumberSwitchesTabs(v) => {
+                self.services
+                    .update_config(|c| c.ctrl_number_switches_tabs = v);
+            }
+            SettingsMessage::ToggleActivateNewTabs(v) => {
+                self.services.update_config(|c| c.activate_new_tabs = v);
+            }
+            SettingsMessage::SetPrivateSearchEngine(Some(idx)) => {
+                let engine = SearchEngine::from_index(idx);
+                self.services
+                    .update_config(|c| c.private_search_engine = engine);
+            }
+            SettingsMessage::SetPrivateSearchEngine(None) => {}
+            SettingsMessage::ToggleShowStartPageSuggestions(v) => {
+                self.services
+                    .update_config(|c| c.show_start_page_suggestions = v);
+            }
+            SettingsMessage::ToggleWarnFraudulentSites(v) => {
+                self.services.update_config(|c| c.warn_fraudulent_sites = v);
+            }
+            SettingsMessage::ToggleEnableJavaScript(v) => {
+                self.services.update_config(|c| c.enable_javascript = v);
+            }
+            SettingsMessage::ToggleHideIpFromTrackers(v) => {
+                self.services.update_config(|c| c.hide_ip_from_trackers = v);
+            }
+            SettingsMessage::ToggleTabHighlightsAllItems(v) => {
+                self.services
+                    .update_config(|c| c.tab_highlights_all_items = v);
+            }
+            SettingsMessage::SetFingerprintingProtection(Some(idx)) => {
+                let mode = FingerprintingProtectionMode::from_index(idx);
+                self.services
+                    .update_config(|c| c.fingerprinting_protection = mode);
+            }
+            SettingsMessage::SetFingerprintingProtection(None) => {}
+            SettingsMessage::ToggleReduceMotion(v) => {
+                self.services.update_config(|c| c.reduce_motion = v);
+                self.status_message = Some(if v {
+                    "Reduced UI motion and spring transitions.".to_owned()
+                } else {
+                    "Enabled smooth Golden Gate spring transitions.".to_owned()
+                });
+            }
             SettingsMessage::ShowHelp => {
                 let tip = match self.active_pane {
                     SettingsPane::General => {
@@ -1319,6 +1428,12 @@ impl SettingsWindow {
             .map(|p| p.display_name())
             .collect();
 
+        let history_opts: Vec<&str> = HistoryRetention::ALL
+            .iter()
+            .map(|h| h.display_name())
+            .collect();
+        let fav_folder_opts = vec!["Favorites", "Bookmarks", "Reading List"];
+
         let startup_card = setting_card(vec![
             section_title("Startup & New Pages"),
             combo_setting(
@@ -1344,6 +1459,18 @@ impl SettingsWindow {
                 engines,
                 cfg.search_engine.to_index(),
                 context.callback(SettingsMessage::SetSearchEngine),
+            ),
+            combo_setting(
+                "Remove history items:",
+                history_opts,
+                cfg.history_retention.to_index(),
+                context.callback(SettingsMessage::SetHistoryRetention),
+            ),
+            combo_setting(
+                "Start Page Favorites:",
+                fav_folder_opts,
+                cfg.start_page_favorites_folder.index(),
+                context.callback(SettingsMessage::SetStartPageFavoritesFolder),
             ),
         ]);
 
@@ -1422,13 +1549,29 @@ impl SettingsWindow {
                     !cfg.ask_for_each_download,
                 )),
             ),
+            combo_setting(
+                "Remove download list items:",
+                DownloadListRetention::ALL
+                    .iter()
+                    .map(|d| d.display_name())
+                    .collect(),
+                cfg.download_list_retention.to_index(),
+                context.callback(SettingsMessage::SetDownloadListRetention),
+            ),
+            toggle_setting(
+                "Open "safe" files after downloading:",
+                cfg.open_safe_downloads,
+                context.message(SettingsMessage::ToggleOpenSafeDownloads(
+                    !cfg.open_safe_downloads,
+                )),
+            ),
         ]);
 
         let pct = (cfg.glass_tint.clamp(0.0, 1.0) * 100.0).round() as u32;
         let stops: [(f64, &str); 5] = [
             (0.0, "Clear"),
-            (0.25, "25%"),
-            (0.50, "50%"),
+            (0.25, "Light Glass"),
+            (0.50, "Medium"),
             (0.75, "Golden Gate"),
             (1.0, "Tinted"),
         ];
@@ -1535,6 +1678,20 @@ impl SettingsWindow {
                 .column_spacing(8.0)
                 .keyed_children(stop_views)
                 .into(),
+            toggle_setting(
+                "Reduce Transparency:",
+                cfg.reduce_transparency,
+                context.message(SettingsMessage::ToggleReduceTransparency(
+                    !cfg.reduce_transparency,
+                )),
+            ),
+            toggle_setting(
+                "Tint Window Chrome with Site/Wallpaper Color:",
+                cfg.tint_window_chrome,
+                context.message(SettingsMessage::ToggleTintWindowChrome(
+                    !cfg.tint_window_chrome,
+                )),
+            ),
         ]);
 
         let lang_opts: Vec<&str> = TranslationLanguage::ALL
@@ -1587,10 +1744,10 @@ impl SettingsWindow {
         ]);
 
         stack_cards(vec![
+            appearance_card,
             startup_card,
             home_card,
             downloads_card,
-            appearance_card,
             translation_card,
         ])
     }
@@ -1681,6 +1838,27 @@ impl SettingsWindow {
                 cfg.ctrl_click_opens_new_tab,
                 context.message(SettingsMessage::ToggleCtrlClickNewTab(
                     !cfg.ctrl_click_opens_new_tab,
+                )),
+            ),
+            toggle_setting(
+                "Organize Tabs (automatic tab grouping):",
+                cfg.organize_tabs_automatically,
+                context.message(SettingsMessage::ToggleOrganizeTabsAutomatically(
+                    !cfg.organize_tabs_automatically,
+                )),
+            ),
+            toggle_setting(
+                "Use Ctrl-1 through Ctrl-9 to switch tabs:",
+                cfg.ctrl_number_switches_tabs,
+                context.message(SettingsMessage::ToggleCtrlNumberSwitchesTabs(
+                    !cfg.ctrl_number_switches_tabs,
+                )),
+            ),
+            toggle_setting(
+                "When a new tab or window opens, make it active:",
+                cfg.activate_new_tabs,
+                context.message(SettingsMessage::ToggleActivateNewTabs(
+                    !cfg.activate_new_tabs,
                 )),
             ),
             combo_setting(
@@ -2510,6 +2688,20 @@ impl SettingsWindow {
                 )),
             ),
             toggle_setting(
+                "Warn when visiting a fraudulent website:",
+                cfg.warn_fraudulent_sites,
+                context.message(SettingsMessage::ToggleWarnFraudulentSites(
+                    !cfg.warn_fraudulent_sites,
+                )),
+            ),
+            toggle_setting(
+                "Enable JavaScript:",
+                cfg.enable_javascript,
+                context.message(SettingsMessage::ToggleEnableJavaScript(
+                    !cfg.enable_javascript,
+                )),
+            ),
+            toggle_setting(
                 "Strict Anti-Fingerprinting:",
                 cfg.strict_anti_fingerprinting,
                 context.message(SettingsMessage::ToggleStrictAntiFingerprinting(
@@ -2616,6 +2808,13 @@ impl SettingsWindow {
                 cfg.prevent_cross_site_tracking,
                 context.message(SettingsMessage::TogglePreventCrossSiteTracking(
                     !cfg.prevent_cross_site_tracking,
+                )),
+            ),
+            toggle_setting(
+                "Hide IP address from trackers:",
+                cfg.hide_ip_from_trackers,
+                context.message(SettingsMessage::ToggleHideIpFromTrackers(
+                    !cfg.hide_ip_from_trackers,
                 )),
             ),
             toggle_setting(
@@ -3116,32 +3315,45 @@ impl SettingsWindow {
         let engine_card = setting_card(vec![
             section_title("Search Engine"),
             combo_setting(
-                "Default Search Engine",
-                engines,
+                "Default Search Engine:",
+                engines.clone(),
                 cfg.search_engine.to_index(),
                 context.callback(SettingsMessage::SetSearchEngine),
+            ),
+            combo_setting(
+                "Private Browsing Search Engine:",
+                engines,
+                cfg.private_search_engine.to_index(),
+                context.callback(SettingsMessage::SetPrivateSearchEngine),
             ),
         ]);
 
         let smart_card = setting_card(vec![
             section_title("Smart Search Field"),
             toggle_setting(
-                "Include search engine suggestions",
+                "Include search engine suggestions:",
                 cfg.include_search_suggestions,
                 context.message(SettingsMessage::ToggleSearchSuggestions(
                     !cfg.include_search_suggestions,
                 )),
             ),
             toggle_setting(
-                "Preload Top Hit in the background",
+                "Include Quick Website Search:",
+                cfg.quick_website_search,
+                context.message(SettingsMessage::ToggleQuickWebsiteSearch(
+                    !cfg.quick_website_search,
+                )),
+            ),
+            toggle_setting(
+                "Preload Top Hit in the background:",
                 cfg.preload_top_hit,
                 context.message(SettingsMessage::TogglePreloadTopHit(!cfg.preload_top_hit)),
             ),
             toggle_setting(
-                "Quick Website Search",
-                cfg.quick_website_search,
-                context.message(SettingsMessage::ToggleQuickWebsiteSearch(
-                    !cfg.quick_website_search,
+                "Show Favorites on Start Page search:",
+                cfg.show_start_page_suggestions,
+                context.message(SettingsMessage::ToggleShowStartPageSuggestions(
+                    !cfg.show_start_page_suggestions,
                 )),
             ),
         ]);
@@ -3518,18 +3730,47 @@ impl SettingsWindow {
             .map(|f| f.display_name())
             .collect();
 
+        let fp_modes: Vec<&str> = FingerprintingProtectionMode::ALL
+            .iter()
+            .map(|m| m.display_name())
+            .collect();
         let search_and_a11y = setting_card(vec![
-            section_title("Smart Search Field & Accessibility"),
+            section_title("Smart Search Field, Accessibility & Privacy"),
             toggle_setting(
-                "Show full website address",
+                "Show full website address:",
                 cfg.show_full_url,
                 context.message(SettingsMessage::ToggleFullUrl(!cfg.show_full_url)),
             ),
             combo_setting(
-                "Never use font sizes smaller than",
+                "Never use font sizes smaller than:",
                 font_sizes,
                 cfg.min_font_size.to_index(),
                 context.callback(SettingsMessage::SetMinFontSize),
+            ),
+            toggle_setting(
+                "Press Tab to highlight each item on a webpage:",
+                cfg.tab_highlights_all_items,
+                context.message(SettingsMessage::ToggleTabHighlightsAllItems(
+                    !cfg.tab_highlights_all_items,
+                )),
+            ),
+            toggle_setting(
+                "Block all cookies:",
+                cfg.block_all_cookies,
+                context.message(SettingsMessage::ToggleBlockAllCookies(
+                    !cfg.block_all_cookies,
+                )),
+            ),
+            combo_setting(
+                "Use advanced tracking and fingerprinting protection:",
+                fp_modes,
+                cfg.fingerprinting_protection.to_index(),
+                context.callback(SettingsMessage::SetFingerprintingProtection),
+            ),
+            toggle_setting(
+                "Reduce Motion:",
+                cfg.reduce_motion,
+                context.message(SettingsMessage::ToggleReduceMotion(!cfg.reduce_motion)),
             ),
         ]);
 

@@ -2735,6 +2735,7 @@ impl Component for ChronosNaviApp {
             is_private: self.tabs.is_private_window(),
             tab_bar_mode: cfg.tab_bar_mode,
             glass_tint: cfg.glass_tint,
+            reduce_transparency: cfg.reduce_transparency,
             show_color_in_compact_tab_bar: cfg.show_color_in_compact_tab_bar,
             always_show_website_titles: cfg.always_show_website_titles,
             toolbar: cfg.toolbar,
@@ -3052,6 +3053,9 @@ impl Component for ChronosNaviApp {
                 self.navigate_tab(id, &target, context);
             }
             Message::NewTab(url) => {
+                if self.active_popover != PopoverKind::None {
+                    self.set_popover(PopoverKind::None, context);
+                }
                 self.nav_press_pulse = Some((13, Instant::now()));
                 self.open_new_tab(url.as_deref(), context);
             }
@@ -3109,6 +3113,9 @@ impl Component for ChronosNaviApp {
                 }
             }
             Message::CreateGroupForActiveTab => {
+                if self.active_popover != PopoverKind::None {
+                    self.set_popover(PopoverKind::None, context);
+                }
                 let active_id = self.tabs.active_tab_id();
                 let existing = self.tabs.active_tab().and_then(|t| t.group_id);
                 if let Some(gid) = existing {
@@ -3129,6 +3136,9 @@ impl Component for ChronosNaviApp {
             Message::ToggleGroupCollapsed(gid) => self.tabs.toggle_group_collapsed(gid),
             Message::CycleGroupColor(gid) => self.tabs.cycle_group_color(gid),
             Message::ToggleSplitView => {
+                if self.active_popover != PopoverKind::None {
+                    self.set_popover(PopoverKind::None, context);
+                }
                 self.nav_press_pulse = Some((10, Instant::now()));
                 self.ensure_animation_loop(context);
                 self.toggle_split_view(context);
@@ -3144,7 +3154,12 @@ impl Component for ChronosNaviApp {
                 self.tabs.swap_split_panes();
                 self.sync_viewports(context);
             }
-            Message::ToggleReaderMode => self.toggle_reader_mode(),
+            Message::ToggleReaderMode => {
+                if self.active_popover != PopoverKind::None {
+                    self.set_popover(PopoverKind::None, context);
+                }
+                self.toggle_reader_mode();
+            }
             Message::ZoomIn => {
                 let id = self.tabs.active_tab_id();
                 if let Some(tab) = self.tabs.tab_by_id_mut(id) {
@@ -3372,6 +3387,9 @@ impl Component for ChronosNaviApp {
                 self.reload_start_page_if_active();
             }
             Message::TogglePip => {
+                if self.active_popover != PopoverKind::None {
+                    self.set_popover(PopoverKind::None, context);
+                }
                 let id = self.tabs.active_tab_id();
                 if let Some(tab) = self.tabs.tab_by_id_mut(id) {
                     tab.pip_active = !tab.pip_active;
@@ -3379,6 +3397,9 @@ impl Component for ChronosNaviApp {
                 self.cef.toggle_picture_in_picture(id);
             }
             Message::GoBack => {
+                if self.active_popover != PopoverKind::None {
+                    self.set_popover(PopoverKind::None, context);
+                }
                 let id = self.tabs.active_tab_id();
                 self.nav_press_pulse = Some((1, Instant::now()));
                 let snap = if self.tabs.active_tab().is_some_and(|t| t.can_go_back) {
@@ -3400,6 +3421,9 @@ impl Component for ChronosNaviApp {
                 }
             }
             Message::GoForward => {
+                if self.active_popover != PopoverKind::None {
+                    self.set_popover(PopoverKind::None, context);
+                }
                 let id = self.tabs.active_tab_id();
                 self.nav_press_pulse = Some((2, Instant::now()));
                 let snap = if self.tabs.active_tab().is_some_and(|t| t.can_go_forward) {
@@ -3421,6 +3445,9 @@ impl Component for ChronosNaviApp {
                 }
             }
             Message::Reload => {
+                if self.active_popover != PopoverKind::None {
+                    self.set_popover(PopoverKind::None, context);
+                }
                 let id = self.tabs.active_tab_id();
                 self.nav_press_pulse = Some((3, Instant::now()));
                 let loading = self.tabs.active_tab().is_some_and(|t| t.is_loading);
@@ -3428,6 +3455,9 @@ impl Component for ChronosNaviApp {
                 self.ensure_animation_loop(context);
             }
             Message::ToggleSidebar => {
+                if self.active_popover != PopoverKind::None {
+                    self.set_popover(PopoverKind::None, context);
+                }
                 let next = !self.sidebar_visible;
                 if next {
                     for fav_url in [
@@ -3603,12 +3633,17 @@ impl Component for ChronosNaviApp {
                 let prev_sidebar = self.sidebar_anim;
                 if let Some(started) = self.sidebar_anim_started {
                     let elapsed = started.elapsed().as_secs_f64();
-                    let eased = platform::composition::apple_spring_progress_params(
-                        elapsed, 0.20, 0.92, 0.048,
-                    );
+                    let reduce_motion = self.services.snapshot_config().reduce_motion;
+                    let eased = if reduce_motion {
+                        1.0
+                    } else {
+                        platform::composition::apple_spring_progress_params(
+                            elapsed, 0.20, 0.92, 0.048,
+                        )
+                    };
                     self.sidebar_anim =
                         self.sidebar_anim_from + (target_sidebar - self.sidebar_anim_from) * eased;
-                    if elapsed >= 0.20 {
+                    if reduce_motion || elapsed >= 0.20 {
                         self.sidebar_anim = target_sidebar;
                         self.sidebar_anim_from = target_sidebar;
                         self.sidebar_anim_started = None;
@@ -4331,6 +4366,7 @@ impl ChronosNaviApp {
             is_light: cfg.theme.is_light(),
             vertical_tabs_mode,
             glass_tint: cfg.glass_tint,
+            reduce_transparency: cfg.reduce_transparency,
             vault_unlocked: self.services.vault.is_unlocked(),
             total_blocked,
             tabs,

@@ -1791,7 +1791,6 @@ impl Component for FloatingToolbarPopoverWindow {
                     }
                     if anchor_changed || content_changed {
                         let a = self.snapshot.anchor;
-                        host::set_floating_popup_alpha(win, 0);
                         host::hide_floating_popup_window(win);
                         host::reposition_floating_popup_window(
                             win,
@@ -1819,7 +1818,6 @@ impl Component for FloatingToolbarPopoverWindow {
                             };
                             self.enter_anim = 0.0;
                             self.anim_started = false;
-                            host::set_floating_popup_alpha(win, 0);
                             host::move_floating_popup_pos(win, a.x, a.y + slide_px);
                             host::show_floating_popup_window(win, self.snapshot.no_activate);
                             self.popup_shown = true;
@@ -1877,20 +1875,16 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.anim_started = true;
                         self.opened_at = Instant::now();
                         self.enter_anim = 0.05;
-                        host::set_floating_popup_alpha(win, 28);
                     } else {
                         let elapsed = self.opened_at.elapsed().as_secs_f64();
                         let t = (elapsed / 0.14).clamp(0.0, 1.0);
                         let eased = cubic_bezier_ease_out(t);
-                        let alpha = (eased * 255.0).round().clamp(0.0, 255.0) as u8;
                         let offset_y = (slide_px * (1.0 - eased)).round() as i32;
                         if t >= 1.0 {
                             self.enter_anim = 1.0;
-                            host::set_floating_popup_alpha(win, 255);
                             host::move_floating_popup_pos(win, a.x, a.y);
                         } else {
                             self.enter_anim = eased;
-                            host::set_floating_popup_alpha(win, alpha);
                             host::move_floating_popup_pos(win, a.x, a.y + offset_y);
                         }
                     }

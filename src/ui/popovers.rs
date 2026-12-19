@@ -2183,17 +2183,27 @@ fn compact_pill_switch(is_on: bool, on_toggled: Callback<()>) -> View {
         .background(Brush::from(track_bg))
         .padding(Thickness::uniform(3.0))
         .content(thumb);
-    Button::new()
-        .min_width(0.0)
-        .min_height(0.0)
-        .width(46.0)
-        .height(28.0)
-        .style(ButtonStyle::Subtle)
-        .resource_overrides(zero_padding_overrides())
-        .horizontal_content_alignment(HorizontalAlignment::Center)
-        .vertical_content_alignment(VerticalAlignment::Center)
-        .on_click(on_toggled)
-        .content(track)
+    // WinUI 3 Button applies 11,5,11,6 default padding (22x11); size inner Button to 62x34
+    // so the 38x22 pill track renders 100% unclipped inside a 42x26 layout slot.
+    Border::new()
+        .width(42.0)
+        .height(26.0)
+        .horizontal_alignment(HorizontalAlignment::Right)
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(
+            Button::new()
+                .min_width(0.0)
+                .min_height(0.0)
+                .width(62.0)
+                .height(34.0)
+                .margin(Thickness::new(-10.0, -4.0, -10.0, -4.0))
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding_overrides())
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .on_click(on_toggled)
+                .content(track),
+        )
         .into()
 }
 
@@ -2320,7 +2330,7 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
             Button::new()
                 .min_width(0.0)
                 .min_height(0.0)
-                .width(36.0)
+                .width(38.0)
                 .height(30.0)
                 .style(ButtonStyle::Subtle)
                 .resource_overrides(zero_padding_overrides())

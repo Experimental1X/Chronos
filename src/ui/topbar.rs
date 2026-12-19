@@ -62,8 +62,8 @@ const GLYPH_CLOSE: &str = "M 1.7,1.0 L 5.0,4.3 L 8.3,1.0 L 9.0,1.7 L 5.7,5.0 L 9
 const GLYPH_SMALL_CLOSE: &str = "M 2.2,1.4 L 5.0,4.2 L 7.8,1.4 L 8.6,2.2 L 5.8,5.0 L 8.6,7.8 L 7.8,8.6 L 5.0,5.8 L 2.2,8.6 L 1.4,7.8 L 4.2,5.0 L 1.4,2.2 Z";
 const GLYPH_GLOBE: &str = "M 6.2,1.2 A 5.0,5.0 0 1 0 6.2,11.2 A 5.0,5.0 0 1 0 6.2,1.2 Z M 6.2,2.3 C 7.3,2.3 8.2,4.0 8.3,5.6 H 4.1 C 4.2,4.0 5.1,2.3 6.2,2.3 Z M 4.1,6.8 H 8.3 C 8.2,8.4 7.3,10.1 6.2,10.1 C 5.1,10.1 4.2,8.4 4.1,6.8 Z";
 const GLYPH_MINIMIZE: &str = "M 1.0,4.5 H 9.0 V 5.5 H 1.0 Z";
-const GLYPH_MAXIMIZE: &str = "M 1.2,1.2 H 8.8 V 8.8 H 1.2 Z M 2.2,2.2 V 7.8 H 7.8 V 2.2 Z";
-const GLYPH_RESTORE: &str = "M 3.0,1.0 H 9.0 V 7.0 H 7.8 V 2.2 H 3.0 Z M 1.0,3.0 H 7.0 V 9.0 H 1.0 Z M 2.0,4.0 V 8.0 H 6.0 V 4.0 Z";
+const GLYPH_MAXIMIZE: &str = "M 1.0,1.0 H 9.0 V 9.0 H 1.0 Z M 2.0,2.0 V 8.0 H 8.0 V 2.0 Z";
+const GLYPH_RESTORE: &str = "M 3.0,1.0 H 9.0 V 7.0 H 8.0 V 2.0 H 3.0 Z M 1.0,3.0 H 7.0 V 9.0 H 1.0 Z M 2.0,4.0 V 8.0 H 6.0 V 4.0 Z";
 
 /// Tab representation displayed inline when [`TabBarMode::Compact`] is active.
 #[derive(Debug, Clone)]
@@ -93,6 +93,7 @@ pub struct TopBarModel {
     pub is_private: bool,
     pub tab_bar_mode: TabBarMode,
     pub glass_tint: f64,
+    pub reduce_transparency: bool,
     pub show_color_in_compact_tab_bar: bool,
     pub always_show_website_titles: bool,
     pub toolbar: ToolbarConfig,
@@ -244,6 +245,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             .children((
                 grouped_segment_button(
                     GLYPH_BACK,
+                    glyph_fg,
                     model.can_go_back,
                     false,
                     back_pulse,
@@ -252,6 +254,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
                 pill_divider(light),
                 grouped_segment_button(
                     GLYPH_FORWARD,
+                    glyph_fg,
                     model.can_go_forward,
                     false,
                     fwd_pulse,
@@ -485,6 +488,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             Key::from("grp-share"),
             grouped_segment_button(
                 GLYPH_SHARE,
+                glyph_fg,
                 true,
                 model.active_popover == PopoverKind::ShareHandoff,
                 pulse_for(12),
@@ -495,7 +499,14 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     }
     grouped_right.push((
         Key::from("grp-new-tab"),
-        grouped_segment_button(GLYPH_PLUS, true, false, pulse_for(13), callbacks.on_new_tab),
+        grouped_segment_button(
+            GLYPH_PLUS,
+            glyph_fg,
+            true,
+            false,
+            pulse_for(13),
+            callbacks.on_new_tab,
+        ),
     ));
     if model.toolbar.is_visible(ToolbarItemId::TabOverview) {
         grouped_right.push((Key::from("grp-div-2"), pill_divider(light)));
@@ -503,6 +514,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             Key::from("grp-overview"),
             grouped_segment_button(
                 GLYPH_TAB_OVERVIEW,
+                glyph_fg,
                 true,
                 model.active_popover == PopoverKind::TabOverview,
                 pulse_for(14),
@@ -578,11 +590,19 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     let bar_height = model.tab_bar_mode.top_bar_height();
     let tint = model.glass_tint.clamp(0.0, 1.0);
     // Translucent acrylic tint so desktop/wallpaper luminance bleeds through smoothly.
-    let alpha = (44.0 + tint * 108.0).round().clamp(40.0, 160.0) as u8;
+    let alpha = if model.reduce_transparency {
+        0xF2
+    } else {
+        (44.0 + tint * 108.0).round().clamp(40.0, 160.0) as u8
+    };
     let bar_bg = if model.is_private {
         Brush::from(Color::argb(alpha, 0x24, 0x1A, 0x36))
     } else if light {
-        let light_alpha = (118.0 + tint * 78.0).round().clamp(108.0, 200.0) as u8;
+        let light_alpha = if model.reduce_transparency {
+            0xF8
+        } else {
+            (118.0 + tint * 78.0).round().clamp(108.0, 200.0) as u8
+        };
         Brush::from(Color::argb(light_alpha, 0xF5, 0xF5, 0xF7))
     } else {
         Brush::from(Color::argb(alpha, 0x1A, 0x1C, 0x22))
@@ -662,6 +682,8 @@ fn build_address_pill(
             .set("ButtonBackground", Color::argb(0x00, 0x00, 0x00, 0x00))
             .set("ButtonBackgroundPointerOver", hover_plus_bg)
             .set("ButtonBackgroundPressed", hover_plus_bg);
+        // Compensate for WinUI 3's default ButtonPadding (11,5,11,6 = 22x11) so the 11.5px '+'
+        // icon renders 100% unclipped inside a fixed 24x24 slot with zero horizontal jitter.
         leading_items.push((
             Key::from("add-bookmark"),
             Border::new()
@@ -674,8 +696,9 @@ fn build_address_pill(
                     Button::new()
                         .min_width(0.0)
                         .min_height(0.0)
-                        .width(24.0)
-                        .height(24.0)
+                        .width(38.0)
+                        .height(28.0)
+                        .margin(Thickness::new(-7.0, -2.0, -7.0, -2.0))
                         .style(ButtonStyle::Subtle)
                         .resource_overrides(plus_overrides)
                         .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -1097,12 +1120,15 @@ fn privacy_shield_button(blocked: u64, light: bool, pulse: f64, on_click: Callba
                     .vertical_alignment(VerticalAlignment::Center),
             ))
             .into();
-        compact_button(58.0, 32.0, true, on_click)
-            .min_width(58.0)
-            .max_width(58.0)
-            .min_height(32.0)
-            .max_height(32.0)
-            .content(inner)
+        Border::new()
+            .width(58.0)
+            .height(32.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .content(
+                compact_button(66.0, 34.0, true, on_click)
+                    .margin(Thickness::new(-4.0, -1.0, -4.0, -1.0))
+                    .content(inner),
+            )
             .into()
     } else {
         pulsed_square_icon_button(GLYPH_SHIELD, fg, true, pulse, on_click)
@@ -1173,22 +1199,47 @@ fn path_button(data: &str, width: f64, height: f64, enabled: bool, on_click: Cal
         .into()
 }
 
-fn square_view_button(content: View, fg: Color, enabled: bool, on_click: Callback<()>) -> View {
-    Button::new()
-        .min_width(0.0)
-        .min_height(0.0)
-        .width(28.0)
-        .height(28.0)
+/// Reusable zero-clipping icon button that absorbs WinUI 3's default `ButtonPadding`
+/// (`11,5,11,6` = `22x11` DIPs) using symmetric negative margins inside a fixed `slot_w x slot_h` frame.
+fn make_icon_pill_button(
+    content: View,
+    slot_w: f64,
+    slot_h: f64,
+    fg: Color,
+    enabled: bool,
+    on_click: Callback<()>,
+) -> View {
+    let btn_w = (slot_w + 10.0).max(40.0);
+    let btn_h = (slot_h + 4.0).max(32.0);
+    let hm = -((btn_w - slot_w) * 0.5);
+    let vm = -((btn_h - slot_h) * 0.5);
+    Border::new()
+        .width(slot_w)
+        .height(slot_h)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
-        .style(ButtonStyle::Subtle)
-        .resource_overrides(zero_padding_fg_overrides(fg))
-        .horizontal_content_alignment(HorizontalAlignment::Center)
-        .vertical_content_alignment(VerticalAlignment::Center)
-        .is_enabled(enabled)
-        .on_click(on_click)
-        .content(content)
+        .content(
+            Button::new()
+                .min_width(0.0)
+                .min_height(0.0)
+                .width(btn_w)
+                .height(btn_h)
+                .margin(Thickness::new(hm, vm, hm, vm))
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .vertical_alignment(VerticalAlignment::Center)
+                .style(ButtonStyle::Subtle)
+                .resource_overrides(zero_padding_fg_overrides(fg))
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .is_enabled(enabled)
+                .on_click(on_click)
+                .content(content),
+        )
         .into()
+}
+
+fn square_view_button(content: View, fg: Color, enabled: bool, on_click: Callback<()>) -> View {
+    make_icon_pill_button(content, 30.0, 30.0, fg, enabled, on_click)
 }
 
 fn square_icon_button(glyph: &str, fg: Color, enabled: bool, on_click: Callback<()>) -> View {
@@ -1219,34 +1270,31 @@ fn pulsed_square_icon_button(
 
 fn grouped_segment_button(
     data: &str,
+    fg: Color,
     enabled: bool,
     active: bool,
     pulse: f64,
     on_click: Callback<()>,
 ) -> View {
     let p = pulse.clamp(0.0, 1.0);
-    let overrides = if active {
-        zero_padding_fg_overrides(Color::rgb(0x0A, 0x84, 0xFF))
+    let icon_fg = if active {
+        Color::rgb(0x0A, 0x84, 0xFF)
     } else {
-        zero_padding_overrides()
+        fg
     };
-    let btn = Button::new()
-        .min_width(0.0)
-        .min_height(0.0)
-        .width(32.0)
-        .height(30.0)
+    let icon_opacity = if enabled { 0.92 } else { 0.35 };
+    let icon_view: View = Border::new()
+        .opacity(icon_opacity)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
-        .style(ButtonStyle::Subtle)
-        .resource_overrides(overrides)
-        .horizontal_content_alignment(HorizontalAlignment::Center)
-        .vertical_content_alignment(VerticalAlignment::Center)
-        .is_enabled(enabled)
-        .on_click(on_click)
-        .content(vector_icon(data));
+        .content(vector_icon(data))
+        .into();
+    let slot_w = if active { 28.0 } else { 32.0 };
+    let slot_h = if active { 26.0 } else { 30.0 };
+    let btn = make_icon_pill_button(icon_view, slot_w, slot_h, icon_fg, enabled, on_click);
     let mut wrap = Border::new()
-        .width(32.0)
-        .height(30.0)
+        .width(slot_w)
+        .height(slot_h)
         .corner_radius(CornerRadius::uniform(14.0))
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
@@ -1254,8 +1302,6 @@ fn grouped_segment_button(
     if active {
         wrap = wrap
             .margin(Thickness::uniform(2.0))
-            .width(28.0)
-            .height(26.0)
             .background(Brush::from(Color::argb(0x38, 0x00, 0x7A, 0xFF)));
     }
     wrap.content(btn).into()
@@ -1304,22 +1350,29 @@ fn close_caption_overrides() -> ResourceOverrides {
 }
 
 fn caption_path_button(data: &str, is_close: bool, on_click: Callback<()>) -> View {
-    if !is_close {
-        return compact_button(40.0, TOOLBAR_BTN_H, true, on_click)
+    let inner_btn = if !is_close {
+        compact_button(44.0, TOOLBAR_BTN_H + 2.0, true, on_click)
+            .margin(Thickness::new(-2.0, -1.0, -2.0, -1.0))
             .content(fluent_icon(data, 10.0))
-            .into();
-    }
-    Button::new()
-        .min_width(0.0)
-        .min_height(0.0)
+    } else {
+        Button::new()
+            .min_width(0.0)
+            .min_height(0.0)
+            .width(44.0)
+            .height(TOOLBAR_BTN_H + 2.0)
+            .margin(Thickness::new(-2.0, -1.0, -2.0, -1.0))
+            .style(ButtonStyle::Subtle)
+            .resource_overrides(close_caption_overrides())
+            .horizontal_content_alignment(HorizontalAlignment::Center)
+            .vertical_content_alignment(VerticalAlignment::Center)
+            .on_click(on_click)
+            .content(fluent_icon(data, 10.0))
+    };
+    Border::new()
         .width(40.0)
         .height(TOOLBAR_BTN_H)
-        .style(ButtonStyle::Subtle)
-        .resource_overrides(close_caption_overrides())
-        .horizontal_content_alignment(HorizontalAlignment::Center)
-        .vertical_content_alignment(VerticalAlignment::Center)
-        .on_click(on_click)
-        .content(fluent_icon(data, 10.0))
+        .vertical_alignment(VerticalAlignment::Center)
+        .content(inner_btn)
         .into()
 }
 
@@ -1461,7 +1514,11 @@ fn downloads_progress_button(
         .border_brush(Brush::from(ring_color))
         .margin(Thickness::new(0.0, 0.0, 0.0, bounce_pad))
         .vertical_alignment(VerticalAlignment::Center)
-        .content(compact_button(32.0, 32.0, true, on_click).content(inner))
+        .content(
+            compact_button(46.0, 34.0, true, on_click)
+                .margin(Thickness::new(-7.0, -1.0, -7.0, -1.0))
+                .content(inner),
+        )
         .into()
 }
 

@@ -2195,7 +2195,6 @@ pub fn configure_floating_popup_window(
         const DWMWCP_ROUND: u32 = 2;
         const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
         const SW_HIDE: i32 = 0;
-        const LWA_ALPHA: u32 = 0x0000_0002;
 
         #[link(name = "dwmapi")]
         unsafe extern "system" {
@@ -2209,12 +2208,6 @@ pub fn configure_floating_popup_window(
         #[link(name = "user32")]
         unsafe extern "system" {
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
-            fn SetLayeredWindowAttributes(
-                hwnd: *mut core::ffi::c_void,
-                cr_key: u32,
-                b_alpha: u8,
-                dw_flags: u32,
-            ) -> i32;
         }
 
         let hwnd = popup.as_raw();
@@ -2274,14 +2267,13 @@ pub fn configure_floating_popup_window(
             }
 
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let mut next_ex = (ex & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+            let mut next_ex = (ex & !(WS_EX_APPWINDOW | WS_EX_LAYERED)) | WS_EX_TOOLWINDOW;
             if no_activate {
                 next_ex |= WS_EX_NOACTIVATE;
             } else {
                 next_ex &= !WS_EX_NOACTIVATE;
             }
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
-            let _ = SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
             SetWindowPos(
                 hwnd,
                 core::ptr::null_mut(),
@@ -2356,46 +2348,10 @@ pub fn show_floating_popup_window(popup: NativeWindow, no_activate: bool) {
     }
 }
 
-/// Applies a GPU-composited window-level alpha (0..=255) to a floating popup
-/// HWND using `WS_EX_LAYERED` + `SetLayeredWindowAttributes(LWA_ALPHA)`.
+/// Retained as a no-op because `WS_EX_LAYERED` + `LWA_ALPHA` conflicts with
+/// WinUI 3 DirectComposition Acrylic popups; motion is animated via position.
 pub fn set_floating_popup_alpha(popup: NativeWindow, alpha: u8) {
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (popup, alpha);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if !popup.is_valid() {
-            return;
-        }
-        #[link(name = "user32")]
-        unsafe extern "system" {
-            fn GetWindowLongPtrW(hwnd: *mut core::ffi::c_void, index: i32) -> isize;
-            fn SetWindowLongPtrW(
-                hwnd: *mut core::ffi::c_void,
-                index: i32,
-                new_long: isize,
-            ) -> isize;
-            fn SetLayeredWindowAttributes(
-                hwnd: *mut core::ffi::c_void,
-                cr_key: u32,
-                b_alpha: u8,
-                dw_flags: u32,
-            ) -> i32;
-        }
-        const GWL_EXSTYLE: i32 = -20;
-        const WS_EX_LAYERED: isize = 0x0008_0000;
-        const LWA_ALPHA: u32 = 0x0000_0002;
-        let hwnd = popup.as_raw();
-        // SAFETY: valid top-level WinUI 3 popup HWND owned by this process.
-        unsafe {
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            if (ex & WS_EX_LAYERED) == 0 {
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
-            }
-            let _ = SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
-        }
-    }
+    let _ = (popup, alpha);
 }
 
 /// Moves a floating popup HWND to `(x, y)` without resizing or changing focus.
@@ -2543,11 +2499,14 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
         }
 
         const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWA_BORDER_COLOR: u32 = 34;
         const DWMWCP_ROUND: u32 = 2;
+        const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
         let window_id = WinUiWindowId {
             Value: window.as_isize() as usize as u64,
         };
-        if let Ok(aw) = AppWindow::GetFromWindowId(window_id)
+        let app_window = AppWindow::GetFromWindowId(window_id).ok();
+        if let Some(ref aw) = app_window
             && let Ok(presenter) = aw.Presenter()
             && let Ok(overlapped) = presenter.cast::<OverlappedPresenter>()
         {
@@ -2555,6 +2514,7 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
         }
 
         let hwnd = window.as_raw();
+        let scale = window_dpi_scale(window).max(1.0);
         // SAFETY: valid top-level HWND owned by this process.
         unsafe {
             let disable_transitions: u32 = 1;
@@ -2569,6 +2529,13 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
                 hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE,
                 (&corner as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            let border_none = DWMWA_COLOR_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                (&border_none as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
             set_window_dark_titlebar(window, dark);
@@ -2602,30 +2569,19 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
             {
                 let work_w = (mi.rc_work.right - mi.rc_work.left).max(400);
                 let work_h = (mi.rc_work.bottom - mi.rc_work.top).max(360);
-                let cur_w = (wr.right - wr.left).max(400);
-                let cur_h = (wr.bottom - wr.top).max(360);
-                let clamped_w = cur_w.min(work_w - 32);
-                let clamped_h = cur_h.min(work_h - 32);
-                let max_x = (mi.rc_work.right - clamped_w - 16).max(mi.rc_work.left);
-                let max_y = (mi.rc_work.bottom - clamped_h - 16).max(mi.rc_work.top);
-                let clamped_x = wr.left.clamp(mi.rc_work.left + 16, max_x);
-                let clamped_y = wr.top.clamp(mi.rc_work.top + 16, max_y);
-                if clamped_w != cur_w
-                    || clamped_h != cur_h
-                    || clamped_x != wr.left
-                    || clamped_y != wr.top
-                {
-                    let window_id = WinUiWindowId {
-                        Value: window.as_isize() as usize as u64,
-                    };
-                    if let Ok(aw) = AppWindow::GetFromWindowId(window_id) {
-                        let _ = aw.MoveAndResize(RectInt32 {
-                            X: clamped_x,
-                            Y: clamped_y,
-                            Width: clamped_w,
-                            Height: clamped_h,
-                        });
-                    }
+                let desired_w = (940.0 * scale).round() as i32;
+                let desired_h = (560.0 * scale).round() as i32;
+                let target_w = desired_w.min(work_w - 48).max(480);
+                let target_h = desired_h.min(work_h - 48).max(400);
+                let center_x = mi.rc_work.left + ((work_w - target_w) / 2).max(16);
+                let center_y = mi.rc_work.top + ((work_h - target_h) / 2).max(16);
+                if let Some(ref aw) = app_window {
+                    let _ = aw.MoveAndResize(RectInt32 {
+                        X: center_x,
+                        Y: center_y,
+                        Width: target_w,
+                        Height: target_h,
+                    });
                 }
             }
         }

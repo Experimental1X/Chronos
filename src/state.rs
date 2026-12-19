@@ -196,6 +196,142 @@ impl TabOpenBehavior {
 
 /// Schedule for "Automatically close tabs".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum HistoryRetention {
+    AfterOneDay,
+    AfterOneWeek,
+    AfterTwoWeeks,
+    AfterOneMonth,
+    #[default]
+    AfterOneYear,
+    Manually,
+}
+
+impl HistoryRetention {
+    pub const ALL: [Self; 6] = [
+        Self::AfterOneDay,
+        Self::AfterOneWeek,
+        Self::AfterTwoWeeks,
+        Self::AfterOneMonth,
+        Self::AfterOneYear,
+        Self::Manually,
+    ];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::AfterOneDay => "After one day",
+            Self::AfterOneWeek => "After one week",
+            Self::AfterTwoWeeks => "After two weeks",
+            Self::AfterOneMonth => "After one month",
+            Self::AfterOneYear => "After one year",
+            Self::Manually => "Manually",
+        }
+    }
+
+    pub const fn to_index(self) -> usize {
+        match self {
+            Self::AfterOneDay => 0,
+            Self::AfterOneWeek => 1,
+            Self::AfterTwoWeeks => 2,
+            Self::AfterOneMonth => 3,
+            Self::AfterOneYear => 4,
+            Self::Manually => 5,
+        }
+    }
+
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            0 => Self::AfterOneDay,
+            1 => Self::AfterOneWeek,
+            2 => Self::AfterTwoWeeks,
+            3 => Self::AfterOneMonth,
+            4 => Self::AfterOneYear,
+            _ => Self::Manually,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DownloadListRetention {
+    #[default]
+    AfterOneDay,
+    WhenQuits,
+    UponSuccessfulDownload,
+    Manually,
+}
+
+impl DownloadListRetention {
+    pub const ALL: [Self; 4] = [
+        Self::AfterOneDay,
+        Self::WhenQuits,
+        Self::UponSuccessfulDownload,
+        Self::Manually,
+    ];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::AfterOneDay => "After one day",
+            Self::WhenQuits => "When Chronos Navi quits",
+            Self::UponSuccessfulDownload => "Upon successful download",
+            Self::Manually => "Manually",
+        }
+    }
+
+    pub const fn to_index(self) -> usize {
+        match self {
+            Self::AfterOneDay => 0,
+            Self::WhenQuits => 1,
+            Self::UponSuccessfulDownload => 2,
+            Self::Manually => 3,
+        }
+    }
+
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            0 => Self::AfterOneDay,
+            1 => Self::WhenQuits,
+            2 => Self::UponSuccessfulDownload,
+            _ => Self::Manually,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FingerprintingProtectionMode {
+    PrivateBrowsing,
+    #[default]
+    AllBrowsing,
+    Off,
+}
+
+impl FingerprintingProtectionMode {
+    pub const ALL: [Self; 3] = [Self::PrivateBrowsing, Self::AllBrowsing, Self::Off];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::PrivateBrowsing => "In Private Browsing",
+            Self::AllBrowsing => "In All Browsing",
+            Self::Off => "Off",
+        }
+    }
+
+    pub const fn to_index(self) -> usize {
+        match self {
+            Self::PrivateBrowsing => 0,
+            Self::AllBrowsing => 1,
+            Self::Off => 2,
+        }
+    }
+
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            0 => Self::PrivateBrowsing,
+            1 => Self::AllBrowsing,
+            _ => Self::Off,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum AutoCloseTabs {
     #[default]
     Manually,
@@ -834,6 +970,23 @@ pub struct BrowserConfigData {
     pub tab_sync_folder: String,
     pub hide_my_email_base: String,
     pub developer_mode: bool,
+    pub reduce_transparency: bool,
+    pub tint_window_chrome: bool,
+    pub history_retention: HistoryRetention,
+    pub start_page_favorites_folder: BookmarkFolder,
+    pub download_list_retention: DownloadListRetention,
+    pub open_safe_downloads: bool,
+    pub organize_tabs_automatically: bool,
+    pub ctrl_number_switches_tabs: bool,
+    pub activate_new_tabs: bool,
+    pub private_search_engine: SearchEngine,
+    pub show_start_page_suggestions: bool,
+    pub warn_fraudulent_sites: bool,
+    pub enable_javascript: bool,
+    pub hide_ip_from_trackers: bool,
+    pub tab_highlights_all_items: bool,
+    pub fingerprinting_protection: FingerprintingProtectionMode,
+    pub reduce_motion: bool,
     pub bookmarks: Vec<BookmarkEntry>,
     #[serde(skip)]
     pub version: u64,
@@ -899,6 +1052,23 @@ impl Default for BrowserConfigData {
             tab_sync_folder: default_tab_sync_dir(),
             hide_my_email_base: String::new(),
             developer_mode: true,
+            reduce_transparency: false,
+            tint_window_chrome: true,
+            history_retention: HistoryRetention::AfterOneYear,
+            start_page_favorites_folder: BookmarkFolder::Favorites,
+            download_list_retention: DownloadListRetention::AfterOneDay,
+            open_safe_downloads: false,
+            organize_tabs_automatically: false,
+            ctrl_number_switches_tabs: true,
+            activate_new_tabs: true,
+            private_search_engine: SearchEngine::DuckDuckGo,
+            show_start_page_suggestions: true,
+            warn_fraudulent_sites: true,
+            enable_javascript: true,
+            hide_ip_from_trackers: true,
+            tab_highlights_all_items: false,
+            fingerprinting_protection: FingerprintingProtectionMode::AllBrowsing,
+            reduce_motion: false,
             bookmarks: default_bookmarks(),
             version: 1,
         }

@@ -66,6 +66,7 @@ pub struct SidebarModel {
     pub is_light: bool,
     pub vertical_tabs_mode: bool,
     pub glass_tint: f64,
+    pub reduce_transparency: bool,
     pub vault_unlocked: bool,
     pub total_blocked: u64,
     pub tabs: Vec<SidebarTabEntry>,
@@ -350,11 +351,19 @@ pub fn build(model: SidebarModel) -> View {
 
     let tint = model.glass_tint.clamp(0.0, 1.0);
     // Maps 0.0 (Clear) -> 0x38, 0.75 (Golden Gate acrylic) -> 0x86, 1.0 (Tinted) -> 0xA0.
-    let alpha = (56.0 + tint * 104.0).round().clamp(48.0, 168.0) as u8;
+    let alpha = if model.reduce_transparency {
+        0xF2
+    } else {
+        (56.0 + tint * 104.0).round().clamp(48.0, 168.0) as u8
+    };
     let sidebar_bg = if model.is_private {
         Color::argb(alpha, 0x22, 0x18, 0x34)
     } else if light {
-        let light_alpha = (128.0 + tint * 68.0).round().clamp(116.0, 200.0) as u8;
+        let light_alpha = if model.reduce_transparency {
+            0xF8
+        } else {
+            (128.0 + tint * 68.0).round().clamp(116.0, 200.0) as u8
+        };
         Color::argb(light_alpha, 0xF2, 0xF3, 0xF7)
     } else {
         Color::argb(alpha, 0x1A, 0x1C, 0x22)
@@ -365,9 +374,14 @@ pub fn build(model: SidebarModel) -> View {
         Color::argb(0x38, 0xFF, 0xFF, 0xFF)
     };
 
-    let slide_x = -SIDEBAR_WIDTH_DIPS * (1.0 - anim);
+    // Keep full 240 DIP layout width intact while gliding subtly without clipping left text.
+    let slide_x = if anim >= 0.99 {
+        0.0
+    } else {
+        -16.0 * (1.0 - anim)
+    };
     let surface_opacity = if model.visible || anim > 0.005 {
-        1.0
+        anim.clamp(0.0, 1.0)
     } else {
         0.0
     };
