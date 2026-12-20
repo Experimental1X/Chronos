@@ -908,8 +908,6 @@ pub fn default_bookmarks() -> Vec<BookmarkEntry> {
     ]
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
 /// Policy for "Organize Tabs" in Safari Tabs settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum OrganizeTabsMode {
@@ -968,6 +966,8 @@ fn default_true() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrowserConfigData {
     pub tab_bar_mode: TabBarMode,
     /// Golden Gate Liquid Glass transparency (`0.0` = Clear, `0.50` = Medium, `1.0` = Tinted).

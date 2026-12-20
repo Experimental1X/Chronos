@@ -1518,8 +1518,12 @@ impl Component for SettingsWindow {
                 let phone = self.contact_phone_draft.trim().to_owned();
                 if !name.is_empty() || !email.is_empty() {
                     self.services.update_config(|c| {
-                        c.saved_contacts
-                            .push(AutofillContactEntry { name, email, phone });
+                        c.saved_contacts.push(AutofillContactEntry {
+                            name,
+                            email,
+                            phone,
+                            address: String::new(),
+                        });
                     });
                     self.contact_name_draft.clear();
                     self.contact_email_draft.clear();
@@ -3420,14 +3424,14 @@ impl SettingsWindow {
                         .into(),
                 );
             } else {
-                for domain in domains.into_iter().take(24) {
+                for (domain, count) in domains.into_iter().take(24) {
                     let dom_rm = domain.clone();
                     data_rows.push(
                         Grid::new()
                             .columns([GridLength::Star(1.0), GridLength::Auto])
                             .children((
                                 TextBlock::new()
-                                    .text(domain)
+                                    .text(format!("{domain} ({count})"))
                                     .font_size(12.0)
                                     .foreground(Brush::from(primary_text_color()))
                                     .vertical_alignment(VerticalAlignment::Center)
