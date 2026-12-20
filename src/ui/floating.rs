@@ -1051,8 +1051,13 @@ impl Component for FloatingSuggestionsWindow {
                     self.paint_wait_ticks = 0;
                 } else if let Some(win) = self.popup_hwnd {
                     if anchor_changed {
-                        // Keep initial swapchain dimensions fixed after creation to avoid DWM stride shear.
-                        let _ = win;
+                        let a = self.snapshot.anchor;
+                        host::hide_floating_popup_window(win);
+                        host::reposition_floating_popup_window(
+                            win, a.x, a.y, a.width, a.height, true,
+                        );
+                        self.popup_shown = false;
+                        self.paint_wait_ticks = 0;
                     }
                     if theme_changed {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
@@ -1213,6 +1218,7 @@ impl Default for FloatingToolbarContent {
 pub struct FloatingToolbarPopoverState {
     pub version: u64,
     pub expected_seq: u64,
+    pub visible: bool,
     pub should_close: bool,
     pub is_light: bool,
     pub owner_window: Option<NativeWindow>,
@@ -1253,7 +1259,7 @@ pub enum FloatingToolbarAction {
     ShareSaveShortcut,
     BookmarkTitleChanged(String),
     BookmarkFolderChanged(usize),
-    BookmarkConfirm,
+    BookmarkConfirm(String),
     VaultMasterPasswordDraft(String),
     VaultToggleSetupHello(bool),
     VaultSetup,
@@ -1307,6 +1313,8 @@ impl PartialEq for FloatingToolbarPopoverInput {
 pub enum FloatingToolbarPopoverMsg {
     Poll,
     Action(FloatingToolbarAction),
+    BookmarkTitleLocal(String),
+    BookmarkConfirmLocal,
 }
 
 pub struct FloatingToolbarPopoverWindow {
@@ -1324,6 +1332,7 @@ pub struct FloatingToolbarPopoverWindow {
     opacity_anim: f64,
     anim_started: bool,
     anim_start_instant: Instant,
+    local_bookmark_title: String,
     opened_at: Instant,
     closed: bool,
 }
@@ -1334,6 +1343,10 @@ impl Component for FloatingToolbarPopoverWindow {
 
     fn create(input: &Self::Input, context: &ComponentContext<Self>) -> Self {
         let snapshot = input.state.lock().map(|g| g.clone()).unwrap_or_default();
+        let initial_bm = match &snapshot.content {
+            FloatingToolbarContent::AddBookmark { title_draft, .. } => title_draft.clone(),
+            _ => String::new(),
+        };
         schedule_toolbar_popover_poll(context, 0);
         Self {
             popover_seq: Arc::clone(&input.popover_seq),
@@ -1350,6 +1363,7 @@ impl Component for FloatingToolbarPopoverWindow {
             opacity_anim: 0.0,
             anim_started: false,
             anim_start_instant: Instant::now(),
+            local_bookmark_title: initial_bm,
             opened_at: Instant::now(),
             closed: false,
         }
@@ -1672,21 +1686,17 @@ impl Component for FloatingToolbarPopoverWindow {
                 )),
             }),
             FloatingToolbarContent::AddBookmark {
-                title_draft,
                 url,
                 folder_index,
+                ..
             } => popovers::build_add_bookmark(popovers::AddBookmarkPopoverModel {
                 anim_progress: 1.0,
                 is_light,
                 needs_scroll: self.snapshot.needs_scroll,
-                title_draft: title_draft.clone(),
+                title_draft: self.local_bookmark_title.clone(),
                 url: url.clone(),
                 folder_index: *folder_index,
-                on_title_changed: context.callback(|v| {
-                    FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::BookmarkTitleChanged(
-                        v,
-                    ))
-                }),
+                on_title_changed: context.callback(FloatingToolbarPopoverMsg::BookmarkTitleLocal),
                 on_folder_changed: context.callback(|opt: Option<usize>| {
                     FloatingToolbarPopoverMsg::Action(FloatingToolbarAction::BookmarkFolderChanged(
                         opt.unwrap_or(0),
@@ -1695,9 +1705,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 on_cancel: context.message(FloatingToolbarPopoverMsg::Action(
                     FloatingToolbarAction::Dismiss,
                 )),
-                on_add: context.message(FloatingToolbarPopoverMsg::Action(
-                    FloatingToolbarAction::BookmarkConfirm,
-                )),
+                on_add: context.message(FloatingToolbarPopoverMsg::BookmarkConfirmLocal),
             }),
             FloatingToolbarContent::StartPageEdit {
                 show_favorites,
@@ -1818,7 +1826,8 @@ impl Component for FloatingToolbarPopoverWindow {
         } else {
             0.0
         };
-        let glide = (10.0 * (1.0 - anim_p)).max(0.0);
+        let glide = (14.0 * (1.0 - anim_p)).max(0.0);
+        let inset_x = (6.0 * (1.0 - anim_p)).max(0.0);
         let (pad_top, pad_bottom) = if is_bottom_caret {
             (0.0, glide)
         } else {
@@ -1829,15 +1838,30 @@ impl Component for FloatingToolbarPopoverWindow {
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .vertical_alignment(VerticalAlignment::Stretch)
             .opacity(content_opacity)
-            .margin(Thickness::new(0.0, pad_top, 0.0, pad_bottom))
+            .margin(Thickness::new(inset_x, pad_top, inset_x, pad_bottom))
             .content(layout)
             .into()
     }
 
     fn update(&mut self, message: Self::Message, context: &ComponentContext<Self>) {
         match message {
+            FloatingToolbarPopoverMsg::BookmarkTitleLocal(v) => {
+                self.local_bookmark_title = v;
+            }
+            FloatingToolbarPopoverMsg::BookmarkConfirmLocal => {
+                let live_title = self.local_bookmark_title.clone();
+                self.popup_shown = false;
+                self.anim_started = false;
+                if let Ok(mut g) = self.state.lock() {
+                    g.visible = false;
+                }
+                if let Some(win) = self.popup_hwnd {
+                    host::hide_floating_popup_window(win);
+                }
+                (self.on_action)(FloatingToolbarAction::BookmarkConfirm(live_title));
+            }
             FloatingToolbarPopoverMsg::Action(action) => {
-                let closes_immediately = matches!(
+                let hides_immediately = matches!(
                     action,
                     FloatingToolbarAction::Dismiss
                         | FloatingToolbarAction::OpenSettings(_)
@@ -1852,20 +1876,22 @@ impl Component for FloatingToolbarPopoverWindow {
                         | FloatingToolbarAction::FindOnPage
                         | FloatingToolbarAction::AutofillCredential { .. }
                         | FloatingToolbarAction::AutofillPaymentCard { .. }
-                        | FloatingToolbarAction::BookmarkConfirm
+                        | FloatingToolbarAction::BookmarkConfirm(_)
                 );
                 if matches!(action, FloatingToolbarAction::VaultUnlockHello) {
                     self.opened_at = Instant::now();
                 }
-                (self.on_action)(action);
-                if closes_immediately && !self.closed {
-                    self.closed = true;
+                if hides_immediately {
+                    self.popup_shown = false;
+                    self.anim_started = false;
+                    if let Ok(mut g) = self.state.lock() {
+                        g.visible = false;
+                    }
                     if let Some(win) = self.popup_hwnd {
-                        host::set_floating_popup_alpha(win, 0);
                         host::hide_floating_popup_window(win);
                     }
-                    let _ = context.window().request_close();
                 }
+                (self.on_action)(action);
             }
             FloatingToolbarPopoverMsg::Poll => {
                 if self.closed {
@@ -1876,10 +1902,7 @@ impl Component for FloatingToolbarPopoverWindow {
                     .lock()
                     .map(|g| g.clone())
                     .unwrap_or_else(|_| self.snapshot.clone());
-                if latest.version != self.snapshot.version && latest.expected_seq != 0 {
-                    self.seq = latest.expected_seq;
-                }
-                if latest.should_close || self.popover_seq.load(Ordering::SeqCst) != self.seq {
+                if latest.should_close {
                     self.closed = true;
                     if let Some(win) = self.popup_hwnd {
                         host::hide_floating_popup_window(win);
@@ -1888,12 +1911,23 @@ impl Component for FloatingToolbarPopoverWindow {
                     return;
                 }
 
+                let version_changed = latest.version != self.snapshot.version;
                 let anchor_changed = latest.anchor != self.snapshot.anchor;
                 let content_changed = std::mem::discriminant(&latest.content)
                     != std::mem::discriminant(&self.snapshot.content);
+                let no_activate_changed = latest.no_activate != self.snapshot.no_activate;
                 let theme_changed = latest.is_light != self.snapshot.is_light;
-                if latest.version != self.snapshot.version {
-                    if anchor_changed || content_changed {
+                let became_visible = latest.visible && !self.snapshot.visible;
+                if version_changed {
+                    if latest.expected_seq != 0 {
+                        self.seq = latest.expected_seq;
+                    }
+                    if became_visible || content_changed {
+                        if let FloatingToolbarContent::AddBookmark { ref title_draft, .. } =
+                            latest.content
+                        {
+                            self.local_bookmark_title = title_draft.clone();
+                        }
                         self.opened_at = Instant::now();
                     }
                     self.snapshot = latest;
@@ -1903,7 +1937,7 @@ impl Component for FloatingToolbarPopoverWindow {
                     self.snapshot.content,
                     FloatingToolbarContent::StartPageEdit { .. }
                 );
-                let slide_offset_px = if is_bottom_caret { 8 } else { -8 };
+                let slide_offset_px = if is_bottom_caret { 10 } else { -10 };
                 let hello_busy = matches!(
                     self.snapshot.content,
                     FloatingToolbarContent::VaultQuick {
@@ -1936,7 +1970,20 @@ impl Component for FloatingToolbarPopoverWindow {
                     if theme_changed {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
                     }
-                    if anchor_changed || content_changed {
+                    let seq_mismatch = self.popover_seq.load(Ordering::SeqCst) != self.seq;
+                    if !self.snapshot.visible || seq_mismatch {
+                        if self.popup_shown {
+                            host::hide_floating_popup_window(win);
+                            self.popup_shown = false;
+                            self.anim_started = false;
+                            self.enter_anim = 0.0;
+                            self.opacity_anim = 0.0;
+                        }
+                        schedule_toolbar_popover_poll(context, 28);
+                        return;
+                    }
+
+                    if became_visible || anchor_changed || content_changed || no_activate_changed {
                         let a = self.snapshot.anchor;
                         host::hide_floating_popup_window(win);
                         host::reposition_floating_popup_window(
@@ -1947,6 +1994,10 @@ impl Component for FloatingToolbarPopoverWindow {
                             a.height,
                             self.snapshot.no_activate,
                         );
+                        host::log_perf_event(&format!(
+                            "t_measured seq={} {}x{}",
+                            self.seq, a.width, a.height
+                        ));
                         self.popup_shown = false;
                         self.paint_wait_ticks = 0;
                         self.enter_anim = 0.0;
@@ -1956,10 +2007,11 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
                         let required_ticks = if self.is_fresh_spawn { 2 } else { 1 };
                         if self.paint_wait_ticks >= required_ticks {
-                            if self.popover_seq.load(Ordering::SeqCst) != self.seq {
-                                self.closed = true;
+                            if self.popover_seq.load(Ordering::SeqCst) != self.seq
+                                || !self.snapshot.visible
+                            {
                                 host::hide_floating_popup_window(win);
-                                let _ = context.window().request_close();
+                                schedule_toolbar_popover_poll(context, 28);
                                 return;
                             }
                             let a = self.snapshot.anchor;
@@ -1968,6 +2020,13 @@ impl Component for FloatingToolbarPopoverWindow {
                             self.anim_started = false;
                             host::move_floating_popup_pos(win, a.x, a.y + slide_offset_px);
                             host::show_floating_popup_window(win, self.snapshot.no_activate);
+                            if !self.snapshot.no_activate {
+                                host::focus_popup_xaml_island(win);
+                            }
+                            host::log_perf_event(&format!(
+                                "t_shown seq={} no_activate={}",
+                                self.seq, self.snapshot.no_activate
+                            ));
                             self.popup_shown = true;
                             self.is_fresh_spawn = false;
                             self.opened_at = Instant::now();
@@ -1990,33 +2049,35 @@ impl Component for FloatingToolbarPopoverWindow {
                                     && host::is_escape_key_down()
                             }
                         } else {
-                            self.opened_at.elapsed() >= Duration::from_millis(220)
+                            self.opened_at.elapsed() >= Duration::from_millis(240)
                                 && (!host::is_window_foreground(win) || host::is_escape_key_down())
                         };
                         if should_dismiss {
-                            self.closed = true;
+                            self.popup_shown = false;
+                            self.anim_started = false;
+                            self.snapshot.visible = false;
                             if let Ok(mut g) = self.state.lock() {
-                                g.should_close = true;
+                                g.visible = false;
                             }
                             host::hide_floating_popup_window(win);
                             (self.on_action)(FloatingToolbarAction::FocusLost(self.seq));
-                            let _ = context.window().request_close();
+                            schedule_toolbar_popover_poll(context, 28);
                             return;
                         }
                     }
                 }
 
                 if self.popup_shown
+                    && self.snapshot.visible
                     && self.popover_seq.load(Ordering::SeqCst) == self.seq
                     && (self.enter_anim < 1.0 || self.opacity_anim < 1.0)
                 {
                     if !self.anim_started {
-                        // Start strictly on the 16ms tick AFTER ShowWindow returns so DWM
-                        // presents frame 1 and never swallows the opening spring motion.
                         self.anim_started = true;
                         self.anim_start_instant = Instant::now();
                         self.enter_anim = 0.02;
                         self.opacity_anim = 0.06;
+                        host::log_perf_event(&format!("t_anim_started seq={}", self.seq));
                     } else {
                         let elapsed = self.anim_start_instant.elapsed().as_secs_f64();
                         let a = self.snapshot.anchor;
@@ -2048,7 +2109,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 {
                     16
                 } else {
-                    32
+                    28
                 };
                 schedule_toolbar_popover_poll(context, delay_ms);
             }

@@ -205,6 +205,8 @@ pub struct SettingsWindow {
     status_message: Option<String>,
     native_window: Option<NativeWindow>,
     startup_cfg_ticks: u8,
+    observed_ctrl_version: u64,
+    is_visible: bool,
     hello_busy: bool,
 }
 
@@ -257,6 +259,18 @@ impl Component for SettingsWindow {
             status_message: None,
             native_window: None,
             startup_cfg_ticks: 0,
+            observed_ctrl_version: input
+                .services
+                .settings_control
+                .lock()
+                .map(|c| c.version)
+                .unwrap_or(0),
+            is_visible: input
+                .services
+                .settings_control
+                .lock()
+                .map(|c| c.visible)
+                .unwrap_or(true),
             hello_busy: false,
         }
     }
@@ -444,7 +458,7 @@ impl Component for SettingsWindow {
             .grid_row(1)
             .content(
                 Border::new()
-                    .padding(Thickness::new(28.0, 20.0, 28.0, 64.0))
+                    .padding(Thickness::new(28.0, 20.0, 28.0, 104.0))
                     .content(body_content),
             );
 
@@ -541,9 +555,29 @@ impl Component for SettingsWindow {
 
         match msg {
             SettingsMessage::ConfigureWindowTick => {
-                if self.native_window.is_none() && self.startup_cfg_ticks < 40 {
+                if self.native_window.is_none() && self.startup_cfg_ticks < 60 {
                     self.startup_cfg_ticks = self.startup_cfg_ticks.saturating_add(1);
-                    schedule_settings_cfg_tick(context, 8);
+                    schedule_settings_cfg_tick(context, 12);
+                    return;
+                }
+                if let Some(win) = self.native_window {
+                    if let Ok(ctrl) = self.services.settings_control.lock() {
+                        if ctrl.version != self.observed_ctrl_version {
+                            self.observed_ctrl_version = ctrl.version;
+                            if ctrl.visible {
+                                self.active_pane = ctrl.pane;
+                                self.status_message = None;
+                                self.is_visible = true;
+                                host::show_and_focus_settings_window(win);
+                            } else {
+                                self.is_visible = false;
+                                host::hide_floating_popup_window(win);
+                            }
+                        } else if !self.is_visible && !ctrl.visible {
+                            host::hide_floating_popup_window(win);
+                        }
+                    }
+                    schedule_settings_cfg_tick(context, 40);
                 }
             }
             SettingsMessage::SelectPane(pane) => {
@@ -1398,6 +1432,12 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::CloseWindow => {
                 if !self.hello_busy {
+                    self.is_visible = false;
+                    if let Ok(mut ctrl) = self.services.settings_control.lock() {
+                        ctrl.visible = false;
+                        ctrl.version = ctrl.version.wrapping_add(1);
+                        self.observed_ctrl_version = ctrl.version;
+                    }
                     let target = self
                         .native_window
                         .or_else(|| host::find_window_by_title("Navi Settings"));
@@ -1405,7 +1445,6 @@ impl Component for SettingsWindow {
                         host::disable_window_transitions(win);
                         host::hide_floating_popup_window(win);
                     }
-                    let _ = context.window().request_close();
                 }
             }
         }

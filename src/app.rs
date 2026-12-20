@@ -182,7 +182,7 @@ pub enum Message {
     AddToReadingList,
     BookmarkTitleChanged(String),
     BookmarkFolderChanged(usize),
-    BookmarkConfirm,
+    BookmarkConfirm(String),
     DeleteBookmark(String),
     ToggleStartFavorites(bool),
     ToggleStartSuggestions(bool),
@@ -837,6 +837,9 @@ impl ChronosNaviApp {
             self.popover_window_seq = next_seq;
         }
         self.active_popover = next;
+        if matches!(next, PopoverKind::AddBookmark | PopoverKind::VaultQuick) {
+            self.cef.set_focus(self.tabs.active_tab_id(), false);
+        }
         if next != PopoverKind::None {
             self.popover_opened_at = Instant::now();
         }
@@ -1601,6 +1604,12 @@ impl ChronosNaviApp {
             EngineEvent::OpenStartPageEdit => {
                 self.update(Message::TogglePopover(PopoverKind::StartPageEdit), context);
             }
+            EngineEvent::TrackerBlocked { .. } => {
+                self.sync_start_page_privacy_counts();
+                if self.active_popover == PopoverKind::PrivacyReport {
+                    self.sync_floating_toolbar_popover(context);
+                }
+            }
             EngineEvent::OpenTabRequested { url } => {
                 self.open_new_tab(Some(&url), context);
             }
@@ -1786,12 +1795,19 @@ impl ChronosNaviApp {
     }
 
     fn spawn_settings_window(&self, pane: SettingsPane, context: &ComponentContext<Self>) {
+        if let Ok(mut ctrl) = self.services.settings_control.lock() {
+            ctrl.visible = true;
+            ctrl.pane = pane;
+            ctrl.version = ctrl.version.wrapping_add(1);
+        }
         if self
             .services
             .settings_window_open
             .load(std::sync::atomic::Ordering::Relaxed)
-            && window::host::focus_window_by_title("Navi Settings")
         {
+            if let Some(win) = window::host::find_window_by_title("Navi Settings") {
+                window::host::show_and_focus_settings_window(win);
+            }
             return;
         }
         let input = ui::settings::SettingsInput {
@@ -2052,16 +2068,16 @@ impl ChronosNaviApp {
 
     fn compute_suggestions_anchor(&self, items: &[FloatingSuggestionItem]) -> FloatingAnchor {
         let cfg = self.services.snapshot_config();
-        let mut content_h = 14.0_f64;
+        let mut content_h = 16.0_f64;
         let mut last_section = "";
         for (idx, item) in items.iter().enumerate() {
             if item.section != last_section {
                 last_section = item.section;
-                content_h += if idx == 0 { 18.0 } else { 22.0 };
+                content_h += if idx == 0 { 20.0 } else { 24.0 };
             }
             content_h += if item.subtitle.is_empty() { 34.0 } else { 44.0 };
         }
-        let height_dips = content_h.clamp(56.0, 380.0);
+        let height_dips = content_h.clamp(56.0, 420.0);
         let Some(parent) = self.native_window else {
             return FloatingAnchor {
                 owner_hwnd: None,
@@ -2202,9 +2218,22 @@ impl ChronosNaviApp {
     }
 
     fn close_floating_toolbar_popover(&mut self) {
+        if let Some(state) = self.toolbar_popover_state.as_ref()
+            && let Ok(mut guard) = state.lock()
+        {
+            guard.visible = false;
+            guard.version = guard.version.wrapping_add(1);
+        }
+        if let Some(win) = window::host::find_window_by_title(&self.toolbar_popover_title()) {
+            window::host::hide_floating_popup_window(win);
+        }
+    }
+
+    fn destroy_floating_toolbar_popover(&mut self) {
         if let Some(state) = self.toolbar_popover_state.take()
             && let Ok(mut guard) = state.lock()
         {
+            guard.visible = false;
             guard.should_close = true;
             guard.version = guard.version.wrapping_add(1);
         }
@@ -2518,7 +2547,7 @@ impl ChronosNaviApp {
 
     fn sync_floating_toolbar_popover(&mut self, context: &ComponentContext<Self>) {
         let Some(content) = self.build_floating_toolbar_content(self.active_popover) else {
-            self.close_floating_toolbar_popover();
+            self.destroy_floating_toolbar_popover();
             return;
         };
         let cfg = self.services.snapshot_config();
@@ -2534,15 +2563,20 @@ impl ChronosNaviApp {
             .unwrap_or(52);
 
         let expected_seq = self.popover_seq.load(Ordering::SeqCst);
-        let reuse_existing = self.toolbar_popover_state.as_ref().is_some_and(|st| {
-            st.lock()
-                .is_ok_and(|g| !g.should_close && g.no_activate == no_activate)
-        });
+        window::host::log_perf_event(&format!(
+            "t_xaml_built seq={expected_seq} kind={:?} no_activate={no_activate}",
+            self.active_popover
+        ));
+        let reuse_existing = self
+            .toolbar_popover_state
+            .as_ref()
+            .is_some_and(|st| st.lock().is_ok_and(|g| !g.should_close));
         if reuse_existing
             && let Some(state) = self.toolbar_popover_state.as_ref()
             && let Ok(mut guard) = state.lock()
         {
             guard.expected_seq = expected_seq;
+            guard.visible = true;
             guard.is_light = is_light;
             guard.owner_window = self.native_window;
             guard.top_bar_px = top_bar_px;
@@ -2554,12 +2588,13 @@ impl ChronosNaviApp {
             return;
         }
         if self.toolbar_popover_state.is_some() {
-            self.close_floating_toolbar_popover();
+            self.destroy_floating_toolbar_popover();
         }
 
         let shared = Arc::new(Mutex::new(FloatingToolbarPopoverState {
             version: 1,
             expected_seq,
+            visible: true,
             should_close: false,
             is_light,
             owner_window: self.native_window,
@@ -2629,6 +2664,7 @@ impl Component for ChronosNaviApp {
             Arc::clone(&events_rx),
             input.services.clone(),
             cfg.version,
+            input.services.ledger.total_blocked(),
         );
 
         let initial_history: Vec<(String, String)> = if input.is_private {
@@ -3441,18 +3477,20 @@ impl Component for ChronosNaviApp {
             Message::BookmarkFolderChanged(idx) => {
                 self.bookmark_folder_index = idx.min(2);
             }
-            Message::BookmarkConfirm => {
+            Message::BookmarkConfirm(live_title) => {
                 let (fallback_title, url) = self
                     .tabs
                     .active_tab()
                     .map(|t| (t.display_title().to_owned(), t.url.clone()))
                     .unwrap_or_default();
                 if !url.is_empty() && url != START_PAGE_TOKEN {
-                    let title = if self.bookmark_title_draft.trim().is_empty() {
+                    let trimmed = live_title.trim();
+                    let title = if trimmed.is_empty() {
                         fallback_title
                     } else {
-                        self.bookmark_title_draft.trim().to_owned()
+                        trimmed.to_owned()
                     };
+                    self.bookmark_title_draft = title.clone();
                     let folder = BookmarkFolder::from_index(self.bookmark_folder_index);
                     self.services.add_bookmark(title, url.clone(), folder);
                     self.request_favicon(&url, context);
@@ -3622,7 +3660,10 @@ impl Component for ChronosNaviApp {
                 } else {
                     kind
                 };
-                if next != PopoverKind::None
+                window::host::log_perf_event(&format!("t_click kind={kind:?} next={next:?}"));
+                if matches!(next, PopoverKind::AddBookmark | PopoverKind::VaultQuick) {
+                    self.cef.set_focus(self.tabs.active_tab_id(), false);
+                } else if next != PopoverKind::None
                     && let Some(win) = self.native_window
                 {
                     window::host::set_foreground_window(win);
@@ -4113,7 +4154,9 @@ impl Component for ChronosNaviApp {
                             FloatingToolbarAction::BookmarkFolderChanged(idx) => {
                                 Message::BookmarkFolderChanged(idx)
                             }
-                            FloatingToolbarAction::BookmarkConfirm => Message::BookmarkConfirm,
+                            FloatingToolbarAction::BookmarkConfirm(t) => {
+                                Message::BookmarkConfirm(t)
+                            }
                             FloatingToolbarAction::VaultMasterPasswordDraft(p) => {
                                 Message::VaultMasterPasswordDraft(p)
                             }
@@ -4371,6 +4414,7 @@ impl Component for ChronosNaviApp {
                     Arc::clone(&self.events_rx),
                     self.services.clone(),
                     ver,
+                    self.last_synced_blocked,
                 );
             }
             Message::ExternalSync => {
@@ -4457,6 +4501,7 @@ impl Component for ChronosNaviApp {
                     Arc::clone(&self.events_rx),
                     self.services.clone(),
                     ver,
+                    self.last_synced_blocked,
                 );
             }
         }
@@ -4657,6 +4702,7 @@ fn spawn_listener(
     rx: Arc<Mutex<Receiver<EngineEvent>>>,
     services: AppServices,
     observed_version: u64,
+    observed_blocked: u64,
 ) {
     let _task = context.spawn_background(move |token| {
         let mut batch = Vec::new();
@@ -4677,6 +4723,7 @@ fn spawn_listener(
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if services.snapshot_config().version != observed_version
+                        || services.ledger.total_blocked() != observed_blocked
                         || services.pending_command.lock().is_ok_and(|g| g.is_some())
                     {
                         return Message::ExternalSync;
@@ -4933,9 +4980,12 @@ fn start_page_data_url_with_config(
     let show_reading_list = cfg.show_reading_list_on_start;
     let show_recently_closed = cfg.show_recently_closed_on_start;
     let is_light = cfg.theme.is_light();
-    let has_light_wallpaper = !is_private
+    let has_custom_wallpaper = !is_private
         && cfg.show_start_page_background
-        && is_light_start_page_background(&cfg.start_page_background);
+        && !cfg.start_page_background.trim().is_empty();
+    let has_light_wallpaper =
+        has_custom_wallpaper && is_light_start_page_background(&cfg.start_page_background);
+    let has_dark_wallpaper = has_custom_wallpaper && !has_light_wallpaper;
     let bookmarks = &cfg.bookmarks;
     let fav_palette = [
         "linear-gradient(145deg,#ff2d20,#cc0000)",
@@ -4945,7 +4995,9 @@ fn start_page_data_url_with_config(
         "linear-gradient(145deg,#007aff,#0051d5)",
         "linear-gradient(145deg,#34c759,#1f9d45)",
     ];
-    let tile_bg = if (is_light && !is_private) || has_light_wallpaper {
+    let tile_bg = if has_dark_wallpaper {
+        "rgba(36,36,44,0.78)"
+    } else if (is_light && !is_private) || has_light_wallpaper {
         "rgba(255,255,255,0.84)"
     } else {
         "rgba(58,58,64,0.88)"
@@ -4998,7 +5050,11 @@ fn start_page_data_url_with_config(
     } else {
         "Chronos Navi Start Page"
     };
-    let light = (is_light && !is_private) || has_light_wallpaper;
+    let light = if has_custom_wallpaper {
+        has_light_wallpaper
+    } else {
+        is_light && !is_private
+    };
     let scheme = if light { "light" } else { "dark" };
     let (
         page_bg,

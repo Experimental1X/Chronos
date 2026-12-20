@@ -93,6 +93,25 @@ const EMBEDDED_RULES: &str = r#"
 ||mathtag.com^
 ||rlcdn.com^
 ||pippio.com^
+||cloudflareinsights.com^
+||adtrafficquality.google^
+||fundingchoicesmessages.google.com^
+||onesignal.com^
+||histats.com^
+||mc.yandex.com^
+||analytics.x.com^
+||ads-api.x.com^
+||x.com/i/api/1.1/jot/
+||api.x.com/1.1/jot/
+||ichnaea.netflix.com^
+||ichnaea-web.netflix.com^
+||logs.netflix.com^
+||customerevents.netflix.com^
+||play.google.com/log
+||jnn-pa.googleapis.com^
+||youtube.com/api/stats/
+||youtube.com/ptracking
+||youtube.com/youtubei/v1/log_event
 "#;
 
 /// Tracker category shown in the Privacy Report popover.
@@ -488,9 +507,8 @@ impl PrivacyLedger {
     /// Records a blocked tracker hit.
     pub fn record_block(&self, page_url: &str, tracker_domain: &str, category: BlockCategory) {
         self.total_blocked.fetch_add(1, Ordering::Relaxed);
-        let site = extract_host(&page_url.to_ascii_lowercase())
-            .unwrap_or("unknown")
-            .to_string();
+        let raw_site = extract_host(&page_url.to_ascii_lowercase()).unwrap_or("unknown");
+        let site = raw_site.strip_prefix("www.").unwrap_or(raw_site).to_string();
         if let Ok(mut guard) = self.per_site.lock() {
             let list = guard.entry(site).or_default();
             if list.len() < 256 {
@@ -515,7 +533,8 @@ impl PrivacyLedger {
     /// Builds a summary Privacy Report for `page_url`.
     pub fn report_for_url(&self, page_url: &str) -> SitePrivacyReport {
         let page_lower = page_url.to_ascii_lowercase();
-        let site = extract_host(&page_lower).unwrap_or("unknown");
+        let raw_site = extract_host(&page_lower).unwrap_or("unknown");
+        let site = raw_site.strip_prefix("www.").unwrap_or(raw_site);
         let total = self.total_blocked();
         let Ok(guard) = self.per_site.lock() else {
             return SitePrivacyReport {

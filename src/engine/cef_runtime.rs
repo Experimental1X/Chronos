@@ -58,6 +58,9 @@ pub enum EngineEvent {
         url: String,
     },
     OpenStartPageEdit,
+    TrackerBlocked {
+        tab_id: TabId,
+    },
     /// A link or popup requested a new tab inside the same window.
     OpenTabRequested {
         url: String,
@@ -799,7 +802,14 @@ mod imp {
                 .filter(|w| w.is_valid())
                 .collect();
 
-            for (id, browser_opt, bounds, visible) in tabs_snapshot {
+            let mut ordered_tabs = tabs_snapshot;
+            ordered_tabs.sort_by_key(|(_, _, _, vis)| !*vis);
+            let waiting_for_new_tab = !overlay_open && !specs.is_empty() && active_cefs.is_empty();
+
+            for (id, browser_opt, bounds, visible) in ordered_tabs {
+                if !visible && waiting_for_new_tab {
+                    continue;
+                }
                 let Some(browser) = browser_opt else {
                     continue;
                 };
@@ -1532,11 +1542,12 @@ mod imp {
 
                 if self.shared.ledger.is_blocker_enabled() {
                     let first_party = {
-                        let fp = CefString::from(&req.first_party_for_cookies()).to_string();
-                        if fp.is_empty() {
-                            self.shared.tab_url(self.tab_id)
+                        let tab_u = self.shared.tab_url(self.tab_id);
+                        if tab_u.starts_with("http://") || tab_u.starts_with("https://") {
+                            tab_u
                         } else {
-                            fp
+                            let fp = CefString::from(&req.first_party_for_cookies()).to_string();
+                            if fp.is_empty() { tab_u } else { fp }
                         }
                     };
                     if let BlockDecision::Block {
@@ -1546,6 +1557,12 @@ mod imp {
                         self.shared
                             .ledger
                             .record_block(&first_party, &domain, category);
+                        self.shared.emit(
+                            self.window_id,
+                            EngineEvent::TrackerBlocked {
+                                tab_id: self.tab_id,
+                            },
+                        );
                         return ReturnValue::CANCEL;
                     }
                 }

@@ -1673,7 +1673,7 @@ pub fn capture_window_thumbnail_bmp(
             bi_clr_used: 0,
             bi_clr_important: 0,
         };
-        let got_bits = if stretched {
+        let mut got_bits = if stretched {
             GetDIBits(
                 dst_dc,
                 dst_bmp,
@@ -1686,6 +1686,43 @@ pub fn capture_window_thumbnail_bmp(
         } else {
             false
         };
+
+        // GPU-accelerated surfaces (e.g., YouTube video layers) can yield a solid black
+        // frame from PrintWindow; fall back to screen-DC StretchBlt of the live DWM output.
+        let looks_blank = !got_bits
+            || pixels
+                .chunks_exact(4)
+                .step_by(37)
+                .all(|px| px[0] < 12 && px[1] < 12 && px[2] < 12);
+        if looks_blank {
+            let mut origin = WinPoint { x: 0, y: 0 };
+            if ClientToScreen(hwnd, &mut origin) != 0 {
+                let screen_ok = StretchBlt(
+                    dst_dc,
+                    0,
+                    0,
+                    thumb_w as i32,
+                    thumb_h as i32,
+                    screen_dc,
+                    origin.x + crop_x,
+                    origin.y + crop_y,
+                    crop_w,
+                    crop_h,
+                    SRCCOPY,
+                ) != 0;
+                if screen_ok {
+                    got_bits = GetDIBits(
+                        dst_dc,
+                        dst_bmp,
+                        0,
+                        thumb_h,
+                        pixels.as_mut_ptr().cast(),
+                        &mut bih,
+                        DIB_RGB_COLORS,
+                    ) != 0;
+                }
+            }
+        }
 
         SelectObject(dst_dc, old_dst);
         DeleteObject(dst_bmp);
@@ -2460,6 +2497,7 @@ pub fn reposition_floating_popup_window(
             return;
         }
         hide_floating_popup_window(popup);
+        set_floating_popup_no_activate(popup, no_activate);
         let final_w = width.max(120);
         let final_h = height.max(60);
         let window_id = WinUiWindowId {
@@ -3100,6 +3138,18 @@ fn install_noactivate_subclass(hwnd: *mut core::ffi::c_void) {
 }
 
 #[cfg(target_os = "windows")]
+fn remove_noactivate_subclass(hwnd: *mut core::ffi::c_void) {
+    let key = hwnd as isize;
+    let prev = NOACTIVATE_SUBCLASSES.with(|cell| cell.borrow_mut().remove(&key));
+    if let Some(prev_proc) = prev {
+        // SAFETY: restoring original popup WNDPROC when switching to an input popover.
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev_proc);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
 unsafe extern "system" fn noactivate_popup_wndproc(
     hwnd: *mut core::ffi::c_void,
     msg: u32,
@@ -3154,6 +3204,151 @@ pub fn set_foreground_window(window: NativeWindow) {
         // SAFETY: valid top-level browser HWND owned by this process.
         unsafe {
             let _ = SetForegroundWindow(window.as_raw());
+        }
+    }
+}
+
+/// Appends a millisecond-timestamped latency trace line to
+/// `%LOCALAPPDATA%\Chronos Navi\UserData\perf_debug.log`.
+pub fn log_perf_event(event: &str) {
+    static PERF_EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let elapsed_ms = PERF_EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis();
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("Chronos Navi").join("UserData");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("perf_debug.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "[{elapsed_ms:>8}ms] {event}");
+    }
+}
+
+/// Dynamically adds or strips `WS_EX_NOACTIVATE` and the non-activating
+/// subclass on a reusable floating popup HWND so input popovers (`Add Bookmark`,
+/// `Passwords Vault`) receive full Win32 keyboard activation while menu popovers
+/// never steal focus.
+pub fn set_floating_popup_no_activate(popup: NativeWindow, no_activate: bool) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (popup, no_activate);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !popup.is_valid() {
+            return;
+        }
+        const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+        const SWP_FRAMECHANGED: u32 = 0x0020;
+        let hwnd = popup.as_raw();
+        // SAFETY: valid top-level WinUI 3 HWND owned by this process.
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let next_ex = if no_activate {
+                ex | WS_EX_NOACTIVATE
+            } else {
+                ex & !WS_EX_NOACTIVATE
+            };
+            if next_ex != ex {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+                SetWindowPos(
+                    hwnd,
+                    core::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            if no_activate {
+                install_noactivate_subclass(hwnd);
+            } else {
+                remove_noactivate_subclass(hwnd);
+            }
+        }
+    }
+}
+
+/// Activates an input popover (`Add Bookmark`, `Passwords Vault`) and routes
+/// Win32 keyboard focus directly into its WinUI 3 XAML island child HWND.
+pub fn focus_popup_xaml_island(popup: NativeWindow) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = popup;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !popup.is_valid() {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn FindWindowExW(
+                parent: *mut core::ffi::c_void,
+                child_after: *mut core::ffi::c_void,
+                class_name: *const u16,
+                window_name: *const u16,
+            ) -> *mut core::ffi::c_void;
+            fn SetFocus(hwnd: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+        }
+        let hwnd = popup.as_raw();
+        let bridge_class: Vec<u16> = "Microsoft.UI.Content.DesktopChildSiteBridge"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: valid top-level popup HWND owned by this process.
+        unsafe {
+            ShowWindow(hwnd, 5); // SW_SHOW
+            let _ = SetForegroundWindow(hwnd);
+            let child = FindWindowExW(
+                hwnd,
+                core::ptr::null_mut(),
+                bridge_class.as_ptr(),
+                core::ptr::null(),
+            );
+            if !child.is_null() {
+                let _ = SetFocus(child);
+            } else {
+                let _ = SetFocus(hwnd);
+            }
+        }
+    }
+}
+
+/// Reveals and focuses the persistent `Navi Settings` window with DWM
+/// transitions disabled so there is zero diagonal wedge glitch.
+pub fn show_and_focus_settings_window(window: NativeWindow) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        disable_window_transitions(window);
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+        }
+        let hwnd = window.as_raw();
+        // SAFETY: valid top-level Settings HWND owned by this process.
+        unsafe {
+            ShowWindow(hwnd, 5); // SW_SHOW
+            let _ = SetForegroundWindow(hwnd);
         }
     }
 }

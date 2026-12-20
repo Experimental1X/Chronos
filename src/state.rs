@@ -1131,6 +1131,23 @@ pub enum CrossWindowCommand {
 /// Bundle of shared, thread-safe services passed into browser windows and the
 /// standalone Navi Settings window.
 #[derive(Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsWindowControl {
+    pub visible: bool,
+    pub pane: SettingsPane,
+    pub version: u64,
+}
+
+impl Default for SettingsWindowControl {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            pane: SettingsPane::General,
+            version: 0,
+        }
+    }
+}
+
 pub struct AppServices {
     pub config: Arc<Mutex<BrowserConfigData>>,
     pub history: Arc<Mutex<Vec<HistoryEntry>>>,
@@ -1140,6 +1157,7 @@ pub struct AppServices {
     pub pending_command: Arc<Mutex<Option<CrossWindowCommand>>>,
     pub user_data_dir: PathBuf,
     pub settings_window_open: Arc<std::sync::atomic::AtomicBool>,
+    pub settings_control: Arc<Mutex<SettingsWindowControl>>,
 }
 
 impl std::fmt::Debug for AppServices {
@@ -1169,6 +1187,7 @@ impl AppServices {
             pending_command: Arc::new(Mutex::new(None)),
             user_data_dir,
             settings_window_open: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            settings_control: Arc::new(Mutex::new(SettingsWindowControl::default())),
         }
     }
 
