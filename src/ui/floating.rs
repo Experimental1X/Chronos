@@ -2058,9 +2058,11 @@ impl Component for FloatingToolbarPopoverWindow {
                                 self.enter_anim = 0.0;
                                 self.opacity_anim = 0.0;
                             } else {
-                                let started = *self.dismissing_since.get_or_insert_with(Instant::now);
+                                let started =
+                                    *self.dismissing_since.get_or_insert_with(Instant::now);
                                 let elapsed = started.elapsed().as_secs_f64();
-                                let close_p = crate::ui::motion::spring_popover_close(elapsed, false);
+                                let close_p =
+                                    crate::ui::motion::spring_popover_close(elapsed, false);
                                 let a = self.snapshot.anchor;
                                 let close_dy = if is_bottom_caret { 8.0 } else { -8.0 };
                                 let cur_y = a.y + (close_dy * close_p).round() as i32;

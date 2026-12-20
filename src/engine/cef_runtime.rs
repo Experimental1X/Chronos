@@ -736,7 +736,12 @@ mod imp {
                 .state
                 .lock()
                 .ok()
-                .map(|g| g.browsers.values().filter_map(|m| m.browser.clone()).collect())
+                .map(|g| {
+                    g.browsers
+                        .values()
+                        .filter_map(|m| m.browser.clone())
+                        .collect()
+                })
                 .unwrap_or_default();
             for browser in browsers {
                 if let Some(host) = browser.host() {

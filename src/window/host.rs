@@ -3555,8 +3555,7 @@ pub fn bring_window_to_top_no_activate(window: NativeWindow) {
     let _ = window;
 }
 
-static IS_SHUTTING_DOWN: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static IS_SHUTTING_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Returns `true` once main-window shutdown has started.
 pub fn is_shutting_down() -> bool {
