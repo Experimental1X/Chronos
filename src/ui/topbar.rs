@@ -113,6 +113,7 @@ pub struct TopBarModel {
     pub downloads_progress: f64,
     pub downloads_bounce: f64,
     pub is_light: bool,
+    pub is_start_page: bool,
     pub chrome_tint_rgb: Option<(u8, u8, u8)>,
     pub nav_press_pulse: (u8, f64),
     pub load_progress: f64,
@@ -228,16 +229,15 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     } else {
         model
             .chrome_tint_rgb
-            .map(|rgb| blend_chrome_tint_rgb(rgb, base_light))
+            .map(|rgb| blend_chrome_tint_rgb(rgb, base_light, model.is_start_page))
     };
     let light = if let Some((r, g, b)) = tinted_rgb {
-        let luma = 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b);
-        luma > 158.0
+        relative_luma(r, g, b) > 0.60
     } else {
         base_light
     };
     let glyph_fg = if light {
-        Color::rgb(0x3A, 0x3A, 0x3C)
+        Color::rgb(0x1D, 0x1D, 0x1F)
     } else {
         Color::rgb(0xE5, 0xE5, 0xEA)
     };
@@ -372,6 +372,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
 
     let address_pill = build_address_pill(
         model,
+        light,
         &callbacks.address_ref,
         callbacks.on_add_bookmark,
         callbacks.on_page_menu,
@@ -575,7 +576,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
     keyed_right.push((Key::from("rt-div"), divider));
     keyed_right.push((
         Key::from("rt-min"),
-        caption_path_button(GLYPH_MINIMIZE, false, callbacks.on_minimize),
+        caption_path_button(GLYPH_MINIMIZE, glyph_fg, false, callbacks.on_minimize),
     ));
     keyed_right.push((
         Key::from("rt-max"),
@@ -585,13 +586,14 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             } else {
                 GLYPH_MAXIMIZE
             },
+            glyph_fg,
             false,
             callbacks.on_maximize_restore,
         ),
     ));
     keyed_right.push((
         Key::from("rt-close"),
-        caption_path_button(GLYPH_CLOSE, true, callbacks.on_close),
+        caption_path_button(GLYPH_CLOSE, glyph_fg, true, callbacks.on_close),
     ));
     let right_controls = StackPanel::new()
         .orientation(Orientation::Horizontal)
@@ -643,6 +645,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
 #[allow(clippy::too_many_arguments)]
 fn build_address_pill(
     model: &TopBarModel,
+    light: bool,
     address_ref: &ElementRef<TextBox>,
     on_add_bookmark: Callback<()>,
     on_page_menu: Callback<()>,
@@ -662,9 +665,8 @@ fn build_address_pill(
         "Search or enter website name"
     };
 
-    let light = model.is_light && !model.is_private;
     let capsule_fg = if light {
-        Color::rgb(0x3A, 0x3A, 0x3C)
+        Color::rgb(0x1D, 0x1D, 0x1F)
     } else {
         Color::rgb(0xE5, 0xE5, 0xEA)
     };
@@ -836,6 +838,7 @@ fn build_address_pill(
             .element_ref(address_ref)
             .text(model.url.clone())
             .placeholder_text(placeholder)
+            .foreground(Brush::from(capsule_fg))
             .background(Brush::from(Color::argb(0, 0, 0, 0)))
             .border_thickness(Thickness::uniform(0.0))
             .vertical_alignment(VerticalAlignment::Center)
@@ -892,7 +895,7 @@ fn build_address_pill(
     let pill_bg = if model.is_private {
         Color::argb(0x8A, 0x3A, 0x29, 0x5A)
     } else if light {
-        Color::argb(0xB8, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x12, 0x00, 0x00, 0x00)
     } else {
         Color::argb(0xA8, 0x2A, 0x2C, 0x32)
     };
@@ -1355,7 +1358,7 @@ fn pulsed_path_button(
         .into()
 }
 
-fn close_caption_overrides() -> ResourceOverrides {
+fn close_caption_overrides(fg: Color) -> ResourceOverrides {
     ResourceOverrides::new()
         .set(
             "ButtonPadding",
@@ -1364,13 +1367,15 @@ fn close_caption_overrides() -> ResourceOverrides {
         .set("ButtonBackground", Color::argb(0, 0, 0, 0))
         .set("ButtonBackgroundPointerOver", Color::rgb(0xE8, 0x11, 0x23))
         .set("ButtonBackgroundPressed", Color::rgb(0xC4, 0x2B, 0x1C))
+        .set("ButtonForeground", fg)
         .set("ButtonForegroundPointerOver", Color::rgb(0xFF, 0xFF, 0xFF))
         .set("ButtonForegroundPressed", Color::rgb(0xFF, 0xFF, 0xFF))
 }
 
-fn caption_path_button(data: &str, is_close: bool, on_click: Callback<()>) -> View {
+fn caption_path_button(data: &str, fg: Color, is_close: bool, on_click: Callback<()>) -> View {
     let inner_btn = if !is_close {
         compact_button(44.0, TOOLBAR_BTN_H + 2.0, true, on_click)
+            .resource_overrides(zero_padding_fg_overrides(fg))
             .margin(Thickness::new(-2.0, -1.0, -2.0, -1.0))
             .content(fluent_icon(data, 10.0))
     } else {
@@ -1381,7 +1386,7 @@ fn caption_path_button(data: &str, is_close: bool, on_click: Callback<()>) -> Vi
             .height(TOOLBAR_BTN_H + 2.0)
             .margin(Thickness::new(-2.0, -1.0, -2.0, -1.0))
             .style(ButtonStyle::Subtle)
-            .resource_overrides(close_caption_overrides())
+            .resource_overrides(close_caption_overrides(fg))
             .horizontal_content_alignment(HorizontalAlignment::Center)
             .vertical_content_alignment(VerticalAlignment::Center)
             .on_click(on_click)
@@ -1543,7 +1548,7 @@ fn downloads_progress_button(
 
 fn floating_glass_circle_frosted(content: View, light: bool, active: bool) -> View {
     let bg = if light {
-        Color::argb(0xB8, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x14, 0x00, 0x00, 0x00)
     } else {
         Color::argb(0xA8, 0x2A, 0x2C, 0x32)
     };
@@ -1584,7 +1589,7 @@ fn floating_glass_circle_frosted(content: View, light: bool, active: bool) -> Vi
 
 fn floating_glass_circle(content: View, light: bool, active: bool) -> View {
     let bg = if light {
-        Color::argb(0xB8, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x14, 0x00, 0x00, 0x00)
     } else {
         Color::argb(0xA8, 0x2A, 0x2C, 0x32)
     };
@@ -1622,7 +1627,7 @@ fn floating_glass_circle(content: View, light: bool, active: bool) -> View {
 
 fn floating_glass_grouped_pill(content: View, light: bool) -> View {
     let bg = if light {
-        Color::argb(0xB8, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x14, 0x00, 0x00, 0x00)
     } else {
         Color::argb(0xA8, 0x2A, 0x2C, 0x32)
     };
@@ -1645,7 +1650,7 @@ fn floating_glass_grouped_pill(content: View, light: bool) -> View {
 
 fn floating_glass_pill(content: View, light: bool, active: bool) -> View {
     let bg = if light {
-        Color::argb(0xB8, 0xFF, 0xFF, 0xFF)
+        Color::argb(0x14, 0x00, 0x00, 0x00)
     } else {
         Color::argb(0xA8, 0x2A, 0x2C, 0x32)
     };
@@ -1716,24 +1721,62 @@ fn glass_surface_alpha(tint: f64, is_light: bool, reduce_transparency: bool) -> 
     (adjusted * 255.0).round().clamp(36.0, 255.0) as u8
 }
 
-fn blend_chrome_tint_rgb(sample: (u8, u8, u8), base_light: bool) -> (u8, u8, u8) {
-    let (base_r, base_g, base_b) = if base_light {
-        (245.0, 245.0, 247.0)
-    } else {
-        (22.0, 24.0, 31.0)
-    };
-    // Clamp extreme pure black/white samples slightly so Liquid Glass always retains depth.
-    let sr = f64::from(sample.0).clamp(18.0, 246.0);
-    let sg = f64::from(sample.1).clamp(18.0, 246.0);
-    let sb = f64::from(sample.2).clamp(18.0, 246.0);
-    let weight = 0.62;
-    let r = (base_r * (1.0 - weight) + sr * weight)
+fn relative_luma(r: u8, g: u8, b: u8) -> f64 {
+    (0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b)) / 255.0
+}
+
+fn blend_chrome_tint_rgb(
+    sample: (u8, u8, u8),
+    base_light: bool,
+    is_start_page: bool,
+) -> (u8, u8, u8) {
+    let luma = relative_luma(sample.0, sample.1, sample.2);
+    if !base_light {
+        // In Dark Appearance, allow light Start Page wallpapers (L > 0.60) to tint
+        // softly with atomic light polarity, but NEVER let bright/white websites
+        // (L > 0.45) wash the dark toolbar or pills white.
+        if is_start_page && luma > 0.60 {
+            let weight = 0.55;
+            let r = (242.0 * (1.0 - weight) + f64::from(sample.0) * weight)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            let g = (242.0 * (1.0 - weight) + f64::from(sample.1) * weight)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            let b = (245.0 * (1.0 - weight) + f64::from(sample.2) * weight)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            return (r, g, b);
+        }
+        let scale = if luma > 0.45 {
+            (0.22 / luma).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let sr = f64::from(sample.0) * scale;
+        let sg = f64::from(sample.1) * scale;
+        let sb = f64::from(sample.2) * scale;
+        let weight = 0.22;
+        let r = (28.0 * (1.0 - weight) + sr * weight)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let g = (28.0 * (1.0 - weight) + sg * weight)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let b = (30.0 * (1.0 - weight) + sb * weight)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        return (r, g, b);
+    }
+
+    let weight = 0.38;
+    let r = (245.0 * (1.0 - weight) + f64::from(sample.0) * weight)
         .round()
         .clamp(0.0, 255.0) as u8;
-    let g = (base_g * (1.0 - weight) + sg * weight)
+    let g = (245.0 * (1.0 - weight) + f64::from(sample.1) * weight)
         .round()
         .clamp(0.0, 255.0) as u8;
-    let b = (base_b * (1.0 - weight) + sb * weight)
+    let b = (247.0 * (1.0 - weight) + f64::from(sample.2) * weight)
         .round()
         .clamp(0.0, 255.0) as u8;
     (r, g, b)

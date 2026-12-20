@@ -167,6 +167,7 @@ pub enum SettingsMessage {
     ToggleTabHighlightsAllItems(bool),
     SetFingerprintingProtection(Option<usize>),
     ToggleReduceMotion(bool),
+    ConfigureWindowTick,
     ShowHelp,
     CloseWindow,
 }
@@ -203,6 +204,7 @@ pub struct SettingsWindow {
     revealed_ids: Vec<i64>,
     status_message: Option<String>,
     native_window: Option<NativeWindow>,
+    startup_cfg_ticks: u8,
     hello_busy: bool,
 }
 
@@ -210,7 +212,8 @@ impl Component for SettingsWindow {
     type Input = SettingsInput;
     type Message = SettingsMessage;
 
-    fn create(input: &Self::Input, _context: &ComponentContext<Self>) -> Self {
+    fn create(input: &Self::Input, context: &ComponentContext<Self>) -> Self {
+        schedule_settings_cfg_tick(context, 0);
         input
             .services
             .settings_window_open
@@ -253,6 +256,7 @@ impl Component for SettingsWindow {
             revealed_ids: Vec::new(),
             status_message: None,
             native_window: None,
+            startup_cfg_ticks: 0,
             hello_busy: false,
         }
     }
@@ -536,6 +540,12 @@ impl Component for SettingsWindow {
         }
 
         match msg {
+            SettingsMessage::ConfigureWindowTick => {
+                if self.native_window.is_none() && self.startup_cfg_ticks < 40 {
+                    self.startup_cfg_ticks = self.startup_cfg_ticks.saturating_add(1);
+                    schedule_settings_cfg_tick(context, 8);
+                }
+            }
             SettingsMessage::SelectPane(pane) => {
                 self.active_pane = pane;
                 self.status_message = None;
@@ -4279,4 +4289,14 @@ fn glass_surface_alpha(
         base_frac
     };
     (adjusted * 255.0).round().clamp(36.0, 255.0) as u8
+}
+
+fn schedule_settings_cfg_tick(context: &ComponentContext<SettingsWindow>, delay_ms: u64) {
+    let sender = context.sender();
+    std::thread::spawn(move || {
+        if delay_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        }
+        let _ = sender.send(SettingsMessage::ConfigureWindowTick);
+    });
 }

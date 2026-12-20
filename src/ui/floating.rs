@@ -1209,7 +1209,9 @@ pub struct FloatingToolbarPopoverWindow {
     is_fresh_spawn: bool,
     paint_wait_ticks: u8,
     enter_anim: f64,
+    opacity_anim: f64,
     anim_started: bool,
+    anim_start_instant: Instant,
     opened_at: Instant,
     closed: bool,
 }
@@ -1232,7 +1234,9 @@ impl Component for FloatingToolbarPopoverWindow {
             is_fresh_spawn: true,
             paint_wait_ticks: 0,
             enter_anim: 0.0,
+            opacity_anim: 0.0,
             anim_started: false,
+            anim_start_instant: Instant::now(),
             opened_at: Instant::now(),
             closed: false,
         }
@@ -1249,7 +1253,7 @@ impl Component for FloatingToolbarPopoverWindow {
             };
             context.window_visuals(
                 WindowVisuals::new()
-                    .backdrop(WindowBackdrop::Acrylic)
+                    .backdrop(WindowBackdrop::None)
                     .client_size(
                         self.snapshot.anchor.width_dips,
                         self.snapshot.anchor.height_dips,
@@ -1691,9 +1695,36 @@ impl Component for FloatingToolbarPopoverWindow {
                 .children((caret, body_slot))
         };
 
+        let anim_p = if self.popup_shown {
+            self.enter_anim.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let card_opacity = if self.popup_shown {
+            self.opacity_anim.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let slide_dips = if is_bottom_caret { 12.0 } else { -12.0 };
+        let dy = slide_dips * (1.0 - anim_p);
+        let inset_x = 6.0 * (1.0 - anim_p);
+        let pad_top = (12.0 + dy).max(0.0);
+        let pad_bottom = (12.0 - dy).max(0.0);
+
         Border::new()
             .background(Brush::from(Color::argb(0x00, 0x00, 0x00, 0x00)))
-            .content(layout)
+            .content(
+                Border::new()
+                    .background(Brush::from(Color::argb(0x00, 0x00, 0x00, 0x00)))
+                    .opacity(card_opacity)
+                    .margin(Thickness::new(
+                        12.0 + inset_x,
+                        pad_top,
+                        12.0 + inset_x,
+                        pad_bottom,
+                    ))
+                    .content(layout),
+            )
             .into()
     }
 
@@ -1786,6 +1817,7 @@ impl Component for FloatingToolbarPopoverWindow {
                     self.popup_shown = false;
                     self.paint_wait_ticks = 0;
                     self.enter_anim = 0.0;
+                    self.opacity_anim = 0.0;
                     self.anim_started = false;
                 } else if let Some(win) = self.popup_hwnd {
                     if theme_changed {
@@ -1805,23 +1837,17 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.popup_shown = false;
                         self.paint_wait_ticks = 0;
                         self.enter_anim = 0.0;
+                        self.opacity_anim = 0.0;
                         self.anim_started = false;
                     } else if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
-                        let required_ticks = if self.is_fresh_spawn { 6 } else { 3 };
+                        let required_ticks = if self.is_fresh_spawn { 5 } else { 3 };
                         if self.paint_wait_ticks >= required_ticks {
                             let a = self.snapshot.anchor;
-                            let slide_px = if matches!(
-                                self.snapshot.content,
-                                FloatingToolbarContent::StartPageEdit { .. }
-                            ) {
-                                10
-                            } else {
-                                -10
-                            };
                             self.enter_anim = 0.0;
+                            self.opacity_anim = 0.0;
                             self.anim_started = false;
-                            host::move_floating_popup_pos(win, a.x, a.y + slide_px);
+                            host::move_floating_popup_pos(win, a.x, a.y);
                             host::show_floating_popup_window(win, self.snapshot.no_activate);
                             self.popup_shown = true;
                             self.is_fresh_spawn = false;
@@ -1862,42 +1888,33 @@ impl Component for FloatingToolbarPopoverWindow {
                     }
                 }
 
-                if self.popup_shown
-                    && self.enter_anim < 1.0
-                    && let Some(win) = self.popup_hwnd
-                {
-                    let a = self.snapshot.anchor;
-                    let slide_px = if matches!(
-                        self.snapshot.content,
-                        FloatingToolbarContent::StartPageEdit { .. }
-                    ) {
-                        10.0
-                    } else {
-                        -10.0
-                    };
+                if self.popup_shown && (self.enter_anim < 1.0 || self.opacity_anim < 1.0) {
                     if !self.anim_started {
+                        // Start strictly on the 16ms tick AFTER ShowWindow returns so DWM
+                        // presents frame 1 and never swallows the opening spring motion.
                         self.anim_started = true;
-                        self.opened_at = Instant::now();
-                        self.enter_anim = 0.05;
+                        self.anim_start_instant = Instant::now();
+                        self.enter_anim = 0.02;
+                        self.opacity_anim = 0.08;
                     } else {
-                        let elapsed = self.opened_at.elapsed().as_secs_f64();
-                        let t = (elapsed / 0.18).clamp(0.0, 1.0);
-                        let eased = crate::platform::composition::apple_spring_progress_params(
-                            elapsed, 0.18, 0.88, 0.045,
-                        );
-                        let offset_y = (slide_px * (1.0 - eased)).round() as i32;
-                        if t >= 1.0 {
+                        let elapsed = self.anim_start_instant.elapsed().as_secs_f64();
+                        let op_t = (elapsed / 0.16).clamp(0.0, 1.0);
+                        self.opacity_anim = cubic_bezier_ease_out(op_t);
+                        if elapsed >= 0.22 {
                             self.enter_anim = 1.0;
-                            host::move_floating_popup_pos(win, a.x, a.y);
+                            self.opacity_anim = 1.0;
                         } else {
-                            self.enter_anim = eased;
-                            host::move_floating_popup_pos(win, a.x, a.y + offset_y);
+                            self.enter_anim =
+                                crate::platform::composition::apple_spring_progress_params(
+                                    elapsed, 0.22, 0.78, 0.06,
+                                );
                         }
                     }
                 }
                 let delay_ms = if !self.popup_shown
                     || self.enter_anim < 1.0
-                    || self.opened_at.elapsed() < Duration::from_millis(160)
+                    || self.opacity_anim < 1.0
+                    || self.opened_at.elapsed() < Duration::from_millis(240)
                 {
                     16
                 } else {

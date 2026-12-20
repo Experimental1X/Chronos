@@ -2298,7 +2298,22 @@ pub fn configure_floating_popup_window(
                 (&border_none as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
-            let _ = apply_liquid_glass_frame(popup, BackdropKind::Acrylic);
+            let hr_corner = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&corner as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            if hr_corner != 0 {
+                log_host_anim_debug(&format!(
+                    "configure_floating_popup_window DWMWA_WINDOW_CORNER_PREFERENCE hr=0x{hr_corner:08x}"
+                ));
+            }
+            if !apply_liquid_glass_frame(popup, BackdropKind::None) {
+                log_host_anim_debug(
+                    "configure_floating_popup_window apply_liquid_glass_frame(None) failed",
+                );
+            }
             set_window_dark_titlebar(popup, dark);
             if no_activate {
                 install_noactivate_subclass(hwnd);
@@ -2513,10 +2528,25 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
             let _ = overlapped.SetBorderAndTitleBar(false, false);
         }
 
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+        }
+        const SW_HIDE: i32 = 0;
+        const SW_SHOW: i32 = 5;
+
         let hwnd = window.as_raw();
         let scale = window_scale_factor(window).max(1.0);
         // SAFETY: valid top-level HWND owned by this process.
         unsafe {
+            let disable_transitions: u32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&disable_transitions as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            ShowWindow(hwnd, SW_HIDE);
             const WS_BORDER: isize = 0x0080_0000;
             const WS_THICKFRAME: isize = 0x0004_0000;
             const WS_CAPTION: isize = 0x00C0_0000;
@@ -2647,6 +2677,25 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
                     let _ = source.SetRegionRects(NonClientRegionKind::Passthrough, &passthrough);
                 }
             }
+            ShowWindow(hwnd, SW_SHOW);
+        }
+    }
+}
+
+fn log_host_anim_debug(msg: &str) {
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let dir = std::path::PathBuf::from(local_app)
+            .join("Chronos Navi")
+            .join("UserData");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("anim_debug.log");
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            use std::io::Write;
+            let _ = writeln!(file, "{msg}");
         }
     }
 }

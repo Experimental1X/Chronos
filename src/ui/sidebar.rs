@@ -364,11 +364,11 @@ pub fn build(model: SidebarModel) -> View {
         Color::argb(0x40, 0xFF, 0xFF, 0xFF)
     };
 
-    // Keep full 240 DIP layout width intact while gliding subtly without clipping left text.
-    let slide_x = if anim >= 0.99 {
+    // Glide across the full 240 DIP sidebar width over the 200ms spring curve.
+    let slide_x = if anim >= 0.995 {
         0.0
     } else {
-        -16.0 * (1.0 - anim)
+        -SIDEBAR_WIDTH_DIPS * (1.0 - anim)
     };
     let surface_opacity = if model.visible || anim > 0.005 {
         anim.clamp(0.0, 1.0)

@@ -503,7 +503,10 @@ impl ChronosNaviApp {
         &self,
         cfg: &crate::state::BrowserConfigData,
     ) -> Option<(u8, u8, u8)> {
-        if !cfg.tint_window_chrome || self.tabs.is_private_window() {
+        if !cfg.tint_window_chrome
+            || self.tabs.is_private_window()
+            || self.active_popover == PopoverKind::TabOverview
+        {
             return None;
         }
         let active_id = self.tabs.active_tab_id();
@@ -538,11 +541,25 @@ impl ChronosNaviApp {
         }
     }
 
+    fn snap_chrome_tint(&mut self) {
+        let cfg = self.services.snapshot_config();
+        let next = self
+            .desired_chrome_tint_rgb(&cfg)
+            .map(|(r, g, b)| (f64::from(r), f64::from(g), f64::from(b)));
+        self.chrome_tint_current = next;
+        self.chrome_tint_from = next;
+        self.chrome_tint_target = next;
+        self.chrome_tint_started = None;
+    }
+
     fn active_chrome_tint_rgb(
         &self,
         cfg: &crate::state::BrowserConfigData,
     ) -> Option<(u8, u8, u8)> {
-        if !cfg.tint_window_chrome || self.tabs.is_private_window() {
+        if !cfg.tint_window_chrome
+            || self.tabs.is_private_window()
+            || self.active_popover == PopoverKind::TabOverview
+        {
             return None;
         }
         self.chrome_tint_current.map(|(r, g, b)| {
@@ -656,15 +673,22 @@ impl ChronosNaviApp {
         {
             let _ = std::fs::remove_file(old);
         }
-        self.sidebar_transition_phase = None;
         self.pending_sidebar_visible = None;
         self.sidebar_visible = visible;
         self.sidebar_anim_start_visible = visible;
-        if visible && self.sidebar_anim < 0.08 {
-            self.sidebar_anim = 0.08;
+        if visible {
+            // Lay out sidebar visible at -SIDEBAR_WIDTH_DIPS on frame 0, then start
+            // the 200ms spring glide on the next AnimTick so layout never swallows it.
+            self.sidebar_anim = 0.0;
+            self.sidebar_anim_from = 0.0;
+            self.sidebar_anim_started = None;
+            self.sidebar_transition_phase =
+                Some(SidebarTransitionPhase::PendingPaint(Instant::now()));
+        } else {
+            self.sidebar_transition_phase = None;
+            self.sidebar_anim_from = self.sidebar_anim;
+            self.sidebar_anim_started = Some(Instant::now());
         }
-        self.sidebar_anim_from = self.sidebar_anim;
-        self.sidebar_anim_started = Some(Instant::now());
         // Resize active CEF HWND immediately on both open and close so closing
         // expands CEF to full width right away with zero 240px dark gutter.
         self.sync_viewports(context);
@@ -752,7 +776,7 @@ impl ChronosNaviApp {
             cleanup_snapshot: false,
             card_index,
         });
-        self.refresh_chrome_tint(context);
+        self.snap_chrome_tint();
         // Immediately show & resize target tab CEF HWND before dismissing Tab Overview.
         self.sync_viewports(context);
         self.ensure_animation_loop(context);
@@ -786,9 +810,8 @@ impl ChronosNaviApp {
         let mut overview_enter_idx = 0usize;
         if next == PopoverKind::TabOverview && self.active_popover != PopoverKind::TabOverview {
             let active_id = self.tabs.active_tab_id();
-            // Always capture a fresh bitmap for the active tab (so dynamic pages like
-            // YouTube replace stale loading skeletons), while keeping other tabs cached.
-            self.capture_tab_thumbnail(active_id);
+            // Keep any existing valid cached thumbnail visible on frame 1 so cards like
+            // GitHub never blank out while missing thumbnails are populated.
             self.capture_missing_tab_thumbnails();
             self.tab_overview_search.clear();
             overview_enter_idx = self.overview_card_index_for(active_id);
@@ -812,9 +835,12 @@ impl ChronosNaviApp {
             self.popover_opened_at = Instant::now();
         }
         if changed && next == PopoverKind::TabOverview {
+            self.snap_chrome_tint();
             self.popover_anim = 0.0;
             self.popover_anim_started = None;
-            self.overview_phase = Some(OverviewTransitionPhase::Entering {
+            // Render the persistent Tab Overview grid for 1 frame before hiding CEF
+            // so opening Tab Overview never flashes a 1-frame dark void.
+            self.overview_phase = Some(OverviewTransitionPhase::EnteringPendingPaint {
                 started: Instant::now(),
                 snapshot_path: None,
                 cleanup_snapshot: false,
@@ -2318,10 +2344,16 @@ impl ChronosNaviApp {
         let caret_right_margin_dips =
             (left_dips + width_dips - target_center_dips - 7.0).clamp(18.0, width_dips - 32.0);
 
+        const ANIM_PAD_DIPS: f64 = 12.0;
+        let host_left_dips = left_dips - ANIM_PAD_DIPS;
+        let host_top_dips = top_dips - ANIM_PAD_DIPS;
+        let host_width_dips = width_dips + ANIM_PAD_DIPS * 2.0;
+        let host_height_dips = height_dips + ANIM_PAD_DIPS * 2.0;
+
         let (sx, sy) = window::host::client_to_screen_point(
             parent,
-            (left_dips * scale).round() as i32,
-            (top_dips * scale).round() as i32,
+            (host_left_dips * scale).round() as i32,
+            (host_top_dips * scale).round() as i32,
         )
         .unwrap_or((160, 80));
 
@@ -2330,10 +2362,10 @@ impl ChronosNaviApp {
                 owner_hwnd: Some(parent),
                 x: sx,
                 y: sy,
-                width: (width_dips * scale).ceil() as i32,
-                height: (height_dips * scale).ceil() as i32,
-                width_dips,
-                height_dips,
+                width: (host_width_dips * scale).ceil() as i32,
+                height: (host_height_dips * scale).ceil() as i32,
+                width_dips: host_width_dips,
+                height_dips: host_height_dips,
                 caret_right_margin_dips,
             },
             needs_scroll,
@@ -2851,6 +2883,7 @@ impl Component for ChronosNaviApp {
             },
             downloads_bounce: self.download_bounce,
             is_light: cfg.theme.is_light(),
+            is_start_page: active_url == START_PAGE_TOKEN,
             chrome_tint_rgb: self.active_chrome_tint_rgb(&cfg),
             nav_press_pulse: self.current_nav_pulse(),
             load_progress: self.load_bar_progress,
@@ -3137,6 +3170,7 @@ impl Component for ChronosNaviApp {
                 }
                 self.nav_press_pulse = Some((13, Instant::now()));
                 self.open_new_tab(url.as_deref(), context);
+                self.snap_chrome_tint();
             }
             Message::DuplicateActiveTab => {
                 let cur = self.tabs.active_tab().map(|t| t.url.clone());
@@ -3156,15 +3190,8 @@ impl Component for ChronosNaviApp {
                 let prev_snap = if prev_active != id {
                     self.capture_visible_tab_thumbnails();
                     if target_is_start {
-                        let prev_visible_hwnds: Vec<NativeWindow> = self
-                            .tabs
-                            .visible_tab_ids()
-                            .into_iter()
-                            .filter_map(|tid| self.tabs.tab_by_id(tid).and_then(|t| t.cef_window))
-                            .collect();
-                        for old_hwnd in prev_visible_hwnds {
-                            window::host::set_child_visible(old_hwnd, false);
-                        }
+                        // Let sync_viewports show the Start Page CEF HWND before hiding the
+                        // previous tab so switching to Start Page never flashes a dark void.
                         None
                     } else {
                         self.capture_transition_snapshot(prev_active)
@@ -3178,7 +3205,7 @@ impl Component for ChronosNaviApp {
                     self.tab_overview_search.clear();
                     self.address_editing = false;
                     self.sync_address_from_active();
-                    self.refresh_chrome_tint(context);
+                    self.snap_chrome_tint();
                     if prev_snap.is_some() {
                         self.start_viewport_transition(
                             ui::popovers::ViewportTransitionKind::TabSwitch,
@@ -3700,7 +3727,7 @@ impl Component for ChronosNaviApp {
                 // PendingPaint (1 frame) -> Animating (200ms) -> PendingCleanup (1 frame).
                 if let Some(SidebarTransitionPhase::PendingPaint(started)) =
                     self.sidebar_transition_phase
-                    && started.elapsed() >= Duration::from_millis(32)
+                    && started.elapsed() >= Duration::from_millis(16)
                 {
                     if let Some(target_vis) = self.pending_sidebar_visible.take() {
                         self.sidebar_visible = target_vis;
