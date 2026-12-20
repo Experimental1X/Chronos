@@ -3436,9 +3436,11 @@ impl SettingsWindow {
                                     .height(26.0)
                                     .style(ButtonStyle::Subtle)
                                     .grid_column(1)
-                                    .on_click(context.message(
-                                        SettingsMessage::RemoveWebsiteDataHost(dom_rm),
-                                    ))
+                                    .on_click(
+                                        context.message(SettingsMessage::RemoveWebsiteDataHost(
+                                            dom_rm,
+                                        )),
+                                    )
                                     .content(TextBlock::new().text("Remove").font_size(11.0)),
                             ))
                             .into(),
@@ -3907,17 +3909,19 @@ impl SettingsWindow {
                                 .min_width(110.0)
                                 .items_source(site_choices.to_vec())
                                 .selected_index(Some(sel_idx))
-                                .on_selection_changed(context.callback(move |opt: Option<usize>| {
-                                    let chosen = opt
-                                        .and_then(|i| site_choices.get(i))
-                                        .copied()
-                                        .unwrap_or("Ask");
-                                    SettingsMessage::SetSiteRule(
-                                        h_for_cb.clone(),
-                                        c_for_cb.clone(),
-                                        chosen.to_owned(),
-                                    )
-                                }))
+                                .on_selection_changed(context.callback(
+                                    move |opt: Option<usize>| {
+                                        let chosen = opt
+                                            .and_then(|i| site_choices.get(i))
+                                            .copied()
+                                            .unwrap_or("Ask");
+                                        SettingsMessage::SetSiteRule(
+                                            h_for_cb.clone(),
+                                            c_for_cb.clone(),
+                                            chosen.to_owned(),
+                                        )
+                                    },
+                                ))
                                 .grid_column(1),
                         ))
                         .into(),
@@ -3955,17 +3959,19 @@ impl SettingsWindow {
                                 .min_width(110.0)
                                 .items_source(site_choices.to_vec())
                                 .selected_index(Some(sel_idx))
-                                .on_selection_changed(context.callback(move |opt: Option<usize>| {
-                                    let chosen = opt
-                                        .and_then(|i| site_choices.get(i))
-                                        .copied()
-                                        .unwrap_or("Ask");
-                                    SettingsMessage::SetSiteRule(
-                                        h_for_cb.clone(),
-                                        c_for_cb.clone(),
-                                        chosen.to_owned(),
-                                    )
-                                }))
+                                .on_selection_changed(context.callback(
+                                    move |opt: Option<usize>| {
+                                        let chosen = opt
+                                            .and_then(|i| site_choices.get(i))
+                                            .copied()
+                                            .unwrap_or("Ask");
+                                        SettingsMessage::SetSiteRule(
+                                            h_for_cb.clone(),
+                                            c_for_cb.clone(),
+                                            chosen.to_owned(),
+                                        )
+                                    },
+                                ))
                                 .grid_column(1),
                         ))
                         .into(),
@@ -4990,8 +4996,7 @@ fn tab_strip_button_overrides() -> ResourceOverrides {
 }
 
 fn generate_strong_password() -> String {
-    const CHARSET: &[u8] =
-        b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-_";
+    const CHARSET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-_";
     let mut raw = [0u8; 20];
     let _ = getrandom::fill(&mut raw);
     raw.iter()

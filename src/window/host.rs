@@ -3379,11 +3379,8 @@ pub fn set_window_class_background(window: NativeWindow, is_light: bool) {
         }
         #[link(name = "user32")]
         unsafe extern "system" {
-            fn SetClassLongPtrW(
-                hwnd: *mut core::ffi::c_void,
-                index: i32,
-                new_long: isize,
-            ) -> isize;
+            fn SetClassLongPtrW(hwnd: *mut core::ffi::c_void, index: i32, new_long: isize)
+            -> isize;
         }
         static LAST_CLASS_BRUSH: Mutex<isize> = Mutex::new(0);
         // SAFETY: valid top-level HWND owned by this process; previous custom
