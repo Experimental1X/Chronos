@@ -1128,9 +1128,7 @@ pub enum CrossWindowCommand {
     ImportTabsSession,
 }
 
-/// Bundle of shared, thread-safe services passed into browser windows and the
-/// standalone Navi Settings window.
-#[derive(Clone)]
+/// Visibility and active pane state shared with the persistent Navi Settings window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingsWindowControl {
     pub visible: bool,
@@ -1148,6 +1146,9 @@ impl Default for SettingsWindowControl {
     }
 }
 
+/// Bundle of shared, thread-safe services passed into browser windows and the
+/// standalone Navi Settings window.
+#[derive(Clone)]
 pub struct AppServices {
     pub config: Arc<Mutex<BrowserConfigData>>,
     pub history: Arc<Mutex<Vec<HistoryEntry>>>,

@@ -508,7 +508,10 @@ impl PrivacyLedger {
     pub fn record_block(&self, page_url: &str, tracker_domain: &str, category: BlockCategory) {
         self.total_blocked.fetch_add(1, Ordering::Relaxed);
         let raw_site = extract_host(&page_url.to_ascii_lowercase()).unwrap_or("unknown");
-        let site = raw_site.strip_prefix("www.").unwrap_or(raw_site).to_string();
+        let site = raw_site
+            .strip_prefix("www.")
+            .unwrap_or(raw_site)
+            .to_string();
         if let Ok(mut guard) = self.per_site.lock() {
             let list = guard.entry(site).or_default();
             if list.len() < 256 {

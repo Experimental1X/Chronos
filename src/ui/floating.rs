@@ -1686,9 +1686,7 @@ impl Component for FloatingToolbarPopoverWindow {
                 )),
             }),
             FloatingToolbarContent::AddBookmark {
-                url,
-                folder_index,
-                ..
+                url, folder_index, ..
             } => popovers::build_add_bookmark(popovers::AddBookmarkPopoverModel {
                 anim_progress: 1.0,
                 is_light,
@@ -1923,8 +1921,9 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.seq = latest.expected_seq;
                     }
                     if became_visible || content_changed {
-                        if let FloatingToolbarContent::AddBookmark { ref title_draft, .. } =
-                            latest.content
+                        if let FloatingToolbarContent::AddBookmark {
+                            ref title_draft, ..
+                        } = latest.content
                         {
                             self.local_bookmark_title = title_draft.clone();
                         }
