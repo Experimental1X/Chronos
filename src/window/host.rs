@@ -23,6 +23,8 @@ const GW_OWNER: u32 = 4;
 const GWLP_WNDPROC: i32 = -4;
 /// `GWL_STYLE`.
 const GWL_STYLE: i32 = -16;
+/// `GWL_EXSTYLE`.
+const GWL_EXSTYLE: i32 = -20;
 /// `WS_CLIPCHILDREN`.
 const WS_CLIPCHILDREN: isize = 0x0200_0000;
 /// `WS_CLIPSIBLINGS`.
@@ -216,6 +218,7 @@ unsafe extern "system" {
     fn SetWindowTextW(window: *mut core::ffi::c_void, text: *const u16) -> i32;
     fn GetClientRect(window: *mut core::ffi::c_void, rect: *mut WinRect) -> i32;
     fn ScreenToClient(window: *mut core::ffi::c_void, point: *mut WinPoint) -> i32;
+    fn ClientToScreen(window: *mut core::ffi::c_void, point: *mut WinPoint) -> i32;
     fn GetDpiForWindow(window: *mut core::ffi::c_void) -> u32;
     fn GetSystemMetrics(index: i32) -> i32;
     fn GetWindowLongPtrW(window: *mut core::ffi::c_void, index: i32) -> isize;
