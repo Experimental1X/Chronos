@@ -1818,7 +1818,10 @@ pub fn discover_rich_extensions(user_data_dir: &Path) -> Vec<DiscoveredExtension
     };
     for ext in found {
         let lower_id = ext.id.trim().to_ascii_lowercase();
-        let norm_id = lower_id.strip_suffix(".crx").unwrap_or(&lower_id).to_owned();
+        let norm_id = lower_id
+            .strip_suffix(".crx")
+            .unwrap_or(&lower_id)
+            .to_owned();
         let replace = match best_by_id.get(&norm_id) {
             None => true,
             Some(existing) => {

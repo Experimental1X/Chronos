@@ -11,21 +11,18 @@ use windows_reactor::{
     GridLength, HorizontalAlignment, Image, Key, LayoutControl, Orientation, PasswordBox,
     PasswordRevealMode, ResourceOverrides, ResourceValue, ScrollBarVisibility, ScrollViewer,
     Slider, StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness,
-    VerticalAlignment,
-    View, ViewContext, WindowBackdrop, WindowVisuals,
+    VerticalAlignment, View, ViewContext, WindowBackdrop, WindowVisuals,
 };
 
 use crate::engine::process;
 use crate::state::{
     AppServices, AutoCloseTabs, AutoPlayPolicy, AutofillContactEntry, BookmarkFolder,
-    BrowserConfigData,
-    CrossWindowCommand, DiscoveredExtension, DohProvider, DownloadListRetention, ExtensionEntry,
-    FingerprintingProtectionMode, HistoryRetention, MinimumFontSize, NewPageBehavior,
-    NotifyInterval, NotifyWatcher, OrganizeTabsMode, PageZoomLevel, PopupPolicy, ProfileRecord,
-    START_PAGE_TOKEN,
-    SearchEngine, SettingsPane, SitePermissionPolicy, SiteRuleEntry, StartupBehavior,
-    TabOpenBehavior,
-    ThemePreference, TranslationLanguage, discover_rich_extensions, uninstall_extension_path,
+    BrowserConfigData, CrossWindowCommand, DiscoveredExtension, DohProvider, DownloadListRetention,
+    ExtensionEntry, FingerprintingProtectionMode, HistoryRetention, MinimumFontSize,
+    NewPageBehavior, NotifyInterval, NotifyWatcher, OrganizeTabsMode, PageZoomLevel, PopupPolicy,
+    ProfileRecord, START_PAGE_TOKEN, SearchEngine, SettingsPane, SitePermissionPolicy,
+    SiteRuleEntry, StartupBehavior, TabOpenBehavior, ThemePreference, TranslationLanguage,
+    discover_rich_extensions, uninstall_extension_path,
 };
 use crate::tabs::{TabBarMode, ToolbarItemId};
 use crate::vault::{VaultStatus, records::Credential};
@@ -1521,11 +1518,8 @@ impl Component for SettingsWindow {
                 let phone = self.contact_phone_draft.trim().to_owned();
                 if !name.is_empty() || !email.is_empty() {
                     self.services.update_config(|c| {
-                        c.saved_contacts.push(AutofillContactEntry {
-                            name,
-                            email,
-                            phone,
-                        });
+                        c.saved_contacts
+                            .push(AutofillContactEntry { name, email, phone });
                     });
                     self.contact_name_draft.clear();
                     self.contact_email_draft.clear();
@@ -1611,9 +1605,8 @@ impl Component for SettingsWindow {
                             });
                         }
                     });
-                    self.status_message = Some(format!(
-                        "Set {category_key} for {host_clean} to {policy}."
-                    ));
+                    self.status_message =
+                        Some(format!("Set {category_key} for {host_clean} to {policy}."));
                 }
             }
             SettingsMessage::OpenDataFolder => {
@@ -1781,11 +1774,7 @@ impl SettingsWindow {
                         .height(32.0)
                         .grid_column(3)
                         .on_click(context.message(SettingsMessage::SetHomeToCurrentPage))
-                        .content(
-                            TextBlock::new()
-                                .text("Set to Current Page")
-                                .font_size(12.0),
-                        ),
+                        .content(TextBlock::new().text("Set to Current Page").font_size(12.0)),
                 ))
                 .into(),
             Grid::new()
@@ -2432,7 +2421,11 @@ impl SettingsWindow {
         if self.show_autofill_other_panel {
             autofill_rows.push(
                 Grid::new()
-                    .columns([GridLength::Star(1.0), GridLength::Star(1.0), GridLength::Auto])
+                    .columns([
+                        GridLength::Star(1.0),
+                        GridLength::Star(1.0),
+                        GridLength::Auto,
+                    ])
                     .column_spacing(8.0)
                     .children((
                         TextBox::new()
@@ -2929,9 +2922,7 @@ impl SettingsWindow {
                                 .style(ButtonStyle::Accent)
                                 .resource_overrides(safari_blue_accent_overrides())
                                 .on_click(context.message(SettingsMessage::SaveCredential))
-                                .content(
-                                    TextBlock::new().text("Save Credential").font_size(12.0),
-                                ),
+                                .content(TextBlock::new().text("Save Credential").font_size(12.0)),
                             Button::new()
                                 .height(30.0)
                                 .on_click(context.message(SettingsMessage::GenerateStrongPassword))
@@ -2944,11 +2935,13 @@ impl SettingsWindow {
                         .into(),
                 ]));
 
-                cards.push(setting_card(vec![TextBox::new()
-                    .text(self.password_search_draft.clone())
-                    .placeholder_text("Search saved passwords by website or username...")
-                    .on_text_changed(context.callback(SettingsMessage::PasswordSearchDraft))
-                    .into()]));
+                cards.push(setting_card(vec![
+                    TextBox::new()
+                        .text(self.password_search_draft.clone())
+                        .placeholder_text("Search saved passwords by website or username...")
+                        .on_text_changed(context.callback(SettingsMessage::PasswordSearchDraft))
+                        .into(),
+                ]));
 
                 let search_q = self.password_search_draft.trim().to_ascii_lowercase();
                 let entries = self.services.vault.list_entries().unwrap_or_default();
