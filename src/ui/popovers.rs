@@ -1403,7 +1403,7 @@ pub fn build_share_handoff(model: ShareHandoffPopoverModel) -> View {
     }
 
     let _ = model.title;
-    wrap_popover_card_compact(rows, 12.0, 5.0, model.is_light, model.needs_scroll)
+    wrap_popover_card_compact(rows, 12.0, 6.0, model.is_light, model.needs_scroll)
 }
 
 pub fn build_add_bookmark(model: AddBookmarkPopoverModel) -> View {
@@ -1596,9 +1596,26 @@ pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
     wrap_popover_card_compact(rows, 14.0, 4.0, model.is_light, model.needs_scroll)
 }
 
-/// Renders an offline QR code for `payload` using merged horizontal module runs inside a
-/// pure white quiet-zone card so iOS/Android cameras scan reliably in both Dark and Light mode.
-fn render_offline_qr_card(payload: &str) -> Option<View> {
+#[derive(Clone)]
+struct CachedQrRuns {
+    actual_size: f64,
+    module_px: f64,
+    runs: Vec<(f64, f64, f64)>,
+}
+
+fn qr_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, CachedQrRuns>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, CachedQrRuns>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn get_or_build_qr_runs(payload: &str) -> Option<CachedQrRuns> {
+    if let Ok(guard) = qr_cache().lock()
+        && let Some(hit) = guard.get(payload)
+    {
+        return Some(hit.clone());
+    }
     let code = qrcode::QrCode::new(payload.as_bytes()).ok()?;
     let dim = code.width();
     if dim == 0 {
@@ -1608,8 +1625,7 @@ fn render_offline_qr_card(payload: &str) -> Option<View> {
     let module_px = (target_size / (dim as f64)).floor().max(2.0);
     let actual_size = module_px * (dim as f64);
 
-    let mut rects: Vec<(Key, View)> = Vec::new();
-    let mut key_idx = 0usize;
+    let mut runs = Vec::new();
     for y in 0..dim {
         let mut x = 0usize;
         while x < dim {
@@ -1619,30 +1635,58 @@ fn render_offline_qr_card(payload: &str) -> Option<View> {
                     x += 1;
                 }
                 let run_w = ((x - start_x) as f64) * module_px;
-                let rect: View = Border::new()
-                    .width(run_w)
-                    .height(module_px)
-                    .background(Brush::from(Color::rgb(0x0B, 0x0B, 0x0B)))
-                    .horizontal_alignment(HorizontalAlignment::Left)
-                    .vertical_alignment(VerticalAlignment::Top)
-                    .margin(Thickness::new(
-                        (start_x as f64) * module_px,
-                        (y as f64) * module_px,
-                        0.0,
-                        0.0,
-                    ))
-                    .into();
-                rects.push((Key::from(key_idx), rect));
-                key_idx += 1;
+                runs.push(((start_x as f64) * module_px, (y as f64) * module_px, run_w));
             } else {
                 x += 1;
             }
         }
     }
 
+    let entry = CachedQrRuns {
+        actual_size,
+        module_px,
+        runs,
+    };
+    if let Ok(mut guard) = qr_cache().lock() {
+        if guard.len() >= 64 {
+            guard.clear();
+        }
+        guard.insert(payload.to_owned(), entry.clone());
+    }
+    Some(entry)
+}
+
+/// Returns the cached QR card height (in DIPs) for `payload` without recomputing on reopen.
+pub fn qr_card_height_for_url(payload: &str) -> f64 {
+    get_or_build_qr_runs(payload)
+        .map(|c| c.actual_size + 24.0)
+        .unwrap_or(0.0)
+}
+
+/// Renders an offline QR code for `payload` using cached horizontal module runs inside a
+/// pure white quiet-zone card so iOS/Android cameras scan reliably in both Dark and Light mode.
+fn render_offline_qr_card(payload: &str) -> Option<View> {
+    let cached = get_or_build_qr_runs(payload)?;
+    let rects: Vec<(Key, View)> = cached
+        .runs
+        .iter()
+        .enumerate()
+        .map(|(key_idx, &(x_px, y_px, run_w))| {
+            let rect: View = Border::new()
+                .width(run_w)
+                .height(cached.module_px)
+                .background(Brush::from(Color::rgb(0x0B, 0x0B, 0x0B)))
+                .horizontal_alignment(HorizontalAlignment::Left)
+                .vertical_alignment(VerticalAlignment::Top)
+                .margin(Thickness::new(x_px, y_px, 0.0, 0.0))
+                .into();
+            (Key::from(key_idx), rect)
+        })
+        .collect();
+
     let qr_grid = Grid::new()
-        .width(actual_size)
-        .height(actual_size)
+        .width(cached.actual_size)
+        .height(cached.actual_size)
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Center)
         .keyed_children(rects);
@@ -2147,11 +2191,11 @@ fn wrap_popover_card_compact(
     };
 
     Border::new()
-        .corner_radius(CornerRadius::uniform(14.0))
+        .corner_radius(CornerRadius::uniform(12.0))
         .background(Brush::from(pal.card_bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(pal.card_border))
-        .padding(Thickness::new(pad, pad - 2.0, pad, pad - 2.0))
+        .padding(Thickness::new(pad, pad - 2.0, pad, pad))
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
         .content(body)

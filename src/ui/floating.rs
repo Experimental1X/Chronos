@@ -3,6 +3,7 @@
 //! without resizing or shifting the browser webpage.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -68,8 +69,11 @@ pub struct FloatingDownloadItem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FloatingDownloadsState {
     pub version: u64,
+    pub expected_seq: u64,
     pub should_close: bool,
     pub is_light: bool,
+    pub owner_window: Option<NativeWindow>,
+    pub top_bar_px: i32,
     pub anchor: FloatingAnchor,
     pub items: Vec<FloatingDownloadItem>,
 }
@@ -78,8 +82,11 @@ impl Default for FloatingDownloadsState {
     fn default() -> Self {
         Self {
             version: 0,
+            expected_seq: 0,
             should_close: false,
             is_light: false,
+            owner_window: None,
+            top_bar_px: 52,
             anchor: FloatingAnchor::default(),
             items: Vec::new(),
         }
@@ -92,11 +99,14 @@ pub enum FloatingDownloadsAction {
     Cancel(u32),
     Reveal(String),
     ClearCompleted,
+    FocusLost(u64),
     Dismiss,
 }
 
 #[derive(Clone)]
 pub struct FloatingDownloadsInput {
+    pub popover_seq: Arc<AtomicU64>,
+    pub expected_seq: u64,
     pub window_title: String,
     pub state: Arc<Mutex<FloatingDownloadsState>>,
     pub on_action: Arc<dyn Fn(FloatingDownloadsAction) + Send + Sync>,
@@ -115,6 +125,8 @@ pub enum FloatingDownloadsMsg {
 }
 
 pub struct FloatingDownloadsWindow {
+    popover_seq: Arc<AtomicU64>,
+    expected_seq: u64,
     window_title: String,
     state: Arc<Mutex<FloatingDownloadsState>>,
     on_action: Arc<dyn Fn(FloatingDownloadsAction) + Send + Sync>,
@@ -122,6 +134,10 @@ pub struct FloatingDownloadsWindow {
     popup_hwnd: Option<NativeWindow>,
     popup_shown: bool,
     paint_wait_ticks: u8,
+    enter_anim: f64,
+    opacity_anim: f64,
+    anim_started: bool,
+    anim_start_instant: Instant,
     opened_at: Instant,
     closed: bool,
 }
@@ -132,8 +148,10 @@ impl Component for FloatingDownloadsWindow {
 
     fn create(input: &Self::Input, context: &ComponentContext<Self>) -> Self {
         let snapshot = input.state.lock().map(|g| g.clone()).unwrap_or_default();
-        schedule_downloads_poll(context, 16);
+        schedule_downloads_poll(context, 0);
         Self {
+            popover_seq: Arc::clone(&input.popover_seq),
+            expected_seq: input.expected_seq,
             window_title: input.window_title.clone(),
             state: Arc::clone(&input.state),
             on_action: Arc::clone(&input.on_action),
@@ -141,6 +159,10 @@ impl Component for FloatingDownloadsWindow {
             popup_hwnd: None,
             popup_shown: false,
             paint_wait_ticks: 0,
+            enter_anim: 0.0,
+            opacity_anim: 0.0,
+            anim_started: false,
+            anim_start_instant: Instant::now(),
             opened_at: Instant::now(),
             closed: false,
         }
@@ -475,18 +497,34 @@ impl Component for FloatingDownloadsWindow {
                     .height(7.0),
             );
 
+        let anim_p = if self.popup_shown {
+            self.enter_anim.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let content_opacity = if self.popup_shown {
+            self.opacity_anim.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let glide_top = (10.0 * (1.0 - anim_p)).max(0.0);
         let card = Border::new()
-            .corner_radius(CornerRadius::uniform(14.0))
+            .corner_radius(CornerRadius::uniform(12.0))
             .background(Brush::from(card_bg))
             .border_thickness(Thickness::uniform(1.0))
             .border_brush(Brush::from(card_border))
             .padding(Thickness::new(14.0, 12.0, 14.0, 12.0))
             .grid_row(1)
             .content(
-                Grid::new()
-                    .rows([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
-                    .row_spacing(10.0)
-                    .children((header, scroll, clear_btn)),
+                Border::new()
+                    .opacity(content_opacity)
+                    .margin(Thickness::new(0.0, glide_top, 0.0, 0.0))
+                    .content(
+                        Grid::new()
+                            .rows([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
+                            .row_spacing(10.0)
+                            .children((header, scroll, clear_btn)),
+                    ),
             );
 
         Grid::new()
@@ -517,7 +555,12 @@ impl Component for FloatingDownloadsWindow {
                     .lock()
                     .map(|g| g.clone())
                     .unwrap_or_else(|_| self.snapshot.clone());
-                if latest.should_close {
+                if latest.version != self.snapshot.version && latest.expected_seq != 0 {
+                    self.expected_seq = latest.expected_seq;
+                }
+                if latest.should_close
+                    || self.popover_seq.load(Ordering::SeqCst) != self.expected_seq
+                {
                     self.closed = true;
                     if let Some(win) = self.popup_hwnd {
                         host::hide_floating_popup_window(win);
@@ -540,50 +583,116 @@ impl Component for FloatingDownloadsWindow {
                         win,
                         a.owner_hwnd,
                         a.x,
-                        a.y,
+                        a.y - 8,
                         a.width,
                         a.height,
-                        false,
+                        true,
                         !self.snapshot.is_light,
                     );
                     self.popup_hwnd = Some(win);
                     self.popup_shown = false;
                     self.paint_wait_ticks = 0;
+                    self.enter_anim = 0.0;
+                    self.opacity_anim = 0.0;
+                    self.anim_started = false;
                 } else if let Some(win) = self.popup_hwnd {
                     if theme_changed {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
                     }
                     if anchor_changed {
                         let a = self.snapshot.anchor;
+                        let start_y = a.y - 8;
                         host::hide_floating_popup_window(win);
                         host::reposition_floating_popup_window(
-                            win, a.x, a.y, a.width, a.height, false,
+                            win, a.x, start_y, a.width, a.height, true,
                         );
                         self.popup_shown = false;
                         self.paint_wait_ticks = 0;
+                        self.enter_anim = 0.0;
+                        self.opacity_anim = 0.0;
+                        self.anim_started = false;
                     } else if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
-                        if self.paint_wait_ticks >= 2 {
-                            host::set_floating_popup_alpha(win, 255);
-                            host::show_floating_popup_window(win, false);
+                        if self.paint_wait_ticks >= 1 {
+                            if self.popover_seq.load(Ordering::SeqCst) != self.expected_seq {
+                                self.closed = true;
+                                host::hide_floating_popup_window(win);
+                                let _ = context.window().request_close();
+                                return;
+                            }
+                            let a = self.snapshot.anchor;
+                            self.enter_anim = 0.0;
+                            self.opacity_anim = 0.0;
+                            self.anim_started = false;
+                            host::move_floating_popup_pos(win, a.x, a.y - 8);
+                            host::show_floating_popup_window(win, true);
                             self.popup_shown = true;
                             self.opened_at = Instant::now();
                         }
-                    } else if self.opened_at.elapsed() >= Duration::from_millis(280)
-                        && (!host::is_window_foreground(win) || host::is_escape_key_down())
-                    {
-                        self.closed = true;
-                        if let Ok(mut g) = self.state.lock() {
-                            g.should_close = true;
+                    } else if self.opened_at.elapsed() >= Duration::from_millis(200) {
+                        let should_dismiss = if let Some(owner) = self.snapshot.owner_window {
+                            let app_lost_focus = !host::is_window_foreground(owner)
+                                && !host::is_window_foreground(win);
+                            app_lost_focus
+                                || host::is_click_outside_popup_and_topbar(
+                                    win,
+                                    owner,
+                                    self.snapshot.top_bar_px,
+                                )
+                                || host::is_escape_key_down()
+                        } else {
+                            host::is_escape_key_down()
+                        };
+                        if should_dismiss {
+                            self.closed = true;
+                            if let Ok(mut g) = self.state.lock() {
+                                g.should_close = true;
+                            }
+                            host::hide_floating_popup_window(win);
+                            (self.on_action)(FloatingDownloadsAction::FocusLost(self.expected_seq));
+                            let _ = context.window().request_close();
+                            return;
                         }
-                        host::hide_floating_popup_window(win);
-                        (self.on_action)(FloatingDownloadsAction::Dismiss);
-                        let _ = context.window().request_close();
-                        return;
                     }
                 }
 
-                let delay_ms = if !self.popup_shown { 16 } else { 40 };
+                if self.popup_shown
+                    && self.popover_seq.load(Ordering::SeqCst) == self.expected_seq
+                    && (self.enter_anim < 1.0 || self.opacity_anim < 1.0)
+                {
+                    if !self.anim_started {
+                        self.anim_started = true;
+                        self.anim_start_instant = Instant::now();
+                        self.enter_anim = 0.02;
+                        self.opacity_anim = 0.06;
+                    } else {
+                        let elapsed = self.anim_start_instant.elapsed().as_secs_f64();
+                        let a = self.snapshot.anchor;
+                        if let Some(win) = self.popup_hwnd {
+                            let slide_t = cubic_bezier_ease_out((elapsed / 0.16).clamp(0.0, 1.0));
+                            let cur_y = a.y - 8 + (8.0 * slide_t).round() as i32;
+                            host::move_floating_popup_pos(win, a.x, cur_y);
+                        }
+                        self.opacity_anim = cubic_bezier_ease_out((elapsed / 0.18).clamp(0.0, 1.0));
+                        if elapsed >= 0.22 {
+                            self.enter_anim = 1.0;
+                            self.opacity_anim = 1.0;
+                        } else {
+                            self.enter_anim =
+                                crate::platform::composition::apple_spring_progress_params(
+                                    elapsed, 0.22, 0.84, 0.095,
+                                );
+                        }
+                    }
+                }
+
+                let delay_ms = if !self.popup_shown {
+                    12
+                } else if self.enter_anim < 1.0 || self.opacity_anim < 1.0 {
+                    16
+                } else {
+                    32
+                };
                 schedule_downloads_poll(context, delay_ms);
             }
         }
@@ -1103,6 +1212,7 @@ impl Default for FloatingToolbarContent {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FloatingToolbarPopoverState {
     pub version: u64,
+    pub expected_seq: u64,
     pub should_close: bool,
     pub is_light: bool,
     pub owner_window: Option<NativeWindow>,
@@ -1180,6 +1290,7 @@ pub enum FloatingToolbarAction {
 
 #[derive(Clone)]
 pub struct FloatingToolbarPopoverInput {
+    pub popover_seq: Arc<AtomicU64>,
     pub seq: u64,
     pub window_title: String,
     pub state: Arc<Mutex<FloatingToolbarPopoverState>>,
@@ -1199,6 +1310,7 @@ pub enum FloatingToolbarPopoverMsg {
 }
 
 pub struct FloatingToolbarPopoverWindow {
+    popover_seq: Arc<AtomicU64>,
     seq: u64,
     window_title: String,
     state: Arc<Mutex<FloatingToolbarPopoverState>>,
@@ -1224,6 +1336,7 @@ impl Component for FloatingToolbarPopoverWindow {
         let snapshot = input.state.lock().map(|g| g.clone()).unwrap_or_default();
         schedule_toolbar_popover_poll(context, 0);
         Self {
+            popover_seq: Arc::clone(&input.popover_seq),
             seq: input.seq,
             window_title: input.window_title.clone(),
             state: Arc::clone(&input.state),
@@ -1253,7 +1366,7 @@ impl Component for FloatingToolbarPopoverWindow {
             };
             context.window_visuals(
                 WindowVisuals::new()
-                    .backdrop(WindowBackdrop::None)
+                    .backdrop(WindowBackdrop::Acrylic)
                     .client_size(
                         self.snapshot.anchor.width_dips,
                         self.snapshot.anchor.height_dips,
@@ -1700,31 +1813,24 @@ impl Component for FloatingToolbarPopoverWindow {
         } else {
             0.0
         };
-        let card_opacity = if self.popup_shown {
+        let content_opacity = if self.popup_shown {
             self.opacity_anim.clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let slide_dips = if is_bottom_caret { 12.0 } else { -12.0 };
-        let dy = slide_dips * (1.0 - anim_p);
-        let inset_x = 6.0 * (1.0 - anim_p);
-        let pad_top = (12.0 + dy).max(0.0);
-        let pad_bottom = (12.0 - dy).max(0.0);
+        let glide = (10.0 * (1.0 - anim_p)).max(0.0);
+        let (pad_top, pad_bottom) = if is_bottom_caret {
+            (0.0, glide)
+        } else {
+            (glide, 0.0)
+        };
 
         Border::new()
-            .background(Brush::from(Color::argb(0x00, 0x00, 0x00, 0x00)))
-            .content(
-                Border::new()
-                    .background(Brush::from(Color::argb(0x00, 0x00, 0x00, 0x00)))
-                    .opacity(card_opacity)
-                    .margin(Thickness::new(
-                        12.0 + inset_x,
-                        pad_top,
-                        12.0 + inset_x,
-                        pad_bottom,
-                    ))
-                    .content(layout),
-            )
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .vertical_alignment(VerticalAlignment::Stretch)
+            .opacity(content_opacity)
+            .margin(Thickness::new(0.0, pad_top, 0.0, pad_bottom))
+            .content(layout)
             .into()
     }
 
@@ -1770,10 +1876,12 @@ impl Component for FloatingToolbarPopoverWindow {
                     .lock()
                     .map(|g| g.clone())
                     .unwrap_or_else(|_| self.snapshot.clone());
-                if latest.should_close {
+                if latest.version != self.snapshot.version && latest.expected_seq != 0 {
+                    self.seq = latest.expected_seq;
+                }
+                if latest.should_close || self.popover_seq.load(Ordering::SeqCst) != self.seq {
                     self.closed = true;
                     if let Some(win) = self.popup_hwnd {
-                        host::set_floating_popup_alpha(win, 0);
                         host::hide_floating_popup_window(win);
                     }
                     let _ = context.window().request_close();
@@ -1791,6 +1899,11 @@ impl Component for FloatingToolbarPopoverWindow {
                     self.snapshot = latest;
                 }
 
+                let is_bottom_caret = matches!(
+                    self.snapshot.content,
+                    FloatingToolbarContent::StartPageEdit { .. }
+                );
+                let slide_offset_px = if is_bottom_caret { 8 } else { -8 };
                 let hello_busy = matches!(
                     self.snapshot.content,
                     FloatingToolbarContent::VaultQuick {
@@ -1807,7 +1920,7 @@ impl Component for FloatingToolbarPopoverWindow {
                         win,
                         a.owner_hwnd,
                         a.x,
-                        a.y,
+                        a.y + slide_offset_px,
                         a.width,
                         a.height,
                         self.snapshot.no_activate,
@@ -1829,7 +1942,7 @@ impl Component for FloatingToolbarPopoverWindow {
                         host::reposition_floating_popup_window(
                             win,
                             a.x,
-                            a.y,
+                            a.y + slide_offset_px,
                             a.width,
                             a.height,
                             self.snapshot.no_activate,
@@ -1841,13 +1954,19 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.anim_started = false;
                     } else if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
-                        let required_ticks = if self.is_fresh_spawn { 5 } else { 3 };
+                        let required_ticks = if self.is_fresh_spawn { 2 } else { 1 };
                         if self.paint_wait_ticks >= required_ticks {
+                            if self.popover_seq.load(Ordering::SeqCst) != self.seq {
+                                self.closed = true;
+                                host::hide_floating_popup_window(win);
+                                let _ = context.window().request_close();
+                                return;
+                            }
                             let a = self.snapshot.anchor;
                             self.enter_anim = 0.0;
                             self.opacity_anim = 0.0;
                             self.anim_started = false;
-                            host::move_floating_popup_pos(win, a.x, a.y);
+                            host::move_floating_popup_pos(win, a.x, a.y + slide_offset_px);
                             host::show_floating_popup_window(win, self.snapshot.no_activate);
                             self.popup_shown = true;
                             self.is_fresh_spawn = false;
@@ -1858,7 +1977,7 @@ impl Component for FloatingToolbarPopoverWindow {
                             if let Some(owner) = self.snapshot.owner_window {
                                 let app_lost_focus = !host::is_window_foreground(owner)
                                     && !host::is_window_foreground(win);
-                                self.opened_at.elapsed() >= Duration::from_millis(220)
+                                self.opened_at.elapsed() >= Duration::from_millis(200)
                                     && (app_lost_focus
                                         || host::is_click_outside_popup_and_topbar(
                                             win,
@@ -1867,11 +1986,11 @@ impl Component for FloatingToolbarPopoverWindow {
                                         )
                                         || host::is_escape_key_down())
                             } else {
-                                self.opened_at.elapsed() >= Duration::from_millis(220)
+                                self.opened_at.elapsed() >= Duration::from_millis(200)
                                     && host::is_escape_key_down()
                             }
                         } else {
-                            self.opened_at.elapsed() >= Duration::from_millis(260)
+                            self.opened_at.elapsed() >= Duration::from_millis(220)
                                 && (!host::is_window_foreground(win) || host::is_escape_key_down())
                         };
                         if should_dismiss {
@@ -1879,7 +1998,6 @@ impl Component for FloatingToolbarPopoverWindow {
                             if let Ok(mut g) = self.state.lock() {
                                 g.should_close = true;
                             }
-                            host::set_floating_popup_alpha(win, 0);
                             host::hide_floating_popup_window(win);
                             (self.on_action)(FloatingToolbarAction::FocusLost(self.seq));
                             let _ = context.window().request_close();
@@ -1888,17 +2006,28 @@ impl Component for FloatingToolbarPopoverWindow {
                     }
                 }
 
-                if self.popup_shown && (self.enter_anim < 1.0 || self.opacity_anim < 1.0) {
+                if self.popup_shown
+                    && self.popover_seq.load(Ordering::SeqCst) == self.seq
+                    && (self.enter_anim < 1.0 || self.opacity_anim < 1.0)
+                {
                     if !self.anim_started {
                         // Start strictly on the 16ms tick AFTER ShowWindow returns so DWM
                         // presents frame 1 and never swallows the opening spring motion.
                         self.anim_started = true;
                         self.anim_start_instant = Instant::now();
                         self.enter_anim = 0.02;
-                        self.opacity_anim = 0.08;
+                        self.opacity_anim = 0.06;
                     } else {
                         let elapsed = self.anim_start_instant.elapsed().as_secs_f64();
-                        let op_t = (elapsed / 0.16).clamp(0.0, 1.0);
+                        let a = self.snapshot.anchor;
+                        if let Some(win) = self.popup_hwnd {
+                            let slide_t = cubic_bezier_ease_out((elapsed / 0.16).clamp(0.0, 1.0));
+                            let cur_y = a.y
+                                + slide_offset_px
+                                + ((-slide_offset_px) as f64 * slide_t).round() as i32;
+                            host::move_floating_popup_pos(win, a.x, cur_y);
+                        }
+                        let op_t = (elapsed / 0.18).clamp(0.0, 1.0);
                         self.opacity_anim = cubic_bezier_ease_out(op_t);
                         if elapsed >= 0.22 {
                             self.enter_anim = 1.0;
@@ -1906,13 +2035,14 @@ impl Component for FloatingToolbarPopoverWindow {
                         } else {
                             self.enter_anim =
                                 crate::platform::composition::apple_spring_progress_params(
-                                    elapsed, 0.22, 0.78, 0.06,
+                                    elapsed, 0.22, 0.84, 0.095,
                                 );
                         }
                     }
                 }
-                let delay_ms = if !self.popup_shown
-                    || self.enter_anim < 1.0
+                let delay_ms = if !self.popup_shown {
+                    12
+                } else if self.enter_anim < 1.0
                     || self.opacity_anim < 1.0
                     || self.opened_at.elapsed() < Duration::from_millis(240)
                 {
@@ -1946,9 +2076,9 @@ fn cubic_bezier_ease_out(t: f64) -> f64 {
     if x >= 1.0 {
         return 1.0;
     }
-    const X1: f64 = 0.22;
+    const X1: f64 = 0.16;
     const Y1: f64 = 1.0;
-    const X2: f64 = 0.36;
+    const X2: f64 = 0.30;
     const Y2: f64 = 1.0;
     let sample = |u: f64, p1: f64, p2: f64| -> f64 {
         let inv = 1.0 - u;

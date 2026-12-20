@@ -133,6 +133,7 @@ pub enum FloatingCommand {
     DownloadCancel(u32),
     DownloadReveal(String),
     DownloadClearCompleted,
+    DownloadFocusLost(u64),
     ActivateSuggestion(SuggestionTarget),
     RefocusAddressBar,
     Toolbar(FloatingToolbarAction),
@@ -363,6 +364,7 @@ pub struct ChronosNaviApp {
     popover_anim_started: Option<Instant>,
     popover_opened_at: Instant,
     popover_window_seq: u64,
+    popover_seq: Arc<AtomicU64>,
     last_dismissed_popover: Option<(PopoverKind, Instant)>,
     pending_address_focus_ticks: u8,
     overview_phase: Option<OverviewTransitionPhase>,
@@ -830,6 +832,10 @@ impl ChronosNaviApp {
             PopoverKind::SearchSuggestions | PopoverKind::StartPageEdit
         );
         let changed = self.active_popover != next;
+        if changed || next == PopoverKind::None {
+            let next_seq = self.popover_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            self.popover_window_seq = next_seq;
+        }
         self.active_popover = next;
         if next != PopoverKind::None {
             self.popover_opened_at = Instant::now();
@@ -1938,9 +1944,15 @@ impl ChronosNaviApp {
             self.close_floating_downloads_popup();
             return;
         }
-        let is_light = self.services.snapshot_config().theme.is_light();
+        let cfg = self.services.snapshot_config();
+        let is_light = cfg.theme.is_light();
         let anchor = self.compute_downloads_anchor();
         let items = self.build_floating_download_items();
+        let expected_seq = self.popover_seq.load(Ordering::SeqCst);
+        let top_bar_px = self
+            .native_window
+            .map(|w| (cfg.tab_bar_mode.top_bar_height() * self.effective_scale(w)).ceil() as i32)
+            .unwrap_or(52);
 
         let reuse_existing = self
             .downloads_popup_state
@@ -1950,7 +1962,10 @@ impl ChronosNaviApp {
             && let Some(state) = self.downloads_popup_state.as_ref()
             && let Ok(mut guard) = state.lock()
         {
+            guard.expected_seq = expected_seq;
             guard.is_light = is_light;
+            guard.owner_window = self.native_window;
+            guard.top_bar_px = top_bar_px;
             guard.anchor = anchor;
             guard.items = items;
             guard.version = guard.version.wrapping_add(1);
@@ -1959,8 +1974,11 @@ impl ChronosNaviApp {
 
         let shared = Arc::new(Mutex::new(FloatingDownloadsState {
             version: 1,
+            expected_seq,
             should_close: false,
             is_light,
+            owner_window: self.native_window,
+            top_bar_px,
             anchor,
             items,
         }));
@@ -1977,6 +1995,9 @@ impl ChronosNaviApp {
                     FloatingDownloadsAction::ClearCompleted => {
                         FloatingCommand::DownloadClearCompleted
                     }
+                    FloatingDownloadsAction::FocusLost(seq) => {
+                        FloatingCommand::DownloadFocusLost(seq)
+                    }
                     FloatingDownloadsAction::Dismiss => FloatingCommand::DismissOverlay,
                 };
                 if let Ok(guard) = tx.lock() {
@@ -1984,6 +2005,8 @@ impl ChronosNaviApp {
                 }
             });
         let input = FloatingDownloadsInput {
+            popover_seq: Arc::clone(&self.popover_seq),
+            expected_seq,
             window_title: self.downloads_popup_title(),
             state: shared,
             on_action,
@@ -2208,20 +2231,12 @@ impl ChronosNaviApp {
             PopoverKind::ActionsAndCustomize => (356.0, 887.0),
             PopoverKind::ShareHandoff => {
                 if has_shareable_url {
-                    let qr_h = qrcode::QrCode::new(active_url.as_bytes())
-                        .ok()
-                        .filter(|c| c.width() > 0)
-                        .map(|c| {
-                            let dim = c.width() as f64;
-                            let module_px = (140.0 / dim).floor().max(2.0);
-                            module_px * dim + 24.0
-                        })
-                        .unwrap_or(0.0);
-                    let header_h = if active_url.len() > 38 { 48.0 } else { 34.0 };
-                    let h = header_h + qr_h + 24.0 + 152.0 + 35.0 + 28.0 + notice_extra;
+                    let qr_h = ui::popovers::qr_card_height_for_url(active_url);
+                    let header_h = if active_url.len() > 38 { 52.0 } else { 38.0 };
+                    let h = header_h + qr_h + 24.0 + 196.0 + 35.0 + 40.0 + notice_extra;
                     (316.0, h)
                 } else {
-                    (316.0, 248.0 + notice_extra)
+                    (316.0, 292.0 + notice_extra)
                 }
             }
             PopoverKind::VaultQuick => {
@@ -2307,7 +2322,7 @@ impl ChronosNaviApp {
                 0.0
             };
         let grouped_left_edge = grouped_right_edge - grouped_w;
-        let share_center = (grouped_left_edge + 18.0).max(40.0);
+        let share_center = (grouped_left_edge + 2.0).max(40.0);
         let vault_center = (grouped_left_edge - 4.0 - 17.0).max(40.0);
         let blocked_count = self.services.ledger.report_for_url(active_url).site_blocked;
         let shield_center = if blocked_count > 0 {
@@ -2344,16 +2359,10 @@ impl ChronosNaviApp {
         let caret_right_margin_dips =
             (left_dips + width_dips - target_center_dips - 7.0).clamp(18.0, width_dips - 32.0);
 
-        const ANIM_PAD_DIPS: f64 = 12.0;
-        let host_left_dips = left_dips - ANIM_PAD_DIPS;
-        let host_top_dips = top_dips - ANIM_PAD_DIPS;
-        let host_width_dips = width_dips + ANIM_PAD_DIPS * 2.0;
-        let host_height_dips = height_dips + ANIM_PAD_DIPS * 2.0;
-
         let (sx, sy) = window::host::client_to_screen_point(
             parent,
-            (host_left_dips * scale).round() as i32,
-            (host_top_dips * scale).round() as i32,
+            (left_dips * scale).round() as i32,
+            (top_dips * scale).round() as i32,
         )
         .unwrap_or((160, 80));
 
@@ -2362,10 +2371,10 @@ impl ChronosNaviApp {
                 owner_hwnd: Some(parent),
                 x: sx,
                 y: sy,
-                width: (host_width_dips * scale).ceil() as i32,
-                height: (host_height_dips * scale).ceil() as i32,
-                width_dips: host_width_dips,
-                height_dips: host_height_dips,
+                width: (width_dips * scale).ceil() as i32,
+                height: (height_dips * scale).ceil() as i32,
+                width_dips,
+                height_dips,
                 caret_right_margin_dips,
             },
             needs_scroll,
@@ -2524,6 +2533,7 @@ impl ChronosNaviApp {
             .map(|w| (cfg.tab_bar_mode.top_bar_height() * self.effective_scale(w)).ceil() as i32)
             .unwrap_or(52);
 
+        let expected_seq = self.popover_seq.load(Ordering::SeqCst);
         let reuse_existing = self.toolbar_popover_state.as_ref().is_some_and(|st| {
             st.lock()
                 .is_ok_and(|g| !g.should_close && g.no_activate == no_activate)
@@ -2532,6 +2542,7 @@ impl ChronosNaviApp {
             && let Some(state) = self.toolbar_popover_state.as_ref()
             && let Ok(mut guard) = state.lock()
         {
+            guard.expected_seq = expected_seq;
             guard.is_light = is_light;
             guard.owner_window = self.native_window;
             guard.top_bar_px = top_bar_px;
@@ -2548,6 +2559,7 @@ impl ChronosNaviApp {
 
         let shared = Arc::new(Mutex::new(FloatingToolbarPopoverState {
             version: 1,
+            expected_seq,
             should_close: false,
             is_light,
             owner_window: self.native_window,
@@ -2564,9 +2576,10 @@ impl ChronosNaviApp {
                 let _ = guard.send(FloatingCommand::Toolbar(action));
             }
         });
-        self.popover_window_seq = self.popover_window_seq.wrapping_add(1);
+        self.popover_window_seq = expected_seq;
         let input = FloatingToolbarPopoverInput {
-            seq: self.popover_window_seq,
+            popover_seq: Arc::clone(&self.popover_seq),
+            seq: expected_seq,
             window_title: self.toolbar_popover_title(),
             state: shared,
             on_action,
@@ -2671,6 +2684,7 @@ impl Component for ChronosNaviApp {
             popover_anim_started: None,
             popover_opened_at: Instant::now(),
             popover_window_seq: 0,
+            popover_seq: Arc::new(AtomicU64::new(0)),
             last_dismissed_popover: None,
             pending_address_focus_ticks: 0,
             overview_phase: None,
@@ -3597,7 +3611,7 @@ impl Component for ChronosNaviApp {
                 if self.active_popover == PopoverKind::None
                     && let Some((last_kind, at)) = self.last_dismissed_popover
                     && last_kind == kind
-                    && at.elapsed() < Duration::from_millis(350)
+                    && at.elapsed() < Duration::from_millis(180)
                 {
                     self.last_dismissed_popover = None;
                     return;
@@ -3608,6 +3622,11 @@ impl Component for ChronosNaviApp {
                 } else {
                     kind
                 };
+                if next != PopoverKind::None
+                    && let Some(win) = self.native_window
+                {
+                    window::host::set_foreground_window(win);
+                }
                 self.set_popover(next, context);
             }
             Message::TabOverviewSearchChanged(query) => {
@@ -4038,6 +4057,16 @@ impl Component for ChronosNaviApp {
                     FloatingCommand::DownloadClearCompleted => {
                         self.update(Message::DownloadClearCompleted, context);
                     }
+                    FloatingCommand::DownloadFocusLost(seq) => {
+                        if seq != self.popover_seq.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        if self.active_popover == PopoverKind::Downloads {
+                            self.last_dismissed_popover =
+                                Some((PopoverKind::Downloads, Instant::now()));
+                            self.update(Message::DismissOverlay, context);
+                        }
+                    }
                     FloatingCommand::ActivateSuggestion(target) => {
                         self.update(Message::ActivateSuggestion(target), context);
                     }
@@ -4151,11 +4180,7 @@ impl Component for ChronosNaviApp {
                                 Message::SelectStartBackground(bg)
                             }
                             FloatingToolbarAction::FocusLost(seq) => {
-                                if seq != self.popover_window_seq {
-                                    return;
-                                }
-                                if self.popover_opened_at.elapsed() < Duration::from_millis(320) {
-                                    self.sync_floating_toolbar_popover(context);
+                                if seq != self.popover_seq.load(Ordering::SeqCst) {
                                     return;
                                 }
                                 if self.active_popover != PopoverKind::None {
@@ -4170,9 +4195,6 @@ impl Component for ChronosNaviApp {
                         self.sync_floating_toolbar_popover(context);
                     }
                     FloatingCommand::DismissOverlay => {
-                        if self.popover_opened_at.elapsed() < Duration::from_millis(360) {
-                            return;
-                        }
                         self.update(Message::DismissOverlay, context);
                     }
                 }

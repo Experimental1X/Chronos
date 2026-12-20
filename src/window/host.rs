@@ -1192,7 +1192,13 @@ unsafe extern "system" fn borderless_wndproc(
         return 0;
     };
 
+    const WM_MOUSEACTIVATE: u32 = 0x0021;
+    const MA_ACTIVATE: isize = 1;
+
     match msg {
+        WM_MOUSEACTIVATE => {
+            return MA_ACTIVATE;
+        }
         WM_NCCALCSIZE if w_param != 0 => {
             // SAFETY: when `w_param != 0`, `l_param` points to `NCCALCSIZE_PARAMS`.
             if unsafe { IsZoomed(hwnd) } != 0 {
@@ -2309,9 +2315,9 @@ pub fn configure_floating_popup_window(
                     "configure_floating_popup_window DWMWA_WINDOW_CORNER_PREFERENCE hr=0x{hr_corner:08x}"
                 ));
             }
-            if !apply_liquid_glass_frame(popup, BackdropKind::None) {
+            if !apply_liquid_glass_frame(popup, BackdropKind::Acrylic) {
                 log_host_anim_debug(
-                    "configure_floating_popup_window apply_liquid_glass_frame(None) failed",
+                    "configure_floating_popup_window apply_liquid_glass_frame(Acrylic) failed",
                 );
             }
             set_window_dark_titlebar(popup, dark);

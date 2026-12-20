@@ -1105,9 +1105,9 @@ fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
         .vertical_alignment(VerticalAlignment::Center);
     if active {
         wrap = wrap
-            .background(Brush::from(Color::argb(0x28, 0x0A, 0x84, 0xFF)))
+            .background(Brush::from(Color::argb(0x33, 0x00, 0x7A, 0xFF)))
             .border_thickness(Thickness::uniform(1.0))
-            .border_brush(Brush::from(Color::argb(0x52, 0x5A, 0xAD, 0xFF)));
+            .border_brush(Brush::from(Color::argb(0x52, 0x0A, 0x84, 0xFF)));
     }
     wrap.content(btn).into()
 }
@@ -1323,7 +1323,7 @@ fn grouped_segment_button(
     if active {
         wrap = wrap
             .margin(Thickness::uniform(2.0))
-            .background(Brush::from(Color::argb(0x38, 0x00, 0x7A, 0xFF)));
+            .background(Brush::from(Color::argb(0x33, 0x00, 0x7A, 0xFF)));
     }
     wrap.content(btn).into()
 }
@@ -1603,7 +1603,7 @@ fn floating_glass_circle(content: View, light: bool, active: bool) -> View {
         Border::new()
             .margin(Thickness::uniform(2.0))
             .corner_radius(CornerRadius::uniform(14.0))
-            .background(Brush::from(Color::argb(0x38, 0x00, 0x7A, 0xFF)))
+            .background(Brush::from(Color::argb(0x33, 0x00, 0x7A, 0xFF)))
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .vertical_alignment(VerticalAlignment::Stretch)
             .content(content)
@@ -1664,7 +1664,7 @@ fn floating_glass_pill(content: View, light: bool, active: bool) -> View {
         Border::new()
             .margin(Thickness::uniform(2.0))
             .corner_radius(CornerRadius::uniform(14.0))
-            .background(Brush::from(Color::argb(0x38, 0x00, 0x7A, 0xFF)))
+            .background(Brush::from(Color::argb(0x33, 0x00, 0x7A, 0xFF)))
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .vertical_alignment(VerticalAlignment::Stretch)
             .content(content)
