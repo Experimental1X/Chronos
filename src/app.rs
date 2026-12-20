@@ -684,31 +684,36 @@ impl ChronosNaviApp {
         if self.sidebar_visible == visible {
             return;
         }
-        if let Some(prev) = self.viewport_transition.take()
-            && prev.cleanup_snapshot
-            && let Some(old) = prev.snapshot_path
-        {
-            let _ = std::fs::remove_file(old);
-        }
+        let reduce_motion = self.services.snapshot_config().reduce_motion;
+        let active_id = self.tabs.active_tab_id();
+        let snap = if reduce_motion {
+            None
+        } else {
+            self.capture_transition_snapshot(active_id)
+        };
         self.pending_sidebar_visible = None;
         self.sidebar_visible = visible;
         self.sidebar_anim_start_visible = visible;
         self.sidebar_transition_phase = None;
-        if visible {
-            // Start partially visible so the left 240px never flashes as an empty blank shell,
-            // then spring-glide smoothly to 1.0.
-            self.sidebar_anim = 0.28;
-            self.sidebar_anim_from = 0.28;
-            self.sidebar_anim_started = Some(Instant::now());
-        } else {
-            // Collapse sidebar synchronously at frame 0 so CEF expands to x = 0 with zero gutter.
-            self.sidebar_anim = 0.0;
-            self.sidebar_anim_from = 0.0;
+        if reduce_motion {
+            self.sidebar_anim = if visible { 1.0 } else { 0.0 };
+            self.sidebar_anim_from = self.sidebar_anim;
             self.sidebar_anim_started = None;
+            self.sync_viewports(context);
+        } else {
+            // Snapshot Transition Bridge: keep CEF hidden for 230ms while resizing it
+            // immediately to its final bounds in the background (zero opposite-side black bands).
+            self.sidebar_anim_from = if visible { 0.12 } else { 1.0 };
+            self.sidebar_anim = self.sidebar_anim_from;
+            self.sidebar_anim_started = Some(Instant::now());
+            self.start_viewport_transition(
+                ui::popovers::ViewportTransitionKind::SidebarSlide,
+                ui::motion::SPRING_FLUID_DURATION_MS,
+                snap,
+                true,
+                context,
+            );
         }
-        // Resize active CEF HWND immediately on both open and close so closing
-        // expands CEF to full width right away with zero 240px dark gutter.
-        self.sync_viewports(context);
         self.ensure_animation_loop(context);
     }
 
@@ -1478,7 +1483,6 @@ impl ChronosNaviApp {
                 self.overview_phase,
                 Some(
                     OverviewTransitionPhase::EnteringPendingPaint { .. }
-                        | OverviewTransitionPhase::Exiting { .. }
                         | OverviewTransitionPhase::ExitingPendingCleanup { .. }
                 )
             );
@@ -1863,11 +1867,27 @@ impl ChronosNaviApp {
 
     fn toggle_split_view(&mut self, context: &ComponentContext<Self>) {
         let cfg = self.services.snapshot_config();
+        let active_id = self.tabs.active_tab_id();
+        let snap = if cfg.reduce_motion {
+            None
+        } else {
+            self.capture_transition_snapshot(active_id)
+        };
         let default_url = normalize_input_url(&cfg.home_url, cfg.search_engine);
         let next_id = alloc_tab_id();
         let _ = self.tabs.toggle_split_view(next_id, &default_url);
         self.active_popover = PopoverKind::None;
-        self.sync_viewports(context);
+        if cfg.reduce_motion {
+            self.sync_viewports(context);
+        } else {
+            self.start_viewport_transition(
+                ui::popovers::ViewportTransitionKind::TabSwitch,
+                ui::motion::SPRING_FLUID_DURATION_MS,
+                snap,
+                true,
+                context,
+            );
+        }
     }
 
     fn toggle_reader_mode(&mut self) {
@@ -3218,11 +3238,16 @@ impl Component for ChronosNaviApp {
             .grid_column(0)
             .margin(Thickness::new(0.0, 0.0, 0.0, 0.0))
             .content(top_bar);
-        let tab_strip_wrap = Border::new()
-            .grid_row(1)
-            .grid_column(0)
-            .margin(Thickness::new(sidebar_offset, 0.0, 0.0, 0.0))
-            .content(tab_strip);
+        let tab_strip_wrap: View = if cfg.tab_bar_mode == TabBarMode::Separate {
+            Border::new()
+                .grid_row(1)
+                .grid_column(0)
+                .margin(Thickness::new(sidebar_offset, 0.0, 0.0, 0.0))
+                .content(tab_strip)
+                .into()
+        } else {
+            View::empty()
+        };
 
         let main_pane = Grid::new()
             .element_ref(&self.viewport_ref)
@@ -3940,22 +3965,14 @@ impl Component for ChronosNaviApp {
                 if let Some(started) = self.sidebar_anim_started {
                     let elapsed = started.elapsed().as_secs_f64();
                     let reduce_motion = self.services.snapshot_config().reduce_motion;
-                    let eased = if reduce_motion {
-                        1.0
-                    } else {
-                        platform::composition::apple_spring_progress_params(
-                            elapsed, 0.20, 0.92, 0.048,
-                        )
-                    };
+                    let eased = ui::motion::spring_fluid(elapsed, reduce_motion);
                     self.sidebar_anim =
                         self.sidebar_anim_from + (target_sidebar - self.sidebar_anim_from) * eased;
-                    if reduce_motion || elapsed >= 0.20 {
+                    if reduce_motion || elapsed >= ui::motion::SPRING_FLUID_DURATION_SECS {
                         self.sidebar_anim = target_sidebar;
                         self.sidebar_anim_from = target_sidebar;
                         self.sidebar_anim_started = None;
-                        if !self.sidebar_visible {
-                            need_viewport_sync = true;
-                        }
+                        need_viewport_sync = true;
                     }
                 } else {
                     self.sidebar_anim = target_sidebar;
@@ -4004,14 +4021,15 @@ impl Component for ChronosNaviApp {
                         cleanup_snapshot,
                         ..
                     }) => {
+                        let reduce_motion = self.services.snapshot_config().reduce_motion;
                         let elapsed = started.elapsed();
-                        self.popover_anim = platform::composition::apple_spring_progress_params(
-                            elapsed.as_secs_f64(),
-                            0.22,
-                            0.85,
-                            0.055,
+                        self.popover_anim =
+                            ui::motion::spring_fluid(elapsed.as_secs_f64(), reduce_motion);
+                        let dur = ui::motion::effective_duration(
+                            ui::motion::SPRING_FLUID_DURATION_MS,
+                            reduce_motion,
                         );
-                        if elapsed >= Duration::from_millis(220) {
+                        if elapsed >= dur {
                             self.popover_anim = 1.0;
                             self.overview_phase = None;
                             if cleanup_snapshot && let Some(old) = snapshot_path {
@@ -4026,13 +4044,15 @@ impl Component for ChronosNaviApp {
                         cleanup_snapshot,
                         ..
                     }) => {
+                        let reduce_motion = self.services.snapshot_config().reduce_motion;
                         let elapsed = started.elapsed();
-                        let prog = platform::composition::apple_spring_progress(
-                            elapsed.as_secs_f64(),
-                            0.09,
-                        );
+                        let prog = ui::motion::spring_fluid(elapsed.as_secs_f64(), reduce_motion);
                         self.popover_anim = (1.0 - prog).clamp(0.0, 1.0);
-                        if elapsed >= Duration::from_millis(90) {
+                        let dur = ui::motion::effective_duration(
+                            ui::motion::SPRING_FLUID_DURATION_MS,
+                            reduce_motion,
+                        );
+                        if elapsed >= dur {
                             if let Some(tid) = target_tab {
                                 self.tabs.switch_to(tid);
                                 self.address_editing = false;
@@ -5334,10 +5354,14 @@ fn start_page_data_url_with_config(
     margin: 0; min-height: 100vh; padding: 54px 36px 92px;
     font-family: -apple-system, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
     background: {page_bg}; color: {primary_fg};
-    background-attachment: fixed; transition: background 0.25s ease;
+    background-attachment: fixed;
+    transition: background 300ms cubic-bezier(0.25, 0.1, 0.25, 1.0), color 240ms ease;
   }}
   .container {{ max-width: 820px; margin: 0 auto; }}
-  .section {{ margin-bottom: 34px; }}
+  .section {{
+    margin-bottom: 34px;
+    transition: opacity 180ms ease, transform 180ms cubic-bezier(0.22, 1.0, 0.36, 1.0);
+  }}
   .section.hidden {{ display: none; }}
   .sec-head {{
     display: flex; align-items: baseline; justify-content: space-between;
@@ -5368,7 +5392,16 @@ fn start_page_data_url_with_config(
     display: flex; align-items: center; justify-content: center;
     color: #ffffff; font-size: 24px; font-weight: 700; letter-spacing: -0.03em;
     box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14);
-    transition: transform 0.16s ease, box-shadow 0.16s ease;
+    transition: transform 140ms cubic-bezier(0.22, 1.0, 0.36, 1.0), box-shadow 140ms ease;
+  }}
+  a.fav-item:hover .squircle {{
+    transform: scale(1.04) translateY(-2px);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+  }}
+  a.fav-item:active .squircle {{ transform: scale(0.95); }}
+  @media (prefers-reduced-motion: reduce) {{
+    body, .section, .squircle {{ transition: none !important; }}
+    a.fav-item:hover .squircle, a.fav-item:active .squircle {{ transform: none !important; }}
   }}
   .squircle.has-icon {{ border: 1px solid {card_border}; }}
   .fav-img {{ width: 38px; height: 38px; border-radius: 9px; object-fit: contain; }}

@@ -234,6 +234,11 @@ pub struct SettingsWindow {
     startup_cfg_ticks: u8,
     observed_ctrl_version: u64,
     is_visible: bool,
+    open_anim: f64,
+    open_anim_started: Option<std::time::Instant>,
+    closing_started: Option<std::time::Instant>,
+    pane_anim: f64,
+    pane_anim_started: Option<std::time::Instant>,
     hello_busy: bool,
     last_glass_tick: Option<std::time::Instant>,
     password_search_draft: String,
@@ -308,6 +313,11 @@ impl Component for SettingsWindow {
                 .lock()
                 .map(|c| c.visible)
                 .unwrap_or(true),
+            open_anim: 1.0,
+            open_anim_started: None,
+            closing_started: None,
+            pane_anim: 1.0,
+            pane_anim_started: None,
             hello_busy: false,
             last_glass_tick: None,
             password_search_draft: String::new(),
@@ -521,12 +531,19 @@ impl Component for SettingsWindow {
             SettingsPane::Advanced => self.render_advanced(&cfg, context),
         };
 
+        let pane_offset_y = if cfg.reduce_motion {
+            0.0
+        } else {
+            (1.0 - self.pane_anim.clamp(0.0, 1.0)) * 6.0
+        };
         let body_scroll = ScrollViewer::new()
             .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
             .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
             .grid_row(1)
             .content(
                 Border::new()
+                    .opacity(self.pane_anim.clamp(0.05, 1.0))
+                    .margin(Thickness::new(0.0, pane_offset_y, 0.0, 0.0))
                     .padding(Thickness::new(28.0, 20.0, 28.0, 104.0))
                     .content(body_content),
             );
@@ -608,8 +625,15 @@ impl Component for SettingsWindow {
         } else {
             Color::argb(0x00, 0x00, 0x00, 0x00)
         };
+        let win_offset_y = if cfg.reduce_motion {
+            0.0
+        } else {
+            (1.0 - self.open_anim.clamp(0.0, 1.0)) * 8.0
+        };
         Border::new()
             .background(Brush::from(root_bg))
+            .opacity(self.open_anim.clamp(0.0, 1.0))
+            .margin(Thickness::new(0.0, win_offset_y, 0.0, 0.0))
             .content(
                 Grid::new()
                     .rows([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
@@ -652,6 +676,7 @@ impl Component for SettingsWindow {
                     return;
                 }
                 if let Some(win) = self.native_window {
+                    let cfg = self.services.snapshot_config();
                     if let Ok(ctrl) = self.services.settings_control.lock() {
                         if ctrl.version != self.observed_ctrl_version {
                             self.observed_ctrl_version = ctrl.version;
@@ -659,21 +684,86 @@ impl Component for SettingsWindow {
                                 self.active_pane = ctrl.pane;
                                 self.status_message = None;
                                 self.is_visible = true;
+                                self.closing_started = None;
+                                if cfg.reduce_motion {
+                                    self.open_anim = 1.0;
+                                    self.open_anim_started = None;
+                                } else {
+                                    self.open_anim = 0.0;
+                                    self.open_anim_started = Some(std::time::Instant::now());
+                                }
                                 host::show_and_focus_settings_window(win);
                             } else {
                                 self.is_visible = false;
+                                self.open_anim_started = None;
+                                self.closing_started = None;
                                 host::hide_floating_popup_window(win);
                             }
-                        } else if !self.is_visible && !ctrl.visible {
+                        } else if !self.is_visible
+                            && self.closing_started.is_none()
+                            && !ctrl.visible
+                        {
                             host::hide_floating_popup_window(win);
                         }
                     }
-                    schedule_settings_cfg_tick(context, 40);
+
+                    let mut animating = false;
+                    if let Some(started) = self.open_anim_started {
+                        let dur = crate::ui::motion::EASE_SETTINGS_OPEN_MS as f64 / 1000.0;
+                        let elapsed = started.elapsed().as_secs_f64();
+                        self.open_anim =
+                            crate::ui::motion::ease_crossfade(elapsed, dur, cfg.reduce_motion);
+                        if self.open_anim >= 0.995 || elapsed >= dur {
+                            self.open_anim = 1.0;
+                            self.open_anim_started = None;
+                        } else {
+                            animating = true;
+                        }
+                    }
+                    if let Some(started) = self.closing_started {
+                        let dur = crate::ui::motion::EASE_SETTINGS_CLOSE_MS as f64 / 1000.0;
+                        let elapsed = started.elapsed().as_secs_f64();
+                        let p = crate::ui::motion::ease_crossfade(elapsed, dur, cfg.reduce_motion);
+                        self.open_anim = (1.0 - p).clamp(0.0, 1.0);
+                        if p >= 0.995 || elapsed >= dur {
+                            self.closing_started = None;
+                            self.is_visible = false;
+                            self.open_anim = 1.0;
+                            host::disable_window_transitions(win);
+                            host::hide_floating_popup_window(win);
+                        } else {
+                            animating = true;
+                        }
+                    }
+                    if let Some(started) = self.pane_anim_started {
+                        let dur = crate::ui::motion::EASE_SETTINGS_PANE_MS as f64 / 1000.0;
+                        let elapsed = started.elapsed().as_secs_f64();
+                        self.pane_anim =
+                            crate::ui::motion::ease_crossfade(elapsed, dur, cfg.reduce_motion);
+                        if self.pane_anim >= 0.995 || elapsed >= dur {
+                            self.pane_anim = 1.0;
+                            self.pane_anim_started = None;
+                        } else {
+                            animating = true;
+                        }
+                    }
+                    schedule_settings_cfg_tick(context, if animating { 12 } else { 40 });
                 }
             }
             SettingsMessage::SelectPane(pane) => {
-                self.active_pane = pane;
-                self.status_message = None;
+                if self.active_pane != pane {
+                    self.active_pane = pane;
+                    self.status_message = None;
+                    let cfg = self.services.snapshot_config();
+                    if cfg.reduce_motion {
+                        self.pane_anim = 1.0;
+                        self.pane_anim_started = None;
+                    } else {
+                        self.pane_anim = 0.08;
+                        self.pane_anim_started = Some(std::time::Instant::now());
+                        schedule_settings_cfg_tick(context, 12);
+                    }
+                }
             }
             SettingsMessage::SetSearchEngine(Some(idx)) => {
                 let engine = SearchEngine::from_index(idx);
@@ -1720,18 +1810,26 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::CloseWindow => {
                 if !self.hello_busy {
-                    self.is_visible = false;
                     if let Ok(mut ctrl) = self.services.settings_control.lock() {
                         ctrl.visible = false;
                         ctrl.version = ctrl.version.wrapping_add(1);
                         self.observed_ctrl_version = ctrl.version;
                     }
-                    let target = self
-                        .native_window
-                        .or_else(|| host::find_window_by_title("Navi Settings"));
-                    if let Some(win) = target {
-                        host::disable_window_transitions(win);
-                        host::hide_floating_popup_window(win);
+                    let cfg = self.services.snapshot_config();
+                    if cfg.reduce_motion || self.native_window.is_none() {
+                        self.is_visible = false;
+                        self.closing_started = None;
+                        let target = self
+                            .native_window
+                            .or_else(|| host::find_window_by_title("Navi Settings"));
+                        if let Some(win) = target {
+                            host::disable_window_transitions(win);
+                            host::hide_floating_popup_window(win);
+                        }
+                    } else {
+                        self.open_anim_started = None;
+                        self.closing_started = Some(std::time::Instant::now());
+                        schedule_settings_cfg_tick(context, 12);
                     }
                 }
             }
@@ -5112,32 +5210,31 @@ fn render_liquid_glass_preview_stage(
         Color::rgb(0x14, 0x1A, 0x30)
     };
     let blob_peach = Border::new()
-        .width(120.0)
-        .height(120.0)
-        .corner_radius(CornerRadius::uniform(60.0))
+        .width(74.0)
+        .height(74.0)
+        .corner_radius(CornerRadius::uniform(37.0))
         .background(Brush::from(Color::argb(0xD8, 0xFF, 0x9F, 0x7A)))
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Top)
-        .margin(Thickness::new(-16.0, -24.0, 0.0, 0.0));
+        .margin(Thickness::new(14.0, 8.0, 0.0, 0.0));
     let blob_sky = Border::new()
-        .width(140.0)
-        .height(140.0)
-        .corner_radius(CornerRadius::uniform(70.0))
+        .width(84.0)
+        .height(84.0)
+        .corner_radius(CornerRadius::uniform(42.0))
         .background(Brush::from(Color::argb(0xCC, 0x38, 0xB6, 0xFF)))
         .horizontal_alignment(HorizontalAlignment::Center)
-        .vertical_alignment(VerticalAlignment::Bottom)
-        .margin(Thickness::new(20.0, 0.0, 0.0, -48.0));
+        .vertical_alignment(VerticalAlignment::Center);
     let blob_indigo = Border::new()
-        .width(130.0)
-        .height(130.0)
-        .corner_radius(CornerRadius::uniform(65.0))
+        .width(76.0)
+        .height(76.0)
+        .corner_radius(CornerRadius::uniform(38.0))
         .background(Brush::from(Color::argb(0xD4, 0x6C, 0x5C, 0xE7)))
         .horizontal_alignment(HorizontalAlignment::Right)
-        .vertical_alignment(VerticalAlignment::Top)
-        .margin(Thickness::new(0.0, -18.0, -14.0, 0.0));
+        .vertical_alignment(VerticalAlignment::Bottom)
+        .margin(Thickness::new(0.0, 0.0, 16.0, 8.0));
 
     let mini_toolbar = Border::new()
-        .height(34.0)
+        .height(30.0)
         .corner_radius(CornerRadius::uniform(10.0))
         .background(Brush::from(bar_bg))
         .border_thickness(Thickness::uniform(1.0))
@@ -5196,7 +5293,7 @@ fn render_liquid_glass_preview_stage(
         );
 
     let mini_card = Border::new()
-        .height(38.0)
+        .height(34.0)
         .corner_radius(CornerRadius::uniform(10.0))
         .background(Brush::from(card_bg))
         .border_thickness(Thickness::uniform(1.0))
@@ -5217,8 +5314,9 @@ fn render_liquid_glass_preview_stage(
         );
 
     let foreground_overlay = StackPanel::new()
-        .spacing(8.0)
-        .margin(Thickness::new(14.0, 12.0, 14.0, 12.0))
+        .spacing(6.0)
+        .margin(Thickness::new(12.0, 10.0, 12.0, 10.0))
+        .vertical_alignment(VerticalAlignment::Center)
         .children((mini_toolbar, mini_card));
 
     Border::new()

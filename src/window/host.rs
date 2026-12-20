@@ -1204,7 +1204,17 @@ unsafe extern "system" fn borderless_wndproc(
             return 1;
         }
         WM_CLOSE => {
+            #[link(name = "user32")]
+            unsafe extern "system" {
+                fn PostQuitMessage(exit_code: i32);
+            }
+            mark_shutting_down();
+            spawn_forced_exit_watchdog(1500);
             destroy_all_secondary_windows();
+            // SAFETY: posting WM_QUIT breaks the WinUI message loop cleanly.
+            unsafe {
+                PostQuitMessage(0);
+            }
         }
         WM_MOUSEACTIVATE => {
             return MA_ACTIVATE;
@@ -2731,7 +2741,8 @@ pub fn configure_settings_window(window: NativeWindow, dark: bool) {
                     let _ = source.SetRegionRects(NonClientRegionKind::Passthrough, &passthrough);
                 }
             }
-            ShowWindow(hwnd, SW_SHOW);
+            install_settings_live_drag_subclass(hwnd);
+            let _ = SW_SHOW;
         }
     }
 }
@@ -3544,24 +3555,198 @@ pub fn bring_window_to_top_no_activate(window: NativeWindow) {
     let _ = window;
 }
 
-/// Restores (`SW_RESTORE`) and focuses the existing main Chronos Navi window
-/// when a second `.exe` launch is intercepted by CEF Process Singleton.
-pub fn restore_and_focus_main_window() {
+static IS_SHUTTING_DOWN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Returns `true` once main-window shutdown has started.
+pub fn is_shutting_down() -> bool {
+    IS_SHUTTING_DOWN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Marks the process as shutting down so relaunch hooks never revive closing windows.
+pub fn mark_shutting_down() {
+    IS_SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Spawns a raw OS fallback watchdog (`TerminateProcess`) so no stuck WinUI loop,
+/// hidden secondary `AppWindow`, or CEF helper can ever survive in Task Manager.
+pub fn spawn_forced_exit_watchdog(delay_ms: u64) {
+    static WATCHDOG_ARMED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if WATCHDOG_ARMED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        #[cfg(target_os = "windows")]
+        {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetCurrentProcess() -> *mut core::ffi::c_void;
+                fn TerminateProcess(process: *mut core::ffi::c_void, exit_code: u32) -> i32;
+            }
+            // SAFETY: final teardown fallback after graceful shutdown timeout.
+            unsafe {
+                let _ = TerminateProcess(GetCurrentProcess(), 0);
+            }
+        }
+        std::process::exit(0);
+    });
+}
+
+#[cfg(target_os = "windows")]
+thread_local! {
+    static SETTINGS_DRAG_PROCS: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn install_settings_live_drag_subclass(hwnd: *mut core::ffi::c_void) {
+    let key = hwnd as isize;
+    let already = SETTINGS_DRAG_PROCS.with(|cell| cell.borrow().contains_key(&key));
+    if already {
+        return;
+    }
+    let prev = unsafe {
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_WNDPROC,
+            settings_live_drag_wndproc as *const () as usize as isize,
+        )
+    };
+    if prev != 0 {
+        SETTINGS_DRAG_PROCS.with(|cell| {
+            cell.borrow_mut().insert(key, prev);
+        });
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn settings_live_drag_wndproc(
+    hwnd: *mut core::ffi::c_void,
+    msg: u32,
+    w_param: usize,
+    l_param: isize,
+) -> isize {
+    const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+    const HTCAPTION: usize = 2;
+    const VK_LBUTTON: i32 = 0x01;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+
+    let key = hwnd as isize;
+    let prev_proc = SETTINGS_DRAG_PROCS.with(|cell| cell.borrow().get(&key).copied());
+    let Some(prev_proc) = prev_proc else {
+        return 0;
+    };
+
+    // Intercept caption drag and move the live frosted Acrylic HWND directly via
+    // `SetWindowPos` so Windows never draws a hollow wireframe drag outline.
+    if msg == WM_NCLBUTTONDOWN && w_param == HTCAPTION {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetCursorPos(pt: *mut WinPoint) -> i32;
+            fn GetWindowRect(hwnd: *mut core::ffi::c_void, rect: *mut WinRect) -> i32;
+            fn GetAsyncKeyState(vkey: i32) -> i16;
+            fn PeekMessageW(
+                msg: *mut u8,
+                hwnd: *mut core::ffi::c_void,
+                min: u32,
+                max: u32,
+                remove: u32,
+            ) -> i32;
+            fn TranslateMessage(msg: *const u8) -> i32;
+            fn DispatchMessageW(msg: *const u8) -> isize;
+            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+        }
+        // SAFETY: `hwnd` is our live Navi Settings HWND on the UI thread.
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+            let mut start_pt = WinPoint { x: 0, y: 0 };
+            let mut wr = WinRect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetCursorPos(&raw mut start_pt) != 0 && GetWindowRect(hwnd, &raw mut wr) != 0 {
+                let offset_x = start_pt.x - wr.left;
+                let offset_y = start_pt.y - wr.top;
+                let mut last_x = wr.left;
+                let mut last_y = wr.top;
+                let mut msg_buf = [0u8; 64];
+                while (GetAsyncKeyState(VK_LBUTTON) as u16 & 0x8000) != 0 {
+                    let mut cur = WinPoint { x: 0, y: 0 };
+                    if GetCursorPos(&raw mut cur) != 0 {
+                        let nx = cur.x - offset_x;
+                        let ny = cur.y - offset_y;
+                        if nx != last_x || ny != last_y {
+                            let _ = SetWindowPos(
+                                hwnd,
+                                core::ptr::null_mut(),
+                                nx,
+                                ny,
+                                0,
+                                0,
+                                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                            );
+                            last_x = nx;
+                            last_y = ny;
+                        }
+                    }
+                    while PeekMessageW(msg_buf.as_mut_ptr(), core::ptr::null_mut(), 0, 0, 1) != 0 {
+                        let _ = TranslateMessage(msg_buf.as_ptr());
+                        let _ = DispatchMessageW(msg_buf.as_ptr());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(4));
+                }
+                return 0;
+            }
+        }
+    }
+
+    if msg == WM_NCDESTROY {
+        SETTINGS_DRAG_PROCS.with(|cell| {
+            cell.borrow_mut().remove(&key);
+        });
+        // SAFETY: restore original WNDPROC on final destruction.
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev_proc);
+        }
+    }
+
+    // SAFETY: forward all other messages to WinUI's WNDPROC.
+    unsafe { CallWindowProcW(prev_proc, hwnd, msg, w_param, l_param) }
+}
+
+/// Restores (`SW_SHOW` + `SW_RESTORE`) and focuses the existing main Chronos Navi
+/// window when a second `.exe` launch is intercepted by CEF Process Singleton.
+/// Returns `true` if a live main window was found and focused.
+pub fn restore_and_focus_main_window() -> bool {
+    if is_shutting_down() {
+        return false;
+    }
     #[cfg(target_os = "windows")]
     {
+        const SW_SHOW: i32 = 5;
         #[link(name = "user32")]
         unsafe extern "system" {
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
             fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
         }
         if let Some(win) = find_window_by_title("Chronos Navi") {
-            // SAFETY: `win` is a live top-level HWND owned by this process.
+            // SAFETY: `win` is checked with `IsWindow` before restoring/focusing.
             unsafe {
-                let _ = ShowWindow(win.as_raw(), SW_RESTORE);
-                let _ = SetForegroundWindow(win.as_raw());
+                if IsWindow(win.as_raw()) != 0 {
+                    let _ = ShowWindow(win.as_raw(), SW_SHOW);
+                    let _ = ShowWindow(win.as_raw(), SW_RESTORE);
+                    let _ = SetForegroundWindow(win.as_raw());
+                    return true;
+                }
             }
         }
     }
+    false
 }
 
 /// Explicitly destroys all hidden or visible secondary windows (`Navi Settings`,

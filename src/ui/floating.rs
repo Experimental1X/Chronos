@@ -1383,6 +1383,7 @@ pub struct FloatingToolbarPopoverWindow {
     opacity_anim: f64,
     anim_started: bool,
     anim_start_instant: Instant,
+    dismissing_since: Option<Instant>,
     local_bookmark_title: String,
     opened_at: Instant,
     closed: bool,
@@ -1414,6 +1415,7 @@ impl Component for FloatingToolbarPopoverWindow {
             opacity_anim: 0.0,
             anim_started: false,
             anim_start_instant: Instant::now(),
+            dismissing_since: None,
             local_bookmark_title: initial_bm,
             opened_at: Instant::now(),
             closed: false,
@@ -1997,9 +1999,9 @@ impl Component for FloatingToolbarPopoverWindow {
                 let slide_offset_px = if self.snapshot.reduce_motion {
                     0
                 } else if is_bottom_caret {
-                    14
+                    16
                 } else {
-                    -14
+                    -16
                 };
                 let hello_busy = matches!(
                     self.snapshot.content,
@@ -2034,17 +2036,55 @@ impl Component for FloatingToolbarPopoverWindow {
                         host::set_window_dark_titlebar(win, !self.snapshot.is_light);
                     }
                     let seq_mismatch = self.popover_seq.load(Ordering::SeqCst) != self.seq;
-                    if !self.snapshot.visible || seq_mismatch {
-                        if self.popup_shown {
+                    if seq_mismatch {
+                        if self.popup_shown || self.dismissing_since.is_some() {
                             host::hide_floating_popup_window(win);
                             self.popup_shown = false;
                             self.anim_started = false;
+                            self.dismissing_since = None;
                             self.enter_anim = 0.0;
                             self.opacity_anim = 0.0;
                         }
                         schedule_toolbar_popover_poll(context, 28);
                         return;
                     }
+                    if !self.snapshot.visible {
+                        if self.popup_shown {
+                            if self.snapshot.reduce_motion {
+                                host::hide_floating_popup_window(win);
+                                self.popup_shown = false;
+                                self.anim_started = false;
+                                self.dismissing_since = None;
+                                self.enter_anim = 0.0;
+                                self.opacity_anim = 0.0;
+                            } else {
+                                let started = *self.dismissing_since.get_or_insert_with(Instant::now);
+                                let elapsed = started.elapsed().as_secs_f64();
+                                let close_p = crate::ui::motion::spring_popover_close(elapsed, false);
+                                let a = self.snapshot.anchor;
+                                let close_dy = if is_bottom_caret { 8.0 } else { -8.0 };
+                                let cur_y = a.y + (close_dy * close_p).round() as i32;
+                                host::move_floating_popup_pos(win, a.x, cur_y);
+                                self.opacity_anim = (1.0 - close_p).clamp(0.0, 1.0);
+                                self.enter_anim = (1.0 - close_p * 0.5).clamp(0.0, 1.0);
+                                if elapsed >= crate::ui::motion::SPRING_POPOVER_CLOSE_SECS {
+                                    host::hide_floating_popup_window(win);
+                                    self.popup_shown = false;
+                                    self.anim_started = false;
+                                    self.dismissing_since = None;
+                                    self.enter_anim = 0.0;
+                                    self.opacity_anim = 0.0;
+                                    schedule_toolbar_popover_poll(context, 28);
+                                    return;
+                                }
+                                schedule_toolbar_popover_poll(context, 12);
+                                return;
+                            }
+                        }
+                        schedule_toolbar_popover_poll(context, 28);
+                        return;
+                    }
+                    self.dismissing_since = None;
 
                     let needs_reopen = became_visible || content_changed || no_activate_changed;
                     if needs_reopen {
@@ -2143,15 +2183,22 @@ impl Component for FloatingToolbarPopoverWindow {
                                 && (!host::is_window_foreground(win) || host::is_escape_key_down())
                         };
                         if should_dismiss {
-                            self.popup_shown = false;
-                            self.anim_started = false;
                             self.snapshot.visible = false;
                             if let Ok(mut g) = self.state.lock() {
                                 g.visible = false;
                             }
-                            host::hide_floating_popup_window(win);
-                            (self.on_action)(FloatingToolbarAction::FocusLost(self.seq));
-                            schedule_toolbar_popover_poll(context, 28);
+                            if self.snapshot.reduce_motion {
+                                self.popup_shown = false;
+                                self.anim_started = false;
+                                self.dismissing_since = None;
+                                host::hide_floating_popup_window(win);
+                                (self.on_action)(FloatingToolbarAction::FocusLost(self.seq));
+                                schedule_toolbar_popover_poll(context, 28);
+                            } else {
+                                self.dismissing_since = Some(Instant::now());
+                                (self.on_action)(FloatingToolbarAction::FocusLost(self.seq));
+                                schedule_toolbar_popover_poll(context, 12);
+                            }
                             return;
                         }
                     }
@@ -2171,23 +2218,26 @@ impl Component for FloatingToolbarPopoverWindow {
                     } else {
                         let elapsed = self.anim_start_instant.elapsed().as_secs_f64();
                         let a = self.snapshot.anchor;
+                        let p = crate::ui::motion::spring_popover_open(
+                            elapsed,
+                            self.snapshot.reduce_motion,
+                        );
                         if let Some(win) = self.popup_hwnd {
-                            let slide_t = cubic_bezier_ease_out((elapsed / 0.22).clamp(0.0, 1.0));
                             let cur_y = a.y
                                 + slide_offset_px
-                                + ((-slide_offset_px) as f64 * slide_t).round() as i32;
+                                + ((-slide_offset_px) as f64 * p).round() as i32;
                             host::move_floating_popup_pos(win, a.x, cur_y);
                         }
-                        let op_t = (elapsed / 0.22).clamp(0.0, 1.0);
-                        self.opacity_anim = cubic_bezier_ease_out(op_t);
-                        if elapsed >= 0.22 {
+                        self.opacity_anim = p;
+                        self.enter_anim = p;
+                        let target_secs = if self.snapshot.reduce_motion {
+                            crate::ui::motion::REDUCE_MOTION_SECS
+                        } else {
+                            crate::ui::motion::SPRING_POPOVER_OPEN_SECS
+                        };
+                        if elapsed >= target_secs {
                             self.enter_anim = 1.0;
                             self.opacity_anim = 1.0;
-                        } else {
-                            self.enter_anim =
-                                crate::platform::composition::apple_spring_progress_params(
-                                    elapsed, 0.22, 0.84, 0.095,
-                                );
                         }
                     }
                 }

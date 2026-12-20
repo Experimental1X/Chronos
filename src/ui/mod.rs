@@ -17,6 +17,7 @@
 
 pub mod dropdown;
 pub mod floating;
+pub mod motion;
 pub mod node;
 pub mod popovers;
 pub mod render;

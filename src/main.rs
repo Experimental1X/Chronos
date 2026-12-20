@@ -38,13 +38,12 @@ fn main() -> AppResult<()> {
     let cef = cef_runtime.controller();
     let result = app::run(options, cef, services);
 
-    // Ensure hidden secondary windows are destroyed and attach a 2-second
-    // exit watchdog so no zombie `chronos-navi.exe` process can ever linger.
+    // Ensure hidden secondary windows and CEF browsers are torn down and arm
+    // the raw OS TerminateProcess watchdog so zero zombie processes can linger.
+    window::host::mark_shutting_down();
+    window::host::spawn_forced_exit_watchdog(1500);
     window::host::destroy_all_secondary_windows();
-    std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        std::process::exit(0);
-    });
+    cef_runtime.controller().close_all_browsers();
     cef_runtime.shutdown();
     if result.is_ok() {
         std::process::exit(0);

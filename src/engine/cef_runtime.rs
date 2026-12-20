@@ -201,6 +201,11 @@ impl CefController {
         self.inner.set_download_dir(dir);
     }
 
+    /// Force-closes every live CEF browser instance during application teardown.
+    pub fn close_all_browsers(&self) {
+        self.inner.close_all_browsers();
+    }
+
     /// Pauses, resumes, or cancels an active CEF download by `id`.
     pub fn control_download(&self, id: u32, action: DownloadControl) {
         self.inner.control_download(id, action);
@@ -711,7 +716,10 @@ mod imp {
         }
 
         fn handle_app_relaunch(&self, url: Option<String>) {
-            crate::window::host::restore_and_focus_main_window();
+            if crate::window::host::is_shutting_down() {
+                return;
+            }
+            let _restored = crate::window::host::restore_and_focus_main_window();
             let target_url = url.unwrap_or_else(|| crate::state::START_PAGE_TOKEN.to_owned());
             let first_win = self
                 .listeners
@@ -720,6 +728,20 @@ mod imp {
                 .and_then(|g| g.keys().copied().min());
             if let Some(wid) = first_win {
                 self.emit(wid, EngineEvent::OpenTabRequested { url: target_url });
+            }
+        }
+
+        pub(super) fn close_all_browsers(&self) {
+            let browsers: Vec<Browser> = self
+                .state
+                .lock()
+                .ok()
+                .map(|g| g.browsers.values().filter_map(|m| m.browser.clone()).collect())
+                .unwrap_or_default();
+            for browser in browsers {
+                if let Some(host) = browser.host() {
+                    host.close_browser(1);
+                }
             }
         }
 
@@ -2024,6 +2046,8 @@ mod imp {
         }
 
         pub(super) fn unregister_window(&self, _window_id: WindowId) {}
+
+        pub(super) fn close_all_browsers(&self) {}
 
         pub(super) fn ensure_tab(
             &self,
