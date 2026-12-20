@@ -72,6 +72,8 @@ pub struct FloatingDownloadsState {
     pub expected_seq: u64,
     pub should_close: bool,
     pub is_light: bool,
+    pub glass_tint: f64,
+    pub reduce_transparency: bool,
     pub owner_window: Option<NativeWindow>,
     pub top_bar_px: i32,
     pub anchor: FloatingAnchor,
@@ -85,6 +87,8 @@ impl Default for FloatingDownloadsState {
             expected_seq: 0,
             should_close: false,
             is_light: false,
+            glass_tint: 0.50,
+            reduce_transparency: false,
             owner_window: None,
             top_bar_px: 52,
             anchor: FloatingAnchor::default(),
@@ -171,27 +175,39 @@ impl Component for FloatingDownloadsWindow {
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
         let is_light = self.snapshot.is_light;
         context.window_title(self.window_title.clone());
+        let theme = if is_light {
+            WindowTheme::Light
+        } else {
+            WindowTheme::Dark
+        };
+        let backdrop = if self.snapshot.reduce_transparency {
+            WindowBackdrop::None
+        } else {
+            WindowBackdrop::Acrylic
+        };
         if self.popup_hwnd.is_none() {
-            let theme = if is_light {
-                WindowTheme::Light
-            } else {
-                WindowTheme::Dark
-            };
             context.window_visuals(
                 WindowVisuals::new()
-                    .backdrop(WindowBackdrop::Acrylic)
+                    .backdrop(backdrop)
                     .client_size(
                         self.snapshot.anchor.width_dips,
                         self.snapshot.anchor.height_dips,
                     )
                     .theme(theme),
             );
+        } else {
+            context.window_visuals(WindowVisuals::new().backdrop(backdrop).theme(theme));
         }
 
+        let alpha = popup_glass_alpha(
+            self.snapshot.glass_tint,
+            is_light,
+            self.snapshot.reduce_transparency,
+        );
         let card_bg = if is_light {
-            Color::argb(0xBD, 0xF8, 0xF8, 0xFA)
+            Color::argb(alpha, 0xFF, 0xFF, 0xFF)
         } else {
-            Color::argb(0xAD, 0x20, 0x22, 0x28)
+            Color::argb(alpha, 0x1C, 0x1C, 0x22)
         };
         let card_border = if is_light {
             Color::argb(0xA8, 0xFF, 0xFF, 0xFF)
@@ -727,6 +743,8 @@ pub struct FloatingSuggestionsState {
     pub version: u64,
     pub should_close: bool,
     pub is_light: bool,
+    pub glass_tint: f64,
+    pub reduce_transparency: bool,
     pub owner_window: Option<NativeWindow>,
     pub top_bar_px: i32,
     pub anchor: FloatingAnchor,
@@ -739,6 +757,8 @@ impl Default for FloatingSuggestionsState {
             version: 0,
             should_close: false,
             is_light: false,
+            glass_tint: 0.50,
+            reduce_transparency: false,
             owner_window: None,
             top_bar_px: 52,
             anchor: FloatingAnchor::default(),
@@ -808,27 +828,39 @@ impl Component for FloatingSuggestionsWindow {
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
         let is_light = self.snapshot.is_light;
         context.window_title(self.window_title.clone());
+        let theme = if is_light {
+            WindowTheme::Light
+        } else {
+            WindowTheme::Dark
+        };
+        let backdrop = if self.snapshot.reduce_transparency {
+            WindowBackdrop::None
+        } else {
+            WindowBackdrop::Acrylic
+        };
         if self.popup_hwnd.is_none() {
-            let theme = if is_light {
-                WindowTheme::Light
-            } else {
-                WindowTheme::Dark
-            };
             context.window_visuals(
                 WindowVisuals::new()
-                    .backdrop(WindowBackdrop::Acrylic)
+                    .backdrop(backdrop)
                     .client_size(
                         self.snapshot.anchor.width_dips,
                         self.snapshot.anchor.height_dips,
                     )
                     .theme(theme),
             );
+        } else {
+            context.window_visuals(WindowVisuals::new().backdrop(backdrop).theme(theme));
         }
 
+        let alpha = popup_glass_alpha(
+            self.snapshot.glass_tint,
+            is_light,
+            self.snapshot.reduce_transparency,
+        );
         let card_bg = if is_light {
-            Color::argb(0xBD, 0xF8, 0xF8, 0xFA)
+            Color::argb(alpha, 0xFF, 0xFF, 0xFF)
         } else {
-            Color::argb(0xAD, 0x20, 0x22, 0x28)
+            Color::argb(alpha, 0x1C, 0x1C, 0x22)
         };
         let card_border = if is_light {
             Color::argb(0xA8, 0xFF, 0xFF, 0xFF)
@@ -1221,6 +1253,9 @@ pub struct FloatingToolbarPopoverState {
     pub visible: bool,
     pub should_close: bool,
     pub is_light: bool,
+    pub glass_tint: f64,
+    pub reduce_transparency: bool,
+    pub reduce_motion: bool,
     pub owner_window: Option<NativeWindow>,
     pub top_bar_px: i32,
     pub no_activate: bool,
@@ -1372,21 +1407,28 @@ impl Component for FloatingToolbarPopoverWindow {
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
         let is_light = self.snapshot.is_light;
         context.window_title(self.window_title.clone());
+        let theme = if is_light {
+            WindowTheme::Light
+        } else {
+            WindowTheme::Dark
+        };
+        let backdrop = if self.snapshot.reduce_transparency {
+            WindowBackdrop::None
+        } else {
+            WindowBackdrop::Acrylic
+        };
         if self.popup_hwnd.is_none() {
-            let theme = if is_light {
-                WindowTheme::Light
-            } else {
-                WindowTheme::Dark
-            };
             context.window_visuals(
                 WindowVisuals::new()
-                    .backdrop(WindowBackdrop::Acrylic)
+                    .backdrop(backdrop)
                     .client_size(
                         self.snapshot.anchor.width_dips,
                         self.snapshot.anchor.height_dips,
                     )
                     .theme(theme),
             );
+        } else {
+            context.window_visuals(WindowVisuals::new().backdrop(backdrop).theme(theme));
         }
 
         let caret = Border::new()
@@ -1936,7 +1978,13 @@ impl Component for FloatingToolbarPopoverWindow {
                     self.snapshot.content,
                     FloatingToolbarContent::StartPageEdit { .. }
                 );
-                let slide_offset_px = if is_bottom_caret { 10 } else { -10 };
+                let slide_offset_px = if self.snapshot.reduce_motion {
+                    0
+                } else if is_bottom_caret {
+                    8
+                } else {
+                    -8
+                };
                 let hello_busy = matches!(
                     self.snapshot.content,
                     FloatingToolbarContent::VaultQuick {
@@ -1982,7 +2030,8 @@ impl Component for FloatingToolbarPopoverWindow {
                         return;
                     }
 
-                    if became_visible || anchor_changed || content_changed || no_activate_changed {
+                    let needs_reopen = became_visible || content_changed || no_activate_changed;
+                    if needs_reopen {
                         let a = self.snapshot.anchor;
                         host::hide_floating_popup_window(win);
                         host::reposition_floating_popup_window(
@@ -2002,9 +2051,23 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.enter_anim = 0.0;
                         self.opacity_anim = 0.0;
                         self.anim_started = false;
+                    } else if anchor_changed && self.popup_shown {
+                        // Reposition in-place without hiding/re-animating (prevents
+                        // Passwords Vault or Share from bouncing open twice).
+                        let a = self.snapshot.anchor;
+                        host::reposition_floating_popup_window(
+                            win,
+                            a.x,
+                            a.y,
+                            a.width,
+                            a.height,
+                            self.snapshot.no_activate,
+                        );
                     } else if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
-                        let required_ticks = if self.is_fresh_spawn { 2 } else { 1 };
+                        // Wait 2 layout ticks so WinUI finishes UpdateLayout() with populated
+                        // children before revealing the HWND (prevents blank grey slabs).
+                        let required_ticks = 2;
                         if self.paint_wait_ticks >= required_ticks {
                             if self.popover_seq.load(Ordering::SeqCst) != self.seq
                                 || !self.snapshot.visible
@@ -2014,9 +2077,15 @@ impl Component for FloatingToolbarPopoverWindow {
                                 return;
                             }
                             let a = self.snapshot.anchor;
-                            self.enter_anim = 0.0;
-                            self.opacity_anim = 0.0;
-                            self.anim_started = false;
+                            if self.snapshot.reduce_motion {
+                                self.enter_anim = 1.0;
+                                self.opacity_anim = 1.0;
+                                self.anim_started = true;
+                            } else {
+                                self.enter_anim = 0.0;
+                                self.opacity_anim = 0.0;
+                                self.anim_started = false;
+                            }
                             host::move_floating_popup_pos(win, a.x, a.y + slide_offset_px);
                             host::show_floating_popup_window(win, self.snapshot.no_activate);
                             if !self.snapshot.no_activate {
@@ -2155,4 +2224,17 @@ fn cubic_bezier_ease_out(t: f64) -> f64 {
         }
     }
     sample((lo + hi) * 0.5, Y1, Y2).clamp(0.0, 1.0)
+}
+
+fn popup_glass_alpha(tint: f64, is_light: bool, reduce_transparency: bool) -> u8 {
+    if reduce_transparency {
+        return 0xFF;
+    }
+    let t = tint.clamp(0.0, 1.0);
+    let frac = if is_light {
+        0.18 + 0.68 * t
+    } else {
+        0.16 + 0.70 * t
+    };
+    (frac * 255.0).round().clamp(36.0, 232.0) as u8
 }

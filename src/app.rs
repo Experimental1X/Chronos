@@ -435,7 +435,22 @@ impl ChronosNaviApp {
         let show_full = self.services.snapshot_config().show_full_url;
         if let Some(tab) = self.tabs.active_tab() {
             self.address_draft = display_url_for(&tab.url, show_full, self.address_editing);
+            self.services.set_active_tab_url(&tab.url);
         }
+        let open_hosts: Vec<String> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|t| {
+                let d = extract_clean_domain(&t.url);
+                if d.is_empty() || d == "Start Page" {
+                    None
+                } else {
+                    Some(d)
+                }
+            })
+            .collect();
+        self.services.set_open_site_hosts(open_hosts);
     }
 
     fn capture_tab_thumbnail(&mut self, tab_id: TabId) {
@@ -1085,13 +1100,69 @@ impl ChronosNaviApp {
             SuggestionTarget,
         )> = Vec::new();
 
+        // Score candidates strictly by priority tier:
+        // Tier 0: exact host match, Tier 1: host prefix match (e.g. `fi` -> `filecr.com`),
+        // Tier 2: title prefix match, Tier 3: substring match.
+        let score_candidate = |title: &str, url: &str| -> Option<u8> {
+            let host = extract_clean_domain(url).to_ascii_lowercase();
+            let norm_host = host.strip_prefix("www.").unwrap_or(&host);
+            let title_lo = title.to_ascii_lowercase();
+            let url_lo = url.to_ascii_lowercase();
+            if !norm_host.is_empty() && norm_host == needle {
+                Some(0)
+            } else if !norm_host.is_empty() && norm_host.starts_with(&needle) {
+                Some(1)
+            } else if title_lo.starts_with(&needle) {
+                Some(2)
+            } else if norm_host.contains(&needle)
+                || title_lo.contains(&needle)
+                || url_lo.contains(&needle)
+            {
+                Some(3)
+            } else {
+                None
+            }
+        };
+
+        let mut ranked_candidates: Vec<(u8, String, String)> = Vec::new();
+        for (title, url) in &self.history {
+            if let Some(tier) = score_candidate(title, url) {
+                ranked_candidates.push((tier, title.clone(), url.clone()));
+            }
+        }
+        for bm in &cfg.bookmarks {
+            if bm.url != START_PAGE_TOKEN
+                && let Some(tier) = score_candidate(&bm.title, &bm.url)
+            {
+                ranked_candidates.push((tier, bm.title.clone(), bm.url.clone()));
+            }
+        }
+        if cfg.include_navi_suggestions {
+            let favorites: [(&str, &str); 4] = [
+                ("DuckDuckGo Search", "https://duckduckgo.com"),
+                ("YouTube", "https://www.youtube.com"),
+                ("GitHub", "https://github.com"),
+                ("Wikipedia", "https://en.wikipedia.org"),
+            ];
+            for (title, url) in favorites {
+                if let Some(tier) = score_candidate(title, url) {
+                    ranked_candidates.push((tier, title.to_owned(), url.to_owned()));
+                }
+            }
+        }
+        ranked_candidates.sort_by_key(|(tier, _, _)| *tier);
+        let mut seen_urls: Vec<String> = Vec::new();
+        ranked_candidates.retain(|(_, _, url)| {
+            let key = url.to_ascii_lowercase();
+            if seen_urls.contains(&key) {
+                false
+            } else {
+                seen_urls.push(key);
+                true
+            }
+        });
+
         // 1. Top Hit
-        let favorites: [(&str, &str); 4] = [
-            ("DuckDuckGo Search", "https://duckduckgo.com"),
-            ("YouTube", "https://www.youtube.com"),
-            ("GitHub", "https://github.com"),
-            ("Wikipedia", "https://en.wikipedia.org"),
-        ];
         if !query.contains(' ') && (query.contains('.') || query.starts_with("localhost")) {
             let url = normalize_input_url(query, cfg.search_engine);
             let fav = self.favicon_for_url(&url);
@@ -1102,25 +1173,13 @@ impl ChronosNaviApp {
                 fav,
                 SuggestionTarget::Navigate(url),
             ));
-        } else if let Some((title, url)) = self.history.iter().find(|(t, u)| {
-            t.to_ascii_lowercase().contains(&needle) || u.to_ascii_lowercase().contains(&needle)
-        }) {
+        } else if let Some((_, title, url)) = ranked_candidates.first() {
             out.push((
                 "Top Hit",
                 title.clone(),
                 url.clone(),
                 self.favicon_for_url(url),
                 SuggestionTarget::Navigate(url.clone()),
-            ));
-        } else if let Some((title, url)) = favorites.iter().find(|(t, u)| {
-            t.to_ascii_lowercase().contains(&needle) || u.to_ascii_lowercase().contains(&needle)
-        }) {
-            out.push((
-                "Top Hit",
-                (*title).to_owned(),
-                (*url).to_owned(),
-                self.favicon_for_url(url),
-                SuggestionTarget::Navigate((*url).to_owned()),
             ));
         } else {
             out.push((
@@ -1157,58 +1216,36 @@ impl ChronosNaviApp {
             }
         }
 
-        // 3. Bookmarks & History
+        // 3. Bookmarks & History (ordered strictly by priority tier)
         let mut hist_hits = 0usize;
-        for (title, url) in &self.history {
-            if hist_hits >= 3 {
-                break;
-            }
-            if out.iter().any(|(_, _, sub, _, _)| sub == url) {
-                continue;
-            }
-            if title.to_ascii_lowercase().contains(&needle)
-                || url.to_ascii_lowercase().contains(&needle)
-            {
-                out.push((
-                    "Bookmarks & History",
-                    title.clone(),
-                    url.clone(),
-                    self.favicon_for_url(url),
-                    SuggestionTarget::Navigate(url.clone()),
-                ));
-                hist_hits += 1;
-            }
-        }
-        for (title, url) in favorites {
+        for (_, title, url) in &ranked_candidates {
             if hist_hits >= 4 {
                 break;
             }
             if out.iter().any(|(_, _, sub, _, _)| sub == url) {
                 continue;
             }
-            if title.to_ascii_lowercase().contains(&needle)
-                || url.to_ascii_lowercase().contains(&needle)
-            {
-                out.push((
-                    "Bookmarks & History",
-                    title.to_owned(),
-                    url.to_owned(),
-                    self.favicon_for_url(url),
-                    SuggestionTarget::Navigate(url.to_owned()),
-                ));
-                hist_hits += 1;
-            }
+            out.push((
+                "Bookmarks & History",
+                title.clone(),
+                url.clone(),
+                self.favicon_for_url(url),
+                SuggestionTarget::Navigate(url.clone()),
+            ));
+            hist_hits += 1;
         }
 
         // 4. Search Suggestions
-        for s in self.remote_suggestions.iter().take(5) {
-            out.push((
-                "Search Suggestions",
-                s.clone(),
-                String::new(),
-                None,
-                SuggestionTarget::Navigate(s.clone()),
-            ));
+        if cfg.include_search_suggestions {
+            for s in self.remote_suggestions.iter().take(5) {
+                out.push((
+                    "Search Suggestions",
+                    s.clone(),
+                    String::new(),
+                    None,
+                    SuggestionTarget::Navigate(s.clone()),
+                ));
+            }
         }
 
         out
@@ -1327,6 +1364,26 @@ impl ChronosNaviApp {
                         let _ = sender.send(Message::Shortcut(action));
                     }),
                 );
+                let init_cfg = self.services.snapshot_config();
+                window::host::set_window_class_background(win, init_cfg.theme.is_light());
+                self.services.prune_history();
+                if !self.tabs.is_private_window()
+                    && !self
+                        .services
+                        .settings_window_open
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    if let Ok(mut ctrl) = self.services.settings_control.lock() {
+                        ctrl.visible = false;
+                    }
+                    let prewarm_input = ui::settings::SettingsInput {
+                        services: self.services.clone(),
+                        initial_pane: SettingsPane::General,
+                    };
+                    let _ = context.open_window(View::component::<ui::settings::SettingsWindow>(
+                        prewarm_input,
+                    ));
+                }
                 self.native_window = Some(win);
             }
         }
@@ -1980,6 +2037,9 @@ impl ChronosNaviApp {
         {
             guard.expected_seq = expected_seq;
             guard.is_light = is_light;
+            guard.glass_tint = cfg.glass_tint;
+            guard.reduce_transparency = cfg.reduce_transparency;
+            guard.reduce_motion = cfg.reduce_motion;
             guard.owner_window = self.native_window;
             guard.top_bar_px = top_bar_px;
             guard.anchor = anchor;
@@ -1993,6 +2053,9 @@ impl ChronosNaviApp {
             expected_seq,
             should_close: false,
             is_light,
+            glass_tint: cfg.glass_tint,
+            reduce_transparency: cfg.reduce_transparency,
+            reduce_motion: cfg.reduce_motion,
             owner_window: self.native_window,
             top_bar_px,
             anchor,
@@ -2168,6 +2231,9 @@ impl ChronosNaviApp {
             && let Ok(mut guard) = state.lock()
         {
             guard.is_light = is_light;
+            guard.glass_tint = cfg.glass_tint;
+            guard.reduce_transparency = cfg.reduce_transparency;
+            guard.reduce_motion = cfg.reduce_motion;
             guard.owner_window = self.native_window;
             guard.top_bar_px = top_bar_px;
             guard.anchor = anchor;
@@ -2180,6 +2246,9 @@ impl ChronosNaviApp {
             version: 1,
             should_close: false,
             is_light,
+            glass_tint: cfg.glass_tint,
+            reduce_transparency: cfg.reduce_transparency,
+            reduce_motion: cfg.reduce_motion,
             owner_window: self.native_window,
             top_bar_px,
             anchor,
@@ -2578,6 +2647,9 @@ impl ChronosNaviApp {
             guard.expected_seq = expected_seq;
             guard.visible = true;
             guard.is_light = is_light;
+            guard.glass_tint = cfg.glass_tint;
+            guard.reduce_transparency = cfg.reduce_transparency;
+            guard.reduce_motion = cfg.reduce_motion;
             guard.owner_window = self.native_window;
             guard.top_bar_px = top_bar_px;
             guard.no_activate = no_activate;
@@ -2597,6 +2669,9 @@ impl ChronosNaviApp {
             visible: true,
             should_close: false,
             is_light,
+            glass_tint: cfg.glass_tint,
+            reduce_transparency: cfg.reduce_transparency,
+            reduce_motion: cfg.reduce_motion,
             owner_window: self.native_window,
             top_bar_px,
             no_activate,
@@ -3121,6 +3196,24 @@ impl Component for ChronosNaviApp {
         let row0_h = cfg.tab_bar_mode.top_bar_height();
         let row1_h = cfg.tab_bar_mode.tab_strip_height();
 
+        let start_page_backdrop: View = if active_url == START_PAGE_TOKEN
+            && !self.tabs.is_private_window()
+            && cfg.show_start_page_background
+        {
+            if let Some((r, g, b)) = start_page_wallpaper_top_rgb(&cfg, false) {
+                Border::new()
+                    .grid_row(0)
+                    .grid_row_span(3)
+                    .grid_column(0)
+                    .background(Brush::from(Color::argb(0x3E, r, g, b)))
+                    .into()
+            } else {
+                View::empty()
+            }
+        } else {
+            View::empty()
+        };
+
         let root_bg = Color::argb(0x00, 0x00, 0x00, 0x00);
         let shell = Grid::new()
             .columns([GridLength::Star(1.0)])
@@ -3129,7 +3222,13 @@ impl Component for ChronosNaviApp {
                 GridLength::Pixel(row1_h),
                 GridLength::Star(1.0),
             ])
-            .children((top_bar_wrap, tab_strip_wrap, main_pane, sidebar_view));
+            .children((
+                start_page_backdrop,
+                top_bar_wrap,
+                tab_strip_wrap,
+                main_pane,
+                sidebar_view,
+            ));
         Border::new()
             .background(Brush::from(root_bg))
             .content(shell)
@@ -4429,6 +4528,9 @@ impl Component for ChronosNaviApp {
                     let is_light = cfg.theme.is_light();
                     if is_light != self.last_is_light {
                         self.last_is_light = is_light;
+                        if let Some(win) = self.native_window {
+                            window::host::set_window_class_background(win, is_light);
+                        }
                         self.cef.set_color_scheme(cfg.theme.web_color_scheme());
                         let start_tabs: Vec<TabId> = self
                             .tabs
@@ -4458,6 +4560,33 @@ impl Component for ChronosNaviApp {
                     }
                     if !self.address_editing {
                         self.sync_address_from_active();
+                    }
+                    if let Some(st) = self.toolbar_popover_state.as_ref()
+                        && let Ok(mut guard) = st.lock()
+                    {
+                        guard.is_light = is_light;
+                        guard.glass_tint = cfg.glass_tint;
+                        guard.reduce_transparency = cfg.reduce_transparency;
+                        guard.reduce_motion = cfg.reduce_motion;
+                        guard.version = guard.version.wrapping_add(1);
+                    }
+                    if let Some(st) = self.downloads_popup_state.as_ref()
+                        && let Ok(mut guard) = st.lock()
+                    {
+                        guard.is_light = is_light;
+                        guard.glass_tint = cfg.glass_tint;
+                        guard.reduce_transparency = cfg.reduce_transparency;
+                        guard.reduce_motion = cfg.reduce_motion;
+                        guard.version = guard.version.wrapping_add(1);
+                    }
+                    if let Some(st) = self.suggestions_popup_state.as_ref()
+                        && let Ok(mut guard) = st.lock()
+                    {
+                        guard.is_light = is_light;
+                        guard.glass_tint = cfg.glass_tint;
+                        guard.reduce_transparency = cfg.reduce_transparency;
+                        guard.reduce_motion = cfg.reduce_motion;
+                        guard.version = guard.version.wrapping_add(1);
                     }
                     self.refresh_chrome_tint(context);
                     self.sync_viewports(context);

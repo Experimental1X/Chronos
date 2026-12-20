@@ -910,9 +910,68 @@ pub fn default_bookmarks() -> Vec<BookmarkEntry> {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+/// Policy for "Organize Tabs" in Safari Tabs settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum OrganizeTabsMode {
+    #[default]
+    Off,
+    ShowRelatedTabs,
+    GroupByWebsite,
+}
+
+impl OrganizeTabsMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::ShowRelatedTabs, Self::GroupByWebsite];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::ShowRelatedTabs => "Show Related Tabs",
+            Self::GroupByWebsite => "Group by Website",
+        }
+    }
+
+    pub fn to_index(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::ShowRelatedTabs => 1,
+            Self::GroupByWebsite => 2,
+        }
+    }
+
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::ShowRelatedTabs,
+            2 => Self::GroupByWebsite,
+            _ => Self::Off,
+        }
+    }
+}
+
+/// Per-website permission or behavior override stored in `settings.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteRuleEntry {
+    pub host: String,
+    pub category: String,
+    pub policy: String,
+}
+
+/// Saved local contact entry for AutoFill ("Using information from contacts").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutofillContactEntry {
+    pub name: String,
+    pub email: String,
+    pub phone: String,
+    pub address: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 pub struct BrowserConfigData {
     pub tab_bar_mode: TabBarMode,
-    /// Golden Gate Liquid Glass transparency (`0.0` = Clear, `0.75` = Default, `1.0` = Tinted).
+    /// Golden Gate Liquid Glass transparency (`0.0` = Clear, `0.50` = Medium, `1.0` = Tinted).
+    #[serde(alias = "liquid_glass_tint")]
     pub glass_tint: f64,
     pub theme: ThemePreference,
     pub show_color_in_compact_tab_bar: bool,
@@ -988,6 +1047,26 @@ pub struct BrowserConfigData {
     pub fingerprinting_protection: FingerprintingProtectionMode,
     pub reduce_motion: bool,
     pub bookmarks: Vec<BookmarkEntry>,
+    #[serde(default = "default_true")]
+    pub autofill_contacts: bool,
+    #[serde(default = "default_true")]
+    pub autofill_other_forms: bool,
+    #[serde(default = "default_true")]
+    pub autofill_suggest_strong_passwords: bool,
+    #[serde(default = "default_true")]
+    pub include_navi_suggestions: bool,
+    #[serde(default = "default_true")]
+    pub privacy_preserving_ad_measurement: bool,
+    #[serde(default)]
+    pub organize_tabs_mode: OrganizeTabsMode,
+    #[serde(default)]
+    pub screen_sharing_permission: SitePermissionPolicy,
+    #[serde(default)]
+    pub per_site_overrides: Vec<SiteRuleEntry>,
+    #[serde(default)]
+    pub saved_contacts: Vec<AutofillContactEntry>,
+    #[serde(default)]
+    pub saved_other_forms: Vec<(String, String)>,
     #[serde(skip)]
     pub version: u64,
 }
@@ -996,7 +1075,7 @@ impl Default for BrowserConfigData {
     fn default() -> Self {
         Self {
             tab_bar_mode: TabBarMode::Compact,
-            glass_tint: 0.75,
+            glass_tint: 0.50,
             theme: ThemePreference::System,
             show_color_in_compact_tab_bar: true,
             always_show_website_titles: true,
@@ -1070,6 +1149,16 @@ impl Default for BrowserConfigData {
             fingerprinting_protection: FingerprintingProtectionMode::AllBrowsing,
             reduce_motion: false,
             bookmarks: default_bookmarks(),
+            autofill_contacts: true,
+            autofill_other_forms: true,
+            autofill_suggest_strong_passwords: true,
+            include_navi_suggestions: true,
+            privacy_preserving_ad_measurement: true,
+            organize_tabs_mode: OrganizeTabsMode::Off,
+            screen_sharing_permission: SitePermissionPolicy::Ask,
+            per_site_overrides: Vec::new(),
+            saved_contacts: Vec::new(),
+            saved_other_forms: Vec::new(),
             version: 1,
         }
     }
@@ -1159,6 +1248,8 @@ pub struct AppServices {
     pub user_data_dir: PathBuf,
     pub settings_window_open: Arc<std::sync::atomic::AtomicBool>,
     pub settings_control: Arc<Mutex<SettingsWindowControl>>,
+    pub active_tab_url: Arc<Mutex<String>>,
+    pub open_site_hosts: Arc<Mutex<Vec<String>>>,
 }
 
 impl std::fmt::Debug for AppServices {
@@ -1189,6 +1280,8 @@ impl AppServices {
             user_data_dir,
             settings_window_open: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             settings_control: Arc::new(Mutex::new(SettingsWindowControl::default())),
+            active_tab_url: Arc::new(Mutex::new(START_PAGE_TOKEN.to_owned())),
+            open_site_hosts: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -1322,6 +1415,129 @@ impl AppServices {
     pub fn take_command(&self) -> Option<CrossWindowCommand> {
         self.pending_command.lock().ok().and_then(|mut g| g.take())
     }
+
+    pub fn set_active_tab_url(&self, url: &str) {
+        if let Ok(mut guard) = self.active_tab_url.lock() {
+            *guard = url.to_owned();
+        }
+    }
+
+    pub fn active_tab_url(&self) -> String {
+        self.active_tab_url
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| START_PAGE_TOKEN.to_owned())
+    }
+
+    pub fn set_open_site_hosts(&self, hosts: Vec<String>) {
+        if let Ok(mut guard) = self.open_site_hosts.lock() {
+            *guard = hosts;
+        }
+    }
+
+    pub fn open_site_hosts(&self) -> Vec<String> {
+        self.open_site_hosts
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    /// Prunes history entries older than the active `HistoryRetention` cutoff.
+    pub fn prune_history(&self) -> usize {
+        let retention = self.snapshot_config().history_retention;
+        let max_age_secs: u64 = match retention {
+            HistoryRetention::AfterOneDay => 86_400,
+            HistoryRetention::AfterOneWeek => 7 * 86_400,
+            HistoryRetention::AfterTwoWeeks => 14 * 86_400,
+            HistoryRetention::AfterOneMonth => 30 * 86_400,
+            HistoryRetention::AfterOneYear => 365 * 86_400,
+            HistoryRetention::Manually => return 0,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let cutoff = now.saturating_sub(max_age_secs);
+        if let Ok(mut guard) = self.history.lock() {
+            let before = guard.len();
+            guard.retain(|e| e.timestamp == 0 || e.timestamp >= cutoff);
+            let removed = before.saturating_sub(guard.len());
+            if removed > 0 {
+                let snap = guard.clone();
+                drop(guard);
+                save_history_to_dir(&snap, &self.user_data_dir);
+            }
+            return removed;
+        }
+        0
+    }
+
+    /// Returns stored website domains (host + entry count) from local history & open tabs.
+    pub fn website_data_domains(&self) -> Vec<(String, usize)> {
+        let mut counts: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        for entry in self.snapshot_history() {
+            let host = entry
+                .url
+                .strip_prefix("https://")
+                .or_else(|| entry.url.strip_prefix("http://"))
+                .and_then(|r| r.split(['/', '?', '#']).next())
+                .unwrap_or("")
+                .trim_start_matches("www.")
+                .to_ascii_lowercase();
+            if !host.is_empty() && host.contains('.') {
+                *counts.entry(host).or_insert(0) += 1;
+            }
+        }
+        for host in self.open_site_hosts() {
+            let clean = host.trim_start_matches("www.").to_ascii_lowercase();
+            if !clean.is_empty() && clean.contains('.') {
+                counts.entry(clean).or_insert(1);
+            }
+        }
+        counts.into_iter().collect()
+    }
+
+    /// Removes stored history & per-site overrides for a specific domain.
+    pub fn remove_website_data_for_host(&self, host: &str) {
+        let needle = host.trim_start_matches("www.").to_ascii_lowercase();
+        if needle.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.history.lock() {
+            guard.retain(|e| {
+                let h = e
+                    .url
+                    .strip_prefix("https://")
+                    .or_else(|| e.url.strip_prefix("http://"))
+                    .and_then(|r| r.split(['/', '?', '#']).next())
+                    .unwrap_or("")
+                    .trim_start_matches("www.")
+                    .to_ascii_lowercase();
+                h != needle
+            });
+            let snap = guard.clone();
+            drop(guard);
+            save_history_to_dir(&snap, &self.user_data_dir);
+        }
+        let _ = self.update_config(|cfg| {
+            cfg.per_site_overrides
+                .retain(|r| r.host.trim_start_matches("www.").to_ascii_lowercase() != needle);
+        });
+    }
+
+    /// Clears all local history, tracker stats, and per-site stored data.
+    pub fn clear_all_website_data(&self) {
+        if let Ok(mut guard) = self.history.lock() {
+            guard.clear();
+            drop(guard);
+            save_history_to_dir(&[], &self.user_data_dir);
+        }
+        self.ledger.clear_stats();
+        let _ = self.update_config(|cfg| {
+            cfg.per_site_overrides.clear();
+        });
+    }
 }
 
 fn load_history_from_dir(user_data_dir: &Path) -> Vec<HistoryEntry> {
@@ -1386,17 +1602,80 @@ pub struct DiscoveredExtension {
     pub icon_path: Option<PathBuf>,
 }
 
+fn resolve_manifest_locale_message(
+    dir: &Path,
+    raw_name: &str,
+    default_locale: Option<&str>,
+) -> Option<String> {
+    let key = raw_name
+        .strip_prefix("__MSG_")
+        .and_then(|s| s.strip_suffix("__"))?
+        .trim();
+    if key.is_empty() {
+        return None;
+    }
+    let locales_dir = dir.join("_locales");
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(loc) = default_locale
+        && !loc.trim().is_empty()
+    {
+        let clean = loc.trim();
+        candidates.push(locales_dir.join(clean).join("messages.json"));
+        candidates.push(
+            locales_dir
+                .join(clean.replace('-', "_"))
+                .join("messages.json"),
+        );
+    }
+    candidates.push(locales_dir.join("en").join("messages.json"));
+    candidates.push(locales_dir.join("en_US").join("messages.json"));
+    if let Ok(entries) = std::fs::read_dir(&locales_dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let p = entry.path().join("messages.json");
+            if p.is_file() && !candidates.contains(&p) {
+                candidates.push(p);
+            }
+        }
+    }
+    let key_lower = key.to_ascii_lowercase();
+    for msg_path in candidates {
+        let Ok(raw) = std::fs::read_to_string(&msg_path) else {
+            continue;
+        };
+        let stripped = raw.trim_start_matches('\u{FEFF}');
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str(stripped) else {
+            continue;
+        };
+        for (k, v) in map {
+            if k.to_ascii_lowercase() == key_lower
+                && let Some(msg) = v.get("message").and_then(|m| m.as_str())
+            {
+                let trimmed = msg.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
 fn parse_manifest_extension(dir: &Path, id_key: String) -> Option<DiscoveredExtension> {
     let manifest_path = dir.join("manifest.json");
     let raw = std::fs::read_to_string(&manifest_path).ok()?;
-    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let stripped = raw.trim_start_matches('\u{FEFF}');
+    let val: serde_json::Value = serde_json::from_str(stripped).ok()?;
+    let default_locale = val.get("default_locale").and_then(|v| v.as_str());
     let raw_name = val
         .get("name")
         .and_then(|v| v.as_str())
         .unwrap_or(&id_key)
         .trim()
         .to_owned();
-    let name = if raw_name.starts_with("__MSG_") || raw_name.is_empty() {
+    let name = if raw_name.starts_with("__MSG_") {
+        resolve_manifest_locale_message(dir, &raw_name, default_locale)
+            .unwrap_or_else(|| id_key.clone())
+    } else if raw_name.is_empty() {
         id_key.clone()
     } else {
         raw_name
@@ -1524,9 +1803,38 @@ pub fn discover_rich_extensions(user_data_dir: &Path) -> Vec<DiscoveredExtension
         &mut found,
     );
 
-    found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    found.dedup_by(|a, b| a.id == b.id);
-    found
+    // Deduplicate case-insensitively by lowercase ID (stripping `.crx` when an
+    // unpacked manifest folder with the same ID exists), preferring Chrome Extension
+    // folders with parsed manifests over raw folders or stray `.crx` packages.
+    let mut best_by_id: std::collections::HashMap<String, DiscoveredExtension> =
+        std::collections::HashMap::new();
+    let rank = |ext: &DiscoveredExtension| -> u8 {
+        match ext.kind.as_str() {
+            "Chrome Extension" => 3,
+            "Unpacked Extension" => 2,
+            "Chrome Package (.crx)" => 1,
+            _ => 2,
+        }
+    };
+    for ext in found {
+        let lower_id = ext.id.trim().to_ascii_lowercase();
+        let norm_id = lower_id.strip_suffix(".crx").unwrap_or(&lower_id).to_owned();
+        let replace = match best_by_id.get(&norm_id) {
+            None => true,
+            Some(existing) => {
+                let r_new = rank(&ext);
+                let r_old = rank(existing);
+                r_new > r_old
+                    || (r_new == r_old && ext.icon_path.is_some() && existing.icon_path.is_none())
+            }
+        };
+        if replace {
+            best_by_id.insert(norm_id, ext);
+        }
+    }
+    let mut deduped: Vec<DiscoveredExtension> = best_by_id.into_values().collect();
+    deduped.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    deduped
 }
 
 /// Removes an installed extension folder or local script file from disk.

@@ -10,17 +10,21 @@ use windows_reactor::{
     ComponentContext, ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt,
     GridLength, HorizontalAlignment, Image, Key, LayoutControl, Orientation, PasswordBox,
     PasswordRevealMode, ResourceOverrides, ResourceValue, ScrollBarVisibility, ScrollViewer,
-    StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness, VerticalAlignment,
+    Slider, StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness,
+    VerticalAlignment,
     View, ViewContext, WindowBackdrop, WindowVisuals,
 };
 
 use crate::engine::process;
 use crate::state::{
-    AppServices, AutoCloseTabs, AutoPlayPolicy, BookmarkFolder, BrowserConfigData,
+    AppServices, AutoCloseTabs, AutoPlayPolicy, AutofillContactEntry, BookmarkFolder,
+    BrowserConfigData,
     CrossWindowCommand, DiscoveredExtension, DohProvider, DownloadListRetention, ExtensionEntry,
     FingerprintingProtectionMode, HistoryRetention, MinimumFontSize, NewPageBehavior,
-    NotifyInterval, NotifyWatcher, PageZoomLevel, PopupPolicy, ProfileRecord, START_PAGE_TOKEN,
-    SearchEngine, SettingsPane, SitePermissionPolicy, StartupBehavior, TabOpenBehavior,
+    NotifyInterval, NotifyWatcher, OrganizeTabsMode, PageZoomLevel, PopupPolicy, ProfileRecord,
+    START_PAGE_TOKEN,
+    SearchEngine, SettingsPane, SitePermissionPolicy, SiteRuleEntry, StartupBehavior,
+    TabOpenBehavior,
     ThemePreference, TranslationLanguage, discover_rich_extensions, uninstall_extension_path,
 };
 use crate::tabs::{TabBarMode, ToolbarItemId};
@@ -167,6 +171,32 @@ pub enum SettingsMessage {
     ToggleTabHighlightsAllItems(bool),
     SetFingerprintingProtection(Option<usize>),
     ToggleReduceMotion(bool),
+    SetGlassTintSlider(f64),
+    SetHomeToCurrentPage,
+    SetOrganizeTabsMode(Option<usize>),
+    ToggleAutoFillContacts(bool),
+    ToggleAutoFillOtherForms(bool),
+    ToggleAutoFillSuggestStrong(bool),
+    ToggleAutoFillContactsPanel,
+    ToggleAutoFillOtherPanel,
+    ContactNameDraft(String),
+    ContactEmailDraft(String),
+    ContactPhoneDraft(String),
+    SaveAutofillContact,
+    DeleteAutofillContact(usize),
+    OtherFormKeyDraft(String),
+    OtherFormValDraft(String),
+    SaveOtherFormEntry,
+    DeleteOtherFormEntry(usize),
+    PasswordSearchDraft(String),
+    GenerateStrongPassword,
+    ToggleIncludeNaviSuggestions(bool),
+    TogglePrivacyAdMeasurement(bool),
+    ToggleWebsiteDataPanel,
+    RemoveWebsiteDataHost(String),
+    SetScreenSharingPermission(Option<usize>),
+    SetSiteRule(String, String, String),
+    OpenDataFolder,
     ConfigureWindowTick,
     ShowHelp,
     CloseWindow,
@@ -208,6 +238,16 @@ pub struct SettingsWindow {
     observed_ctrl_version: u64,
     is_visible: bool,
     hello_busy: bool,
+    last_glass_tick: Option<std::time::Instant>,
+    password_search_draft: String,
+    show_website_data_panel: bool,
+    show_autofill_contacts_panel: bool,
+    show_autofill_other_panel: bool,
+    contact_name_draft: String,
+    contact_email_draft: String,
+    contact_phone_draft: String,
+    other_form_key_draft: String,
+    other_form_val_draft: String,
 }
 
 impl Component for SettingsWindow {
@@ -272,6 +312,16 @@ impl Component for SettingsWindow {
                 .map(|c| c.visible)
                 .unwrap_or(true),
             hello_busy: false,
+            last_glass_tick: None,
+            password_search_draft: String::new(),
+            show_website_data_panel: false,
+            show_autofill_contacts_panel: false,
+            show_autofill_other_panel: false,
+            contact_name_draft: String::new(),
+            contact_email_draft: String::new(),
+            contact_phone_draft: String::new(),
+            other_form_key_draft: String::new(),
+            other_form_val_draft: String::new(),
         }
     }
 
@@ -344,12 +394,12 @@ impl Component for SettingsWindow {
                     .content(glyph_view);
 
                 let btn = Button::new()
-                    .min_width(0.0)
+                    .min_width(68.0)
                     .min_height(0.0)
-                    .width(76.0)
+                    .width(78.0)
                     .height(52.0)
                     .style(ButtonStyle::Subtle)
-                    .resource_overrides(zero_padding_overrides())
+                    .resource_overrides(tab_strip_button_overrides())
                     .horizontal_content_alignment(HorizontalAlignment::Center)
                     .vertical_content_alignment(VerticalAlignment::Center)
                     .on_click(context.message(SettingsMessage::SelectPane(pane)))
@@ -385,15 +435,20 @@ impl Component for SettingsWindow {
 
         let tint = cfg.glass_tint.clamp(0.0, 1.0);
         let nav_alpha = glass_surface_alpha(tint, is_light, cfg.reduce_transparency, true);
+        let rim_alpha = if is_light {
+            ((1.0 - tint) * 80.0 + 72.0).round().clamp(52.0, 170.0) as u8
+        } else {
+            ((1.0 - tint) * 44.0 + 28.0).round().clamp(24.0, 96.0) as u8
+        };
         let (nav_bg, nav_border) = if is_light {
             (
-                Color::argb(nav_alpha, 0xF8, 0xF8, 0xFA),
-                Color::argb(0x88, 0xFF, 0xFF, 0xFF),
+                Color::argb(nav_alpha, 0xFF, 0xFF, 0xFF),
+                Color::argb(rim_alpha, 0xFF, 0xFF, 0xFF),
             )
         } else {
             (
-                Color::argb(nav_alpha, 0x1E, 0x20, 0x28),
-                Color::argb(0x40, 0xFF, 0xFF, 0xFF),
+                Color::argb(nav_alpha, 0x1C, 0x1C, 0x22),
+                Color::argb(rim_alpha, 0xFF, 0xFF, 0xFF),
             )
         };
         let close_header_btn = Button::new()
@@ -495,8 +550,10 @@ impl Component for SettingsWindow {
                     .content(
                         TextBlock::new()
                             .text("?")
-                            .font_size(12.5)
+                            .font_size(12.0)
                             .font_weight(FontWeight::SEMI_BOLD)
+                            .horizontal_alignment(HorizontalAlignment::Center)
+                            .vertical_alignment(VerticalAlignment::Center)
                             .foreground(Brush::from(primary_text_color())),
                     ),
             );
@@ -530,7 +587,7 @@ impl Component for SettingsWindow {
 
         let root_alpha = glass_surface_alpha(tint, is_light, cfg.reduce_transparency, false);
         let root_bg = if is_light {
-            Color::argb(root_alpha, 0xF5, 0xF5, 0xF7)
+            Color::argb(root_alpha, 0xFF, 0xFF, 0xFF)
         } else {
             Color::argb(root_alpha, 0x16, 0x18, 0x1F)
         };
@@ -550,6 +607,10 @@ impl Component for SettingsWindow {
             if let Some(win) = self.native_window {
                 let is_light = self.services.snapshot_config().theme.is_light();
                 host::configure_settings_window(win, !is_light);
+                host::set_window_class_background(win, is_light);
+                if !self.is_visible {
+                    host::hide_floating_popup_window(win);
+                }
             }
         }
 
@@ -646,6 +707,7 @@ impl Component for SettingsWindow {
                 let is_light = theme.is_light();
                 if let Some(win) = self.native_window {
                     host::set_window_dark_titlebar(win, !is_light);
+                    host::set_window_class_background(win, is_light);
                 } else {
                     host::set_titlebar_dark_by_title("Navi Settings", !is_light);
                 }
@@ -1392,6 +1454,173 @@ impl Component for SettingsWindow {
                     "Enabled smooth Golden Gate spring transitions.".to_owned()
                 });
             }
+            SettingsMessage::SetGlassTintSlider(pct_val) => {
+                let clamped = (pct_val / 100.0).clamp(0.0, 1.0);
+                let is_endpoint = pct_val <= 0.5 || pct_val >= 99.5 || (pct_val - 50.0).abs() < 0.5;
+                let now = std::time::Instant::now();
+                let should_commit = is_endpoint
+                    || self
+                        .last_glass_tick
+                        .is_none_or(|prev| now.duration_since(prev).as_millis() >= 16);
+                if should_commit {
+                    self.last_glass_tick = Some(now);
+                    self.services.update_config(|c| c.glass_tint = clamped);
+                    let pct = (clamped * 100.0).round() as u32;
+                    self.status_message = Some(format!("Liquid Glass opacity set to {pct}%."));
+                }
+            }
+            SettingsMessage::SetHomeToCurrentPage => {
+                let current = self.services.active_tab_url();
+                let next = if current.trim().is_empty() {
+                    START_PAGE_TOKEN.to_owned()
+                } else {
+                    current
+                };
+                self.home_draft = next.clone();
+                self.services.update_config(|c| c.home_url = next.clone());
+                self.status_message = Some(format!("Homepage set to {next}."));
+            }
+            SettingsMessage::SetOrganizeTabsMode(Some(idx)) => {
+                let mode = OrganizeTabsMode::from_index(idx);
+                self.services.update_config(|c| {
+                    c.organize_tabs_mode = mode;
+                    c.organize_tabs_automatically = mode != OrganizeTabsMode::Off;
+                });
+                self.status_message =
+                    Some(format!("Organize Tabs set to {}.", mode.display_name()));
+            }
+            SettingsMessage::SetOrganizeTabsMode(None) => {}
+            SettingsMessage::ToggleAutoFillContacts(v) => {
+                self.services.update_config(|c| c.autofill_contacts = v);
+            }
+            SettingsMessage::ToggleAutoFillOtherForms(v) => {
+                self.services.update_config(|c| c.autofill_other_forms = v);
+            }
+            SettingsMessage::ToggleAutoFillSuggestStrong(v) => {
+                self.services
+                    .update_config(|c| c.autofill_suggest_strong_passwords = v);
+            }
+            SettingsMessage::ToggleAutoFillContactsPanel => {
+                self.show_autofill_contacts_panel = !self.show_autofill_contacts_panel;
+            }
+            SettingsMessage::ToggleAutoFillOtherPanel => {
+                self.show_autofill_other_panel = !self.show_autofill_other_panel;
+            }
+            SettingsMessage::ContactNameDraft(v) => {
+                self.contact_name_draft = v;
+            }
+            SettingsMessage::ContactEmailDraft(v) => {
+                self.contact_email_draft = v;
+            }
+            SettingsMessage::ContactPhoneDraft(v) => {
+                self.contact_phone_draft = v;
+            }
+            SettingsMessage::SaveAutofillContact => {
+                let name = self.contact_name_draft.trim().to_owned();
+                let email = self.contact_email_draft.trim().to_owned();
+                let phone = self.contact_phone_draft.trim().to_owned();
+                if !name.is_empty() || !email.is_empty() {
+                    self.services.update_config(|c| {
+                        c.saved_contacts.push(AutofillContactEntry {
+                            name,
+                            email,
+                            phone,
+                        });
+                    });
+                    self.contact_name_draft.clear();
+                    self.contact_email_draft.clear();
+                    self.contact_phone_draft.clear();
+                    self.status_message = Some("Saved AutoFill contact.".into());
+                }
+            }
+            SettingsMessage::DeleteAutofillContact(idx) => {
+                self.services.update_config(|c| {
+                    if idx < c.saved_contacts.len() {
+                        c.saved_contacts.remove(idx);
+                    }
+                });
+            }
+            SettingsMessage::OtherFormKeyDraft(v) => {
+                self.other_form_key_draft = v;
+            }
+            SettingsMessage::OtherFormValDraft(v) => {
+                self.other_form_val_draft = v;
+            }
+            SettingsMessage::SaveOtherFormEntry => {
+                let key = self.other_form_key_draft.trim().to_owned();
+                let val = self.other_form_val_draft.trim().to_owned();
+                if !key.is_empty() && !val.is_empty() {
+                    self.services.update_config(|c| {
+                        c.saved_other_forms.push((key, val));
+                    });
+                    self.other_form_key_draft.clear();
+                    self.other_form_val_draft.clear();
+                    self.status_message = Some("Saved AutoFill form value.".into());
+                }
+            }
+            SettingsMessage::DeleteOtherFormEntry(idx) => {
+                self.services.update_config(|c| {
+                    if idx < c.saved_other_forms.len() {
+                        c.saved_other_forms.remove(idx);
+                    }
+                });
+            }
+            SettingsMessage::PasswordSearchDraft(v) => {
+                self.password_search_draft = v;
+            }
+            SettingsMessage::GenerateStrongPassword => {
+                let pw = generate_strong_password();
+                self.new_pass_draft = pw;
+                self.status_message =
+                    Some("Generated 20-character strong password (click eye icon to view).".into());
+            }
+            SettingsMessage::ToggleIncludeNaviSuggestions(v) => {
+                self.services
+                    .update_config(|c| c.include_navi_suggestions = v);
+            }
+            SettingsMessage::TogglePrivacyAdMeasurement(v) => {
+                self.services
+                    .update_config(|c| c.privacy_preserving_ad_measurement = v);
+            }
+            SettingsMessage::ToggleWebsiteDataPanel => {
+                self.show_website_data_panel = !self.show_website_data_panel;
+            }
+            SettingsMessage::RemoveWebsiteDataHost(host_name) => {
+                self.services.remove_website_data_for_host(&host_name);
+                self.status_message = Some(format!("Removed website data for {host_name}."));
+            }
+            SettingsMessage::SetScreenSharingPermission(Some(idx)) => {
+                let policy = SitePermissionPolicy::from_index(idx);
+                self.services
+                    .update_config(|c| c.screen_sharing_permission = policy);
+            }
+            SettingsMessage::SetScreenSharingPermission(None) => {}
+            SettingsMessage::SetSiteRule(host_name, category_key, policy) => {
+                let host_clean = host_name.trim().to_ascii_lowercase();
+                if !host_clean.is_empty() {
+                    self.services.update_config(|c| {
+                        if let Some(existing) = c.per_site_overrides.iter_mut().find(|r| {
+                            r.host.eq_ignore_ascii_case(&host_clean) && r.category == category_key
+                        }) {
+                            existing.policy = policy.clone();
+                        } else {
+                            c.per_site_overrides.push(SiteRuleEntry {
+                                host: host_clean.clone(),
+                                category: category_key.clone(),
+                                policy: policy.clone(),
+                            });
+                        }
+                    });
+                    self.status_message = Some(format!(
+                        "Set {category_key} for {host_clean} to {policy}."
+                    ));
+                }
+            }
+            SettingsMessage::OpenDataFolder => {
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(&self.services.user_data_dir)
+                    .spawn();
+            }
             SettingsMessage::ShowHelp => {
                 let tip = match self.active_pane {
                     SettingsPane::General => {
@@ -1551,8 +1780,30 @@ impl SettingsWindow {
                     Button::new()
                         .height(32.0)
                         .grid_column(3)
+                        .on_click(context.message(SettingsMessage::SetHomeToCurrentPage))
+                        .content(
+                            TextBlock::new()
+                                .text("Set to Current Page")
+                                .font_size(12.0),
+                        ),
+                ))
+                .into(),
+            Grid::new()
+                .columns([GridLength::Pixel(230.0), GridLength::Auto])
+                .column_spacing(10.0)
+                .children((
+                    Border::new().grid_column(0),
+                    Button::new()
+                        .height(28.0)
+                        .grid_column(1)
+                        .style(ButtonStyle::Subtle)
                         .on_click(context.message(SettingsMessage::ResetHomeUrl))
-                        .content(TextBlock::new().text("Start Page").font_size(12.0)),
+                        .content(
+                            TextBlock::new()
+                                .text("Reset to Chronos Navi Start Page")
+                                .font_size(11.5)
+                                .foreground(Brush::from(accent_info_color())),
+                        ),
                 ))
                 .into(),
         ]);
@@ -1614,56 +1865,92 @@ impl SettingsWindow {
         ]);
 
         let pct = (cfg.glass_tint.clamp(0.0, 1.0) * 100.0).round() as u32;
-        let stops: [(f64, &str); 5] = [
-            (0.0, "Clear"),
-            (0.25, "Light Glass"),
-            (0.50, "Medium"),
-            (0.75, "Golden Gate"),
-            (1.0, "Tinted"),
-        ];
-        let stop_views: Vec<(Key, View)> = stops
-            .into_iter()
-            .enumerate()
-            .map(|(i, (val, label))| {
-                let active = (cfg.glass_tint - val).abs() < 0.12;
-                let bg = if active {
-                    Color::argb(0x36, 0x00, 0x7A, 0xFF)
-                } else if settings_is_light() {
-                    Color::rgb(0xF5, 0xF5, 0xF7)
-                } else {
-                    Color::argb(0x16, 0xFF, 0xFF, 0xFF)
-                };
-                let border = if active {
-                    Color::rgb(0x00, 0x7A, 0xFF)
-                } else if settings_is_light() {
-                    Color::rgb(0xD2, 0xD2, 0xD7)
-                } else {
-                    Color::argb(0x28, 0xFF, 0xFF, 0xFF)
-                };
-                let pill: View = Border::new()
-                    .corner_radius(CornerRadius::uniform(8.0))
-                    .background(Brush::from(bg))
-                    .border_thickness(Thickness::uniform(1.0))
-                    .border_brush(Brush::from(border))
-                    .grid_column(i as i32)
-                    .content(
+        let preview_stage = render_liquid_glass_preview_stage(
+            cfg.glass_tint,
+            cfg.theme.is_light(),
+            cfg.reduce_transparency,
+            cfg.tint_window_chrome,
+        );
+        let badge_label = if cfg.reduce_transparency {
+            "Opaque (Reduce Transparency)".to_owned()
+        } else {
+            format!("{pct}% Tinted")
+        };
+        let slider_opacity = if cfg.reduce_transparency { 0.45 } else { 1.0 };
+        let glass_slider_row: View = StackPanel::new()
+            .spacing(4.0)
+            .opacity(slider_opacity)
+            .children((
+                Slider::new()
+                    .minimum(0.0)
+                    .maximum(100.0)
+                    .step_frequency(1.0)
+                    .value(if cfg.reduce_transparency {
+                        100.0
+                    } else {
+                        pct as f64
+                    })
+                    .is_enabled(!cfg.reduce_transparency)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .on_value_changed(context.callback(SettingsMessage::SetGlassTintSlider)),
+                Grid::new()
+                    .columns([
+                        GridLength::Star(1.0),
+                        GridLength::Star(1.0),
+                        GridLength::Star(1.0),
+                    ])
+                    .children((
                         Button::new()
-                            .height(30.0)
-                            .horizontal_alignment(HorizontalAlignment::Stretch)
-                            .horizontal_content_alignment(HorizontalAlignment::Center)
+                            .min_width(0.0)
+                            .min_height(0.0)
+                            .height(22.0)
+                            .is_enabled(!cfg.reduce_transparency)
                             .style(ButtonStyle::Subtle)
-                            .on_click(context.message(SettingsMessage::SetGlassTint(val)))
+                            .resource_overrides(zero_padding_overrides())
+                            .horizontal_alignment(HorizontalAlignment::Left)
+                            .grid_column(0)
+                            .on_click(context.message(SettingsMessage::SetGlassTint(0.0)))
                             .content(
                                 TextBlock::new()
-                                    .text(label)
+                                    .text("Clear (0%)")
                                     .font_size(11.0)
-                                    .foreground(Brush::from(primary_text_color())),
+                                    .foreground(Brush::from(secondary_text_color())),
                             ),
-                    )
-                    .into();
-                (Key::from(label), pill)
-            })
-            .collect();
+                        Button::new()
+                            .min_width(0.0)
+                            .min_height(0.0)
+                            .height(22.0)
+                            .is_enabled(!cfg.reduce_transparency)
+                            .style(ButtonStyle::Subtle)
+                            .resource_overrides(zero_padding_overrides())
+                            .horizontal_alignment(HorizontalAlignment::Center)
+                            .grid_column(1)
+                            .on_click(context.message(SettingsMessage::SetGlassTint(0.50)))
+                            .content(
+                                TextBlock::new()
+                                    .text("Medium (50%)")
+                                    .font_size(11.0)
+                                    .foreground(Brush::from(secondary_text_color())),
+                            ),
+                        Button::new()
+                            .min_width(0.0)
+                            .min_height(0.0)
+                            .height(22.0)
+                            .is_enabled(!cfg.reduce_transparency)
+                            .style(ButtonStyle::Subtle)
+                            .resource_overrides(zero_padding_overrides())
+                            .horizontal_alignment(HorizontalAlignment::Right)
+                            .grid_column(2)
+                            .on_click(context.message(SettingsMessage::SetGlassTint(1.0)))
+                            .content(
+                                TextBlock::new()
+                                    .text("Tinted (100%)")
+                                    .font_size(11.0)
+                                    .foreground(Brush::from(secondary_text_color())),
+                            ),
+                    )),
+            ))
+            .into();
 
         let appearance_card = setting_card(vec![
             Grid::new()
@@ -1676,54 +1963,40 @@ impl SettingsWindow {
                         .foreground(Brush::from(primary_text_color()))
                         .grid_column(0),
                     TextBlock::new()
-                        .text(format!("{pct}% Tinted"))
+                        .text(badge_label)
                         .font_size(12.0)
+                        .font_weight(FontWeight::SEMI_BOLD)
                         .foreground(Brush::from(accent_info_color()))
                         .grid_column(1),
                 ))
                 .into(),
-            Grid::new()
-                .columns([
-                    GridLength::Star(1.0),
-                    GridLength::Star(1.0),
-                    GridLength::Star(1.0),
-                ])
-                .column_spacing(10.0)
+            preview_stage,
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(16.0)
+                .horizontal_alignment(HorizontalAlignment::Center)
                 .children((
-                    layout_choice_card(
-                        "System",
-                        "Match Windows appearance",
+                    theme_thumbnail_tile(
+                        "Auto",
+                        0,
                         cfg.theme == ThemePreference::System,
                         context.message(SettingsMessage::SetTheme(ThemePreference::System)),
-                        0,
                     ),
-                    layout_choice_card(
+                    theme_thumbnail_tile(
                         "Light",
-                        "Bright frosted glass chrome",
+                        1,
                         cfg.theme == ThemePreference::Light,
                         context.message(SettingsMessage::SetTheme(ThemePreference::Light)),
-                        1,
                     ),
-                    layout_choice_card(
+                    theme_thumbnail_tile(
                         "Dark",
-                        "Golden Gate dark glass chrome",
+                        2,
                         cfg.theme == ThemePreference::Dark,
                         context.message(SettingsMessage::SetTheme(ThemePreference::Dark)),
-                        2,
                     ),
                 ))
                 .into(),
-            Grid::new()
-                .columns([
-                    GridLength::Star(1.0),
-                    GridLength::Star(1.0),
-                    GridLength::Star(1.0),
-                    GridLength::Star(1.0),
-                    GridLength::Star(1.0),
-                ])
-                .column_spacing(8.0)
-                .keyed_children(stop_views)
-                .into(),
+            glass_slider_row,
             toggle_setting(
                 "Reduce Transparency:",
                 cfg.reduce_transparency,
@@ -1886,12 +2159,14 @@ impl SettingsWindow {
                     !cfg.ctrl_click_opens_new_tab,
                 )),
             ),
-            toggle_setting(
-                "Organize Tabs (automatic tab grouping):",
-                cfg.organize_tabs_automatically,
-                context.message(SettingsMessage::ToggleOrganizeTabsAutomatically(
-                    !cfg.organize_tabs_automatically,
-                )),
+            combo_setting(
+                "Organize Tabs:",
+                OrganizeTabsMode::ALL
+                    .iter()
+                    .map(|m| m.display_name())
+                    .collect(),
+                cfg.organize_tabs_mode.to_index(),
+                context.callback(SettingsMessage::SetOrganizeTabsMode),
             ),
             toggle_setting(
                 "Use Ctrl-1 through Ctrl-9 to switch tabs:",
@@ -2048,8 +2323,27 @@ impl SettingsWindow {
 
     fn render_autofill(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let status = self.services.vault.status();
-        let mut cards: Vec<View> = vec![setting_card(vec![
+        let mut autofill_rows: Vec<View> = vec![
             section_title("AutoFill web forms"),
+            Grid::new()
+                .columns([GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(10.0)
+                .children((
+                    Border::new().grid_column(0).content(toggle_setting(
+                        "Using information from my contacts:",
+                        cfg.autofill_contacts,
+                        context.message(SettingsMessage::ToggleAutoFillContacts(
+                            !cfg.autofill_contacts,
+                        )),
+                    )),
+                    Button::new()
+                        .height(28.0)
+                        .grid_column(1)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .on_click(context.message(SettingsMessage::ToggleAutoFillContactsPanel))
+                        .content(TextBlock::new().text("Edit...").font_size(12.0)),
+                ))
+                .into(),
             toggle_setting(
                 "User names and passwords:",
                 cfg.autofill_enabled,
@@ -2057,7 +2351,133 @@ impl SettingsWindow {
                     !cfg.autofill_enabled,
                 )),
             ),
-        ])];
+            Grid::new()
+                .columns([GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(10.0)
+                .children((
+                    Border::new().grid_column(0).content(toggle_setting(
+                        "Other forms:",
+                        cfg.autofill_other_forms,
+                        context.message(SettingsMessage::ToggleAutoFillOtherForms(
+                            !cfg.autofill_other_forms,
+                        )),
+                    )),
+                    Button::new()
+                        .height(28.0)
+                        .grid_column(1)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .on_click(context.message(SettingsMessage::ToggleAutoFillOtherPanel))
+                        .content(TextBlock::new().text("Edit...").font_size(12.0)),
+                ))
+                .into(),
+        ];
+        if self.show_autofill_contacts_panel {
+            autofill_rows.push(
+                Grid::new()
+                    .columns([
+                        GridLength::Star(1.0),
+                        GridLength::Star(1.0),
+                        GridLength::Star(0.8),
+                        GridLength::Auto,
+                    ])
+                    .column_spacing(8.0)
+                    .children((
+                        TextBox::new()
+                            .text(self.contact_name_draft.clone())
+                            .placeholder_text("Full Name")
+                            .on_text_changed(context.callback(SettingsMessage::ContactNameDraft))
+                            .grid_column(0),
+                        TextBox::new()
+                            .text(self.contact_email_draft.clone())
+                            .placeholder_text("Email")
+                            .on_text_changed(context.callback(SettingsMessage::ContactEmailDraft))
+                            .grid_column(1),
+                        TextBox::new()
+                            .text(self.contact_phone_draft.clone())
+                            .placeholder_text("Phone")
+                            .on_text_changed(context.callback(SettingsMessage::ContactPhoneDraft))
+                            .grid_column(2),
+                        Button::new()
+                            .height(32.0)
+                            .grid_column(3)
+                            .on_click(context.message(SettingsMessage::SaveAutofillContact))
+                            .content(TextBlock::new().text("Add").font_size(12.0)),
+                    ))
+                    .into(),
+            );
+            for (idx, c) in cfg.saved_contacts.iter().enumerate() {
+                autofill_rows.push(
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Auto])
+                        .children((
+                            TextBlock::new()
+                                .text(format!("{} · {} · {}", c.name, c.email, c.phone))
+                                .font_size(11.5)
+                                .foreground(Brush::from(secondary_text_color()))
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .grid_column(0),
+                            Button::new()
+                                .height(26.0)
+                                .style(ButtonStyle::Subtle)
+                                .grid_column(1)
+                                .on_click(
+                                    context.message(SettingsMessage::DeleteAutofillContact(idx)),
+                                )
+                                .content(TextBlock::new().text("Remove").font_size(11.0)),
+                        ))
+                        .into(),
+                );
+            }
+        }
+        if self.show_autofill_other_panel {
+            autofill_rows.push(
+                Grid::new()
+                    .columns([GridLength::Star(1.0), GridLength::Star(1.0), GridLength::Auto])
+                    .column_spacing(8.0)
+                    .children((
+                        TextBox::new()
+                            .text(self.other_form_key_draft.clone())
+                            .placeholder_text("Field name (e.g. Company)")
+                            .on_text_changed(context.callback(SettingsMessage::OtherFormKeyDraft))
+                            .grid_column(0),
+                        TextBox::new()
+                            .text(self.other_form_val_draft.clone())
+                            .placeholder_text("Saved value")
+                            .on_text_changed(context.callback(SettingsMessage::OtherFormValDraft))
+                            .grid_column(1),
+                        Button::new()
+                            .height(32.0)
+                            .grid_column(2)
+                            .on_click(context.message(SettingsMessage::SaveOtherFormEntry))
+                            .content(TextBlock::new().text("Add").font_size(12.0)),
+                    ))
+                    .into(),
+            );
+            for (idx, (k, v)) in cfg.saved_other_forms.iter().enumerate() {
+                autofill_rows.push(
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Auto])
+                        .children((
+                            TextBlock::new()
+                                .text(format!("{k}: {v}"))
+                                .font_size(11.5)
+                                .foreground(Brush::from(secondary_text_color()))
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .grid_column(0),
+                            Button::new()
+                                .height(26.0)
+                                .style(ButtonStyle::Subtle)
+                                .grid_column(1)
+                                .on_click(
+                                    context.message(SettingsMessage::DeleteOtherFormEntry(idx)),
+                                )
+                                .content(TextBlock::new().text("Remove").font_size(11.0)),
+                        ))
+                        .into(),
+                );
+            }
+        }
+        let mut cards: Vec<View> = vec![setting_card(autofill_rows)];
 
         match status {
             VaultStatus::Uninitialized | VaultStatus::Locked { .. } => {
@@ -2356,9 +2776,25 @@ impl SettingsWindow {
         stack_cards(cards)
     }
 
-    fn render_passwords(&self, _cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
+    fn render_passwords(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let status = self.services.vault.status();
-        let mut cards: Vec<View> = Vec::new();
+        let mut cards: Vec<View> = vec![setting_card(vec![
+            section_title("Password Options"),
+            toggle_setting(
+                "AutoFill Passwords:",
+                cfg.autofill_enabled,
+                context.message(SettingsMessage::ToggleAutoFillEnabled(
+                    !cfg.autofill_enabled,
+                )),
+            ),
+            toggle_setting(
+                "Suggest Strong Passwords:",
+                cfg.autofill_suggest_strong_passwords,
+                context.message(SettingsMessage::ToggleAutoFillSuggestStrong(
+                    !cfg.autofill_suggest_strong_passwords,
+                )),
+            ),
+        ])];
         let row_bg = if settings_is_light() {
             Color::rgb(0xF5, 0xF5, 0xF7)
         } else {
@@ -2484,18 +2920,45 @@ impl SettingsWindow {
                         .password_reveal_mode(PasswordRevealMode::Peek)
                         .on_password_changed(context.callback(SettingsMessage::NewPassDraft))
                         .into(),
-                    Button::new()
-                        .height(30.0)
-                        .style(ButtonStyle::Accent)
-                        .resource_overrides(safari_blue_accent_overrides())
-                        .on_click(context.message(SettingsMessage::SaveCredential))
-                        .content(TextBlock::new().text("Save Credential").font_size(12.0))
+                    StackPanel::new()
+                        .orientation(Orientation::Horizontal)
+                        .spacing(8.0)
+                        .children((
+                            Button::new()
+                                .height(30.0)
+                                .style(ButtonStyle::Accent)
+                                .resource_overrides(safari_blue_accent_overrides())
+                                .on_click(context.message(SettingsMessage::SaveCredential))
+                                .content(
+                                    TextBlock::new().text("Save Credential").font_size(12.0),
+                                ),
+                            Button::new()
+                                .height(30.0)
+                                .on_click(context.message(SettingsMessage::GenerateStrongPassword))
+                                .content(
+                                    TextBlock::new()
+                                        .text("Generate Strong Password")
+                                        .font_size(12.0),
+                                ),
+                        ))
                         .into(),
                 ]));
 
+                cards.push(setting_card(vec![TextBox::new()
+                    .text(self.password_search_draft.clone())
+                    .placeholder_text("Search saved passwords by website or username...")
+                    .on_text_changed(context.callback(SettingsMessage::PasswordSearchDraft))
+                    .into()]));
+
+                let search_q = self.password_search_draft.trim().to_ascii_lowercase();
                 let entries = self.services.vault.list_entries().unwrap_or_default();
                 let entry_views: Vec<View> = entries
                     .into_iter()
+                    .filter(|c| {
+                        search_q.is_empty()
+                            || c.origin.to_ascii_lowercase().contains(&search_q)
+                            || c.username.to_ascii_lowercase().contains(&search_q)
+                    })
                     .map(|cred| self.render_credential_row(cred, context))
                     .collect();
                 let mut list_rows = vec![section_title("Saved Passwords")];
@@ -2870,6 +3333,13 @@ impl SettingsWindow {
                     !cfg.block_all_cookies,
                 )),
             ),
+            toggle_setting(
+                "Allow privacy-preserving ad measurement:",
+                cfg.privacy_preserving_ad_measurement,
+                context.message(SettingsMessage::TogglePrivacyAdMeasurement(
+                    !cfg.privacy_preserving_ad_measurement,
+                )),
+            ),
             Grid::new()
                 .columns([
                     GridLength::Pixel(230.0),
@@ -2894,10 +3364,14 @@ impl SettingsWindow {
                     Button::new()
                         .height(30.0)
                         .grid_column(2)
-                        .on_click(context.message(SettingsMessage::ClearWebsiteData))
+                        .on_click(context.message(SettingsMessage::ToggleWebsiteDataPanel))
                         .content(
                             TextBlock::new()
-                                .text("Manage Website Data...")
+                                .text(if self.show_website_data_panel {
+                                    "Hide Website Data"
+                                } else {
+                                    "Manage Website Data..."
+                                })
                                 .font_size(12.0),
                         ),
                 ))
@@ -2923,7 +3397,65 @@ impl SettingsWindow {
                 .into(),
         ]);
 
-        stack_cards(vec![tracking_card, ungoogled_card])
+        let mut priv_cards = vec![tracking_card];
+        if self.show_website_data_panel {
+            let domains = self.services.website_data_domains();
+            let mut data_rows: Vec<View> = vec![
+                Grid::new()
+                    .columns([GridLength::Star(1.0), GridLength::Auto])
+                    .children((
+                        TextBlock::new()
+                            .text(format!("Stored Website Data ({} sites)", domains.len()))
+                            .font_size(13.0)
+                            .font_weight(FontWeight::SEMI_BOLD)
+                            .foreground(Brush::from(primary_text_color()))
+                            .grid_column(0),
+                        Button::new()
+                            .height(28.0)
+                            .grid_column(1)
+                            .on_click(context.message(SettingsMessage::ClearWebsiteData))
+                            .content(TextBlock::new().text("Remove All").font_size(11.5)),
+                    ))
+                    .into(),
+            ];
+            if domains.is_empty() {
+                data_rows.push(
+                    TextBlock::new()
+                        .text("No stored website data or cookies recorded yet.")
+                        .font_size(11.5)
+                        .foreground(Brush::from(secondary_text_color()))
+                        .into(),
+                );
+            } else {
+                for domain in domains.into_iter().take(24) {
+                    let dom_rm = domain.clone();
+                    data_rows.push(
+                        Grid::new()
+                            .columns([GridLength::Star(1.0), GridLength::Auto])
+                            .children((
+                                TextBlock::new()
+                                    .text(domain)
+                                    .font_size(12.0)
+                                    .foreground(Brush::from(primary_text_color()))
+                                    .vertical_alignment(VerticalAlignment::Center)
+                                    .grid_column(0),
+                                Button::new()
+                                    .height(26.0)
+                                    .style(ButtonStyle::Subtle)
+                                    .grid_column(1)
+                                    .on_click(context.message(
+                                        SettingsMessage::RemoveWebsiteDataHost(dom_rm),
+                                    ))
+                                    .content(TextBlock::new().text("Remove").font_size(11.0)),
+                            ))
+                            .into(),
+                    );
+                }
+            }
+            priv_cards.push(setting_card(data_rows));
+        }
+        priv_cards.push(ungoogled_card);
+        stack_cards(priv_cards)
     }
 
     fn render_websites(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
@@ -3144,14 +3676,19 @@ impl SettingsWindow {
             ),
             6 => (
                 "Screen Sharing",
-                "Websites must always ask before capturing your screen or application windows.",
+                "Allow or deny websites from capturing your screen or application windows.",
                 vec![TextBlock::new()
-                    .text("Screen sharing prompts are enforced by the Chromium/CEF capture picker.")
+                    .text("Screen sharing requests are enforced by the Chromium/CEF capture picker.")
                     .font_size(12.0)
                     .foreground(Brush::from(secondary_text_color()))
                     .text_wrapping(TextWrapping::Wrap)
                     .into()],
-                None,
+                Some(combo_setting(
+                    "When visiting other websites:",
+                    perm_opts.clone(),
+                    cfg.screen_sharing_permission.to_index(),
+                    context.callback(SettingsMessage::SetScreenSharingPermission),
+                )),
             ),
             7 => (
                 "Location",
@@ -3329,6 +3866,119 @@ impl SettingsWindow {
                 .text_wrapping(TextWrapping::Wrap)
                 .into(),
         ];
+        let cat_key = categories
+            .get(self.selected_website_category)
+            .map(|(n, _, _)| *n)
+            .unwrap_or("Pop-up Windows");
+        let open_hosts = self.services.open_site_hosts();
+        let configured_hosts: Vec<(String, String)> = cfg
+            .per_site_overrides
+            .iter()
+            .filter(|r| r.category == cat_key)
+            .map(|r| (r.host.clone(), r.policy.clone()))
+            .collect();
+        let site_choices = ["Ask", "Deny", "Allow"];
+        if !open_hosts.is_empty() {
+            right_rows.push(
+                TextBlock::new()
+                    .text("Currently Open Websites")
+                    .font_size(12.0)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .foreground(Brush::from(primary_text_color()))
+                    .into(),
+            );
+            for host_name in open_hosts.iter().take(8) {
+                let current_policy = configured_hosts
+                    .iter()
+                    .find(|(h, _)| h.eq_ignore_ascii_case(host_name))
+                    .map(|(_, p)| p.as_str())
+                    .unwrap_or("Ask");
+                let sel_idx = site_choices
+                    .iter()
+                    .position(|s| s.eq_ignore_ascii_case(current_policy))
+                    .unwrap_or(0);
+                let h_for_cb = host_name.clone();
+                let c_for_cb = cat_key.to_owned();
+                right_rows.push(
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Auto])
+                        .column_spacing(8.0)
+                        .children((
+                            TextBlock::new()
+                                .text(host_name.clone())
+                                .font_size(12.0)
+                                .foreground(Brush::from(primary_text_color()))
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .grid_column(0),
+                            ComboBox::new()
+                                .min_width(110.0)
+                                .items_source(site_choices.to_vec())
+                                .selected_index(Some(sel_idx))
+                                .on_selection_changed(context.callback(move |opt: Option<usize>| {
+                                    let chosen = opt
+                                        .and_then(|i| site_choices.get(i))
+                                        .copied()
+                                        .unwrap_or("Ask");
+                                    SettingsMessage::SetSiteRule(
+                                        h_for_cb.clone(),
+                                        c_for_cb.clone(),
+                                        chosen.to_owned(),
+                                    )
+                                }))
+                                .grid_column(1),
+                        ))
+                        .into(),
+                );
+            }
+        }
+        if !configured_hosts.is_empty() {
+            right_rows.push(
+                TextBlock::new()
+                    .text("Configured Websites")
+                    .font_size(12.0)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .foreground(Brush::from(primary_text_color()))
+                    .into(),
+            );
+            for (host_name, policy) in configured_hosts.iter().take(12) {
+                let sel_idx = site_choices
+                    .iter()
+                    .position(|s| s.eq_ignore_ascii_case(policy))
+                    .unwrap_or(0);
+                let h_for_cb = host_name.clone();
+                let c_for_cb = cat_key.to_owned();
+                right_rows.push(
+                    Grid::new()
+                        .columns([GridLength::Star(1.0), GridLength::Auto])
+                        .column_spacing(8.0)
+                        .children((
+                            TextBlock::new()
+                                .text(host_name.clone())
+                                .font_size(12.0)
+                                .foreground(Brush::from(secondary_text_color()))
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .grid_column(0),
+                            ComboBox::new()
+                                .min_width(110.0)
+                                .items_source(site_choices.to_vec())
+                                .selected_index(Some(sel_idx))
+                                .on_selection_changed(context.callback(move |opt: Option<usize>| {
+                                    let chosen = opt
+                                        .and_then(|i| site_choices.get(i))
+                                        .copied()
+                                        .unwrap_or("Ask");
+                                    SettingsMessage::SetSiteRule(
+                                        h_for_cb.clone(),
+                                        c_for_cb.clone(),
+                                        chosen.to_owned(),
+                                    )
+                                }))
+                                .grid_column(1),
+                        ))
+                        .into(),
+                );
+            }
+        }
         right_rows.append(&mut detail_rows);
         if let Some(ctrl) = bottom_control {
             right_rows.push(ctrl);
@@ -3382,6 +4032,13 @@ impl SettingsWindow {
                 cfg.include_search_suggestions,
                 context.message(SettingsMessage::ToggleSearchSuggestions(
                     !cfg.include_search_suggestions,
+                )),
+            ),
+            toggle_setting(
+                "Include Chronos Navi Suggestions:",
+                cfg.include_navi_suggestions,
+                context.message(SettingsMessage::ToggleIncludeNaviSuggestions(
+                    !cfg.include_navi_suggestions,
                 )),
             ),
             toggle_setting(
@@ -3815,6 +4472,13 @@ impl SettingsWindow {
                 context.callback(SettingsMessage::SetFingerprintingProtection),
             ),
             toggle_setting(
+                "Reduce Transparency:",
+                cfg.reduce_transparency,
+                context.message(SettingsMessage::ToggleReduceTransparency(
+                    !cfg.reduce_transparency,
+                )),
+            ),
+            toggle_setting(
                 "Reduce Motion:",
                 cfg.reduce_motion,
                 context.message(SettingsMessage::ToggleReduceMotion(!cfg.reduce_motion)),
@@ -3864,6 +4528,15 @@ impl SettingsWindow {
                 .font_size(11.0)
                 .text_wrapping(TextWrapping::Wrap)
                 .foreground(Brush::from(secondary_text_color()))
+                .into(),
+            Button::new()
+                .height(30.0)
+                .on_click(context.message(SettingsMessage::OpenDataFolder))
+                .content(
+                    TextBlock::new()
+                        .text("Open Profile Folder in Explorer")
+                        .font_size(12.0),
+                )
                 .into(),
         ]);
 
@@ -4000,13 +4673,13 @@ fn setting_card(rows: Vec<View>) -> View {
         .collect();
     let (bg, border) = if settings_is_light() {
         (
-            Color::argb(0xB8, 0xFF, 0xFF, 0xFF),
-            Color::argb(0x90, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x94, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x98, 0xFF, 0xFF, 0xFF),
         )
     } else {
         (
-            Color::argb(0xA8, 0x2A, 0x2C, 0x32),
-            Color::argb(0x42, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x88, 0x24, 0x26, 0x2E),
+            Color::argb(0x3C, 0xFF, 0xFF, 0xFF),
         )
     };
     Border::new()
@@ -4298,6 +4971,308 @@ fn layout_choice_card(
         .into()
 }
 
+fn tab_strip_button_overrides() -> ResourceOverrides {
+    ResourceOverrides::new()
+        .set(
+            "ButtonPadding",
+            ResourceValue::Thickness(Thickness::uniform(0.0)),
+        )
+        .set("ButtonBorderBrush", Color::argb(0x00, 0x00, 0x00, 0x00))
+        .set(
+            "ButtonBorderBrushPointerOver",
+            Color::argb(0x00, 0x00, 0x00, 0x00),
+        )
+        .set(
+            "ButtonBorderBrushPressed",
+            Color::argb(0x00, 0x00, 0x00, 0x00),
+        )
+        .set(
+            "ButtonBackgroundPointerOver",
+            Color::argb(0x18, 0x8E, 0x8E, 0x93),
+        )
+        .set(
+            "ButtonBackgroundPressed",
+            Color::argb(0x28, 0x8E, 0x8E, 0x93),
+        )
+}
+
+fn generate_strong_password() -> String {
+    const CHARSET: &[u8] =
+        b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-_";
+    let mut raw = [0u8; 20];
+    let _ = getrandom::fill(&mut raw);
+    raw.iter()
+        .map(|b| CHARSET[(*b as usize) % CHARSET.len()] as char)
+        .collect()
+}
+
+fn render_liquid_glass_preview_stage(
+    tint: f64,
+    is_light: bool,
+    reduce_transparency: bool,
+    tint_window_chrome: bool,
+) -> View {
+    let t = tint.clamp(0.0, 1.0);
+    let glass_alpha = glass_surface_alpha(t, is_light, reduce_transparency, true);
+    let (bar_bg, card_bg, text_col, pill_bg, rim_col) = if is_light {
+        let bar = if tint_window_chrome {
+            Color::argb(glass_alpha, 0xE6, 0xEE, 0xFF)
+        } else {
+            Color::argb(glass_alpha, 0xFF, 0xFF, 0xFF)
+        };
+        (
+            bar,
+            Color::argb(glass_alpha.saturating_sub(14), 0xFF, 0xFF, 0xFF),
+            Color::rgb(0x1D, 0x1D, 0x1F),
+            Color::argb(0x55, 0xFF, 0xFF, 0xFF),
+            Color::argb(0xB8, 0xFF, 0xFF, 0xFF),
+        )
+    } else {
+        let bar = if tint_window_chrome {
+            Color::argb(glass_alpha, 0x20, 0x2A, 0x42)
+        } else {
+            Color::argb(glass_alpha, 0x1C, 0x1C, 0x22)
+        };
+        (
+            bar,
+            Color::argb(glass_alpha.saturating_sub(14), 0x1C, 0x1C, 0x22),
+            Color::rgb(0xF5, 0xF5, 0xF7),
+            Color::argb(0x28, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x58, 0xFF, 0xFF, 0xFF),
+        )
+    };
+
+    let stage_bg = if is_light {
+        Color::rgb(0xD8, 0xE6, 0xFF)
+    } else {
+        Color::rgb(0x14, 0x1A, 0x30)
+    };
+    let blob_peach = Border::new()
+        .width(120.0)
+        .height(120.0)
+        .corner_radius(CornerRadius::uniform(60.0))
+        .background(Brush::from(Color::argb(0xD8, 0xFF, 0x9F, 0x7A)))
+        .horizontal_alignment(HorizontalAlignment::Left)
+        .vertical_alignment(VerticalAlignment::Top)
+        .margin(Thickness::new(-16.0, -24.0, 0.0, 0.0));
+    let blob_sky = Border::new()
+        .width(140.0)
+        .height(140.0)
+        .corner_radius(CornerRadius::uniform(70.0))
+        .background(Brush::from(Color::argb(0xCC, 0x38, 0xB6, 0xFF)))
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Bottom)
+        .margin(Thickness::new(20.0, 0.0, 0.0, -48.0));
+    let blob_indigo = Border::new()
+        .width(130.0)
+        .height(130.0)
+        .corner_radius(CornerRadius::uniform(65.0))
+        .background(Brush::from(Color::argb(0xD4, 0x6C, 0x5C, 0xE7)))
+        .horizontal_alignment(HorizontalAlignment::Right)
+        .vertical_alignment(VerticalAlignment::Top)
+        .margin(Thickness::new(0.0, -18.0, -14.0, 0.0));
+
+    let mini_toolbar = Border::new()
+        .height(34.0)
+        .corner_radius(CornerRadius::uniform(10.0))
+        .background(Brush::from(bar_bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(rim_col))
+        .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
+        .content(
+            Grid::new()
+                .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
+                .column_spacing(8.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((
+                    StackPanel::new()
+                        .orientation(Orientation::Horizontal)
+                        .spacing(5.0)
+                        .grid_column(0)
+                        .children((
+                            Border::new()
+                                .width(8.0)
+                                .height(8.0)
+                                .corner_radius(CornerRadius::uniform(4.0))
+                                .background(Brush::from(Color::rgb(0xFF, 0x5F, 0x56))),
+                            Border::new()
+                                .width(8.0)
+                                .height(8.0)
+                                .corner_radius(CornerRadius::uniform(4.0))
+                                .background(Brush::from(Color::rgb(0xFF, 0xBD, 0x2E))),
+                            Border::new()
+                                .width(8.0)
+                                .height(8.0)
+                                .corner_radius(CornerRadius::uniform(4.0))
+                                .background(Brush::from(Color::rgb(0x27, 0xC9, 0x3F))),
+                        )),
+                    Border::new()
+                        .height(20.0)
+                        .corner_radius(CornerRadius::uniform(10.0))
+                        .background(Brush::from(pill_bg))
+                        .border_thickness(Thickness::uniform(1.0))
+                        .border_brush(Brush::from(rim_col))
+                        .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
+                        .grid_column(1)
+                        .content(
+                            TextBlock::new()
+                                .text("chronos://start  ·  Liquid Glass Live Preview")
+                                .font_size(10.5)
+                                .foreground(Brush::from(text_col))
+                                .horizontal_alignment(HorizontalAlignment::Center)
+                                .vertical_alignment(VerticalAlignment::Center),
+                        ),
+                    Border::new()
+                        .width(20.0)
+                        .height(20.0)
+                        .corner_radius(CornerRadius::uniform(10.0))
+                        .background(Brush::from(pill_bg))
+                        .grid_column(2),
+                )),
+        );
+
+    let mini_card = Border::new()
+        .height(38.0)
+        .corner_radius(CornerRadius::uniform(10.0))
+        .background(Brush::from(card_bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(rim_col))
+        .padding(Thickness::new(12.0, 6.0, 12.0, 6.0))
+        .content(
+            TextBlock::new()
+                .text(if reduce_transparency {
+                    "Opaque Chrome Active — Reduce Transparency enabled"
+                } else if is_light {
+                    "Golden Gate Light Glass — Real DWM Acrylic refraction"
+                } else {
+                    "Golden Gate Dark Glass — Real DWM Acrylic refraction"
+                })
+                .font_size(11.0)
+                .foreground(Brush::from(text_col))
+                .vertical_alignment(VerticalAlignment::Center),
+        );
+
+    let foreground_overlay = StackPanel::new()
+        .spacing(8.0)
+        .margin(Thickness::new(14.0, 12.0, 14.0, 12.0))
+        .children((mini_toolbar, mini_card));
+
+    Border::new()
+        .height(110.0)
+        .corner_radius(CornerRadius::uniform(12.0))
+        .background(Brush::from(stage_bg))
+        .border_thickness(Thickness::uniform(1.0))
+        .border_brush(Brush::from(rim_col))
+        .content(Grid::new().children((blob_peach, blob_sky, blob_indigo, foreground_overlay)))
+        .into()
+}
+
+fn theme_thumbnail_tile(
+    label: &str,
+    mode: u8,
+    selected: bool,
+    on_click: windows_reactor::Callback<()>,
+) -> View {
+    let ring_col = if selected {
+        Color::rgb(0x00, 0x7A, 0xFF)
+    } else if settings_is_light() {
+        Color::argb(0x44, 0x1D, 0x1D, 0x1F)
+    } else {
+        Color::argb(0x36, 0xFF, 0xFF, 0xFF)
+    };
+    let thumb_body: View = match mode {
+        0 => Grid::new()
+            .columns([GridLength::Star(1.0), GridLength::Star(1.0)])
+            .children((
+                Border::new()
+                    .background(Brush::from(Color::rgb(0xF2, 0xF4, 0xF8)))
+                    .grid_column(0)
+                    .content(
+                        Border::new()
+                            .height(12.0)
+                            .vertical_alignment(VerticalAlignment::Top)
+                            .background(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF))),
+                    ),
+                Border::new()
+                    .background(Brush::from(Color::rgb(0x1C, 0x1E, 0x26)))
+                    .grid_column(1)
+                    .content(
+                        Border::new()
+                            .height(12.0)
+                            .vertical_alignment(VerticalAlignment::Top)
+                            .background(Brush::from(Color::rgb(0x2A, 0x2D, 0x38))),
+                    ),
+            ))
+            .into(),
+        1 => Border::new()
+            .background(Brush::from(Color::rgb(0xF2, 0xF4, 0xF8)))
+            .content(
+                StackPanel::new().spacing(4.0).children((
+                    Border::new()
+                        .height(14.0)
+                        .background(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF))),
+                    Border::new()
+                        .height(24.0)
+                        .margin(Thickness::new(8.0, 2.0, 8.0, 0.0))
+                        .corner_radius(CornerRadius::uniform(4.0))
+                        .background(Brush::from(Color::rgb(0xE3, 0xEB, 0xFF))),
+                )),
+            )
+            .into(),
+        _ => Border::new()
+            .background(Brush::from(Color::rgb(0x18, 0x1A, 0x22)))
+            .content(
+                StackPanel::new().spacing(4.0).children((
+                    Border::new()
+                        .height(14.0)
+                        .background(Brush::from(Color::rgb(0x28, 0x2B, 0x36))),
+                    Border::new()
+                        .height(24.0)
+                        .margin(Thickness::new(8.0, 2.0, 8.0, 0.0))
+                        .corner_radius(CornerRadius::uniform(4.0))
+                        .background(Brush::from(Color::rgb(0x2D, 0x35, 0x4E))),
+                )),
+            )
+            .into(),
+    };
+
+    Button::new()
+        .min_width(0.0)
+        .min_height(0.0)
+        .style(ButtonStyle::Subtle)
+        .resource_overrides(zero_padding_overrides())
+        .on_click(on_click)
+        .content(
+            StackPanel::new()
+                .spacing(6.0)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .children((
+                    Border::new()
+                        .width(88.0)
+                        .height(54.0)
+                        .corner_radius(CornerRadius::uniform(8.0))
+                        .border_thickness(Thickness::uniform(if selected { 2.0 } else { 1.0 }))
+                        .border_brush(Brush::from(ring_col))
+                        .content(thumb_body),
+                    TextBlock::new()
+                        .text(label)
+                        .font_size(11.5)
+                        .font_weight(if selected {
+                            FontWeight::SEMI_BOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .foreground(Brush::from(if selected {
+                            Color::rgb(0x00, 0x7A, 0xFF)
+                        } else {
+                            primary_text_color()
+                        }))
+                        .horizontal_alignment(HorizontalAlignment::Center),
+                )),
+        )
+        .into()
+}
+
 fn glass_surface_alpha(
     tint: f64,
     is_light: bool,
@@ -4308,26 +5283,12 @@ fn glass_surface_alpha(
         return 0xFF;
     }
     let t = tint.clamp(0.0, 1.0);
-    // Exact Golden Gate glass clarity stops:
-    // Clear 0% -> 0.18, Light Glass 25% -> 0.34, Medium 50% -> 0.52,
-    // Golden Gate 75% -> 0.68, Tinted 100% -> 0.90.
-    let base_frac = if t <= 0.25 {
-        0.18 + (t / 0.25) * 0.16
-    } else if t <= 0.50 {
-        0.34 + ((t - 0.25) / 0.25) * 0.18
-    } else if t <= 0.75 {
-        0.52 + ((t - 0.50) / 0.25) * 0.16
+    let base_frac = if is_light {
+        0.08 + 0.77 * t + if is_header { 0.03 } else { 0.0 }
     } else {
-        0.68 + ((t - 0.75) / 0.25) * 0.22
+        0.06 + 0.79 * t + if is_header { 0.04 } else { 0.0 }
     };
-    let adjusted = if is_light {
-        (base_frac + 0.14).min(0.94)
-    } else if is_header {
-        (base_frac + 0.05).min(0.94)
-    } else {
-        base_frac
-    };
-    (adjusted * 255.0).round().clamp(36.0, 255.0) as u8
+    (base_frac.clamp(0.05, 0.90) * 255.0).round() as u8
 }
 
 fn schedule_settings_cfg_tick(context: &ComponentContext<SettingsWindow>, delay_ms: u64) {

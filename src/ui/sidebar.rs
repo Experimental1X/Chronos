@@ -354,15 +354,18 @@ pub fn build(model: SidebarModel) -> View {
     let sidebar_bg = if model.is_private {
         Color::argb(alpha, 0x22, 0x18, 0x34)
     } else if light {
-        Color::argb(alpha, 0xF2, 0xF3, 0xF7)
+        Color::argb(alpha, 0xFF, 0xFF, 0xFF)
     } else {
-        Color::argb(alpha, 0x16, 0x18, 0x1F)
+        Color::argb(alpha, 0x1C, 0x1C, 0x22)
     };
-    let sidebar_border = if light {
-        Color::argb(0x88, 0xFF, 0xFF, 0xFF)
+    let rim_alpha = if model.reduce_transparency {
+        if light { 0x34 } else { 0x28 }
+    } else if light {
+        (128.0 * (1.0 - 0.35 * tint)).round().clamp(48.0, 128.0) as u8
     } else {
-        Color::argb(0x40, 0xFF, 0xFF, 0xFF)
+        (72.0 * (1.0 - 0.40 * tint)).round().clamp(24.0, 72.0) as u8
     };
+    let sidebar_border = Color::argb(rim_alpha, 0xFF, 0xFF, 0xFF);
 
     // Glide across the full 240 DIP sidebar width over the 200ms spring curve.
     let slide_x = if anim >= 0.995 {
@@ -613,19 +616,13 @@ fn glass_surface_alpha(tint: f64, is_light: bool, reduce_transparency: bool) -> 
         return 0xFF;
     }
     let t = tint.clamp(0.0, 1.0);
-    let base_frac = if t <= 0.25 {
-        0.18 + (t / 0.25) * 0.16
-    } else if t <= 0.50 {
-        0.34 + ((t - 0.25) / 0.25) * 0.18
-    } else if t <= 0.75 {
-        0.52 + ((t - 0.50) / 0.25) * 0.16
+    // Continuous Golden Gate translucency layered over DWM Acrylic:
+    // Clear (0%) lets the live desktop/wallpaper blur shine through cleanly;
+    // Medium (50%) balances frost and legibility; Tinted (100%) is rich glass.
+    let frac = if is_light {
+        0.08 + 0.77 * t
     } else {
-        0.68 + ((t - 0.75) / 0.25) * 0.22
+        0.06 + 0.79 * t
     };
-    let adjusted = if is_light {
-        (base_frac + 0.14).min(0.94)
-    } else {
-        base_frac
-    };
-    (adjusted * 255.0).round().clamp(36.0, 255.0) as u8
+    (frac * 255.0).round().clamp(14.0, 224.0) as u8
 }

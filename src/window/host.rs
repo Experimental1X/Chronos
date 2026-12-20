@@ -1195,10 +1195,14 @@ unsafe extern "system" fn borderless_wndproc(
         return 0;
     };
 
+    const WM_ERASEBKGND: u32 = 0x0014;
     const WM_MOUSEACTIVATE: u32 = 0x0021;
     const MA_ACTIVATE: isize = 1;
 
     match msg {
+        WM_ERASEBKGND => {
+            return 1;
+        }
         WM_MOUSEACTIVATE => {
             return MA_ACTIVATE;
         }
@@ -3354,4 +3358,49 @@ pub fn show_and_focus_settings_window(window: NativeWindow) {
             let _ = SetForegroundWindow(hwnd);
         }
     }
+}
+
+/// Replaces the Win32 window class background brush (`GCLP_HBRBACKGROUND`) with
+/// a theme-matched solid brush (never `WHITE_BRUSH`) so collapsing the sidebar
+/// or resizing CEF viewports never flashes a bright-white vertical gutter.
+pub fn set_window_class_background(window: NativeWindow, is_light: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        const GCLP_HBRBACKGROUND: i32 = -10;
+        // COLORREF is 0x00BBGGRR.
+        let colorref: u32 = if is_light { 0x00F4_F2F0 } else { 0x001F_1816 };
+        #[link(name = "gdi32")]
+        unsafe extern "system" {
+            fn CreateSolidBrush(color: u32) -> *mut core::ffi::c_void;
+            fn DeleteObject(obj: *mut core::ffi::c_void) -> i32;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetClassLongPtrW(
+                hwnd: *mut core::ffi::c_void,
+                index: i32,
+                new_long: isize,
+            ) -> isize;
+        }
+        static LAST_CLASS_BRUSH: Mutex<isize> = Mutex::new(0);
+        // SAFETY: valid top-level HWND owned by this process; previous custom
+        // brush created by us is freed after replacing the class brush.
+        unsafe {
+            let brush = CreateSolidBrush(colorref);
+            if !brush.is_null() {
+                let _ = SetClassLongPtrW(window.as_raw(), GCLP_HBRBACKGROUND, brush as isize);
+                if let Ok(mut prev) = LAST_CLASS_BRUSH.lock() {
+                    if *prev != 0 {
+                        let _ = DeleteObject(*prev as *mut core::ffi::c_void);
+                    }
+                    *prev = brush as isize;
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (window, is_light);
 }

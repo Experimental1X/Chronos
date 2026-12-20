@@ -232,7 +232,7 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             .map(|rgb| blend_chrome_tint_rgb(rgb, base_light, model.is_start_page))
     };
     let light = if let Some((r, g, b)) = tinted_rgb {
-        relative_luma(r, g, b) > 0.60
+        relative_luma(r, g, b) > 0.54
     } else {
         base_light
     };
@@ -612,19 +612,22 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         let tint_alpha = if model.reduce_transparency {
             0xFF
         } else {
-            alpha.max(0x42)
+            alpha.max(0x36)
         };
         Brush::from(Color::argb(tint_alpha, r, g, b))
     } else if light {
-        Brush::from(Color::argb(alpha, 0xF5, 0xF5, 0xF7))
+        Brush::from(Color::argb(alpha, 0xFF, 0xFF, 0xFF))
     } else {
-        Brush::from(Color::argb(alpha, 0x16, 0x18, 0x1F))
+        Brush::from(Color::argb(alpha, 0x1C, 0x1C, 0x22))
     };
-    let bar_border = if light {
-        Color::argb(0x88, 0xFF, 0xFF, 0xFF)
+    let rim_alpha = if model.reduce_transparency {
+        if light { 0x34 } else { 0x28 }
+    } else if light {
+        (128.0 * (1.0 - 0.35 * tint)).round().clamp(48.0, 128.0) as u8
     } else {
-        Color::argb(0x40, 0xFF, 0xFF, 0xFF)
+        (72.0 * (1.0 - 0.40 * tint)).round().clamp(24.0, 72.0) as u8
     };
+    let bar_border = Color::argb(rim_alpha, 0xFF, 0xFF, 0xFF);
 
     let bar_grid = Grid::new()
         .height(bar_height)
@@ -1703,21 +1706,15 @@ fn glass_surface_alpha(tint: f64, is_light: bool, reduce_transparency: bool) -> 
         return 0xFF;
     }
     let t = tint.clamp(0.0, 1.0);
-    let base_frac = if t <= 0.25 {
-        0.18 + (t / 0.25) * 0.16
-    } else if t <= 0.50 {
-        0.34 + ((t - 0.25) / 0.25) * 0.18
-    } else if t <= 0.75 {
-        0.52 + ((t - 0.50) / 0.25) * 0.16
+    // Continuous Golden Gate translucency layered over DWM Acrylic:
+    // Clear (0%) lets the live desktop/wallpaper blur shine through cleanly;
+    // Medium (50%) balances frost and legibility; Tinted (100%) is rich glass.
+    let frac = if is_light {
+        0.08 + 0.77 * t
     } else {
-        0.68 + ((t - 0.75) / 0.25) * 0.22
+        0.06 + 0.79 * t
     };
-    let adjusted = if is_light {
-        (base_frac + 0.14).min(0.94)
-    } else {
-        base_frac
-    };
-    (adjusted * 255.0).round().clamp(36.0, 255.0) as u8
+    (frac * 255.0).round().clamp(14.0, 224.0) as u8
 }
 
 fn relative_luma(r: u8, g: u8, b: u8) -> f64 {
@@ -1768,14 +1765,22 @@ fn blend_chrome_tint_rgb(
         return (r, g, b);
     }
 
-    let weight = 0.38;
-    let r = (245.0 * (1.0 - weight) + f64::from(sample.0) * weight)
+    // In Light Mode, softly refract dark sites (e.g., Netflix) and saturated
+    // wallpapers onto the chrome instead of washing to flat grey.
+    let weight = if luma < 0.28 {
+        0.52
+    } else if is_start_page {
+        0.58
+    } else {
+        0.42
+    };
+    let r = (248.0 * (1.0 - weight) + f64::from(sample.0) * weight)
         .round()
         .clamp(0.0, 255.0) as u8;
-    let g = (245.0 * (1.0 - weight) + f64::from(sample.1) * weight)
+    let g = (248.0 * (1.0 - weight) + f64::from(sample.1) * weight)
         .round()
         .clamp(0.0, 255.0) as u8;
-    let b = (247.0 * (1.0 - weight) + f64::from(sample.2) * weight)
+    let b = (250.0 * (1.0 - weight) + f64::from(sample.2) * weight)
         .round()
         .clamp(0.0, 255.0) as u8;
     (r, g, b)
