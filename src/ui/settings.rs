@@ -481,11 +481,7 @@ impl Component for SettingsWindow {
                     .horizontal_content_alignment(HorizontalAlignment::Center)
                     .vertical_content_alignment(VerticalAlignment::Center)
                     .on_click(context.message(SettingsMessage::CloseWindow))
-                    .content(
-                        FontIcon::new()
-                            .glyph("\u{E8BB}")
-                            .foreground(Brush::from(primary_text_color())),
-                    ),
+                    .content(FontIcon::new().glyph("\u{E8BB}")),
             );
         let top_nav = Border::new()
             .padding(Thickness::new(12.0, 14.0, 10.0, 10.0))
