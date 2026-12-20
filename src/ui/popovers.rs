@@ -1137,7 +1137,9 @@ fn tab_overview_card(tab: TabOverviewCard, is_light: bool) -> View {
         tab.domain
     };
 
-    let preview_body: View = if let Some(path) = tab.thumbnail_path.as_ref()
+    let preview_body: View = if display_domain == "Start Page" && !tab.is_private {
+        miniature_start_page_preview(is_light)
+    } else if let Some(path) = tab.thumbnail_path.as_ref()
         && let Ok(img) = Image::new().source_file(path)
     {
         img.width(CARD_W)
@@ -1145,8 +1147,6 @@ fn tab_overview_card(tab: TabOverviewCard, is_light: bool) -> View {
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .vertical_alignment(VerticalAlignment::Stretch)
             .into()
-    } else if display_domain == "Start Page" && !tab.is_private {
-        miniature_start_page_preview(is_light)
     } else {
         let initial = display_domain
             .chars()

@@ -341,6 +341,12 @@ impl Component for SettingsWindow {
         if let Some(win) = self.native_window {
             host::disable_window_transitions(win);
             host::set_window_dark_titlebar(win, !is_light);
+            host::apply_live_acrylic_backdrop(
+                win,
+                cfg.glass_tint,
+                is_light,
+                cfg.reduce_transparency,
+            );
         } else {
             host::configure_settings_window_by_title("Navi Settings", !is_light);
         }
@@ -448,23 +454,39 @@ impl Component for SettingsWindow {
                 Color::argb(rim_alpha, 0xFF, 0xFF, 0xFF),
             )
         };
-        let close_header_btn = Button::new()
-            .min_width(0.0)
-            .min_height(0.0)
-            .width(36.0)
-            .height(30.0)
-            .style(ButtonStyle::Subtle)
-            .resource_overrides(zero_padding_overrides())
-            .horizontal_content_alignment(HorizontalAlignment::Center)
-            .vertical_content_alignment(VerticalAlignment::Center)
-            .vertical_alignment(VerticalAlignment::Center)
+        let close_pill_bg = if is_light {
+            Color::argb(0x28, 0x1D, 0x1D, 0x1F)
+        } else {
+            Color::argb(0x24, 0xFF, 0xFF, 0xFF)
+        };
+        let close_header_btn = Border::new()
+            .width(26.0)
+            .height(26.0)
+            .corner_radius(CornerRadius::uniform(13.0))
+            .background(Brush::from(close_pill_bg))
+            .border_thickness(Thickness::uniform(1.0))
+            .border_brush(Brush::from(nav_border))
+            .margin(Thickness::new(0.0, 0.0, 10.0, 0.0))
+            .horizontal_alignment(HorizontalAlignment::Right)
+            .vertical_alignment(VerticalAlignment::Top)
             .grid_column(1)
-            .on_click(context.message(SettingsMessage::CloseWindow))
             .content(
-                TextBlock::new()
-                    .text("×")
-                    .font_size(16.0)
-                    .foreground(Brush::from(primary_text_color())),
+                Button::new()
+                    .min_width(0.0)
+                    .min_height(0.0)
+                    .width(24.0)
+                    .height(24.0)
+                    .style(ButtonStyle::Subtle)
+                    .resource_overrides(zero_padding_overrides())
+                    .horizontal_content_alignment(HorizontalAlignment::Center)
+                    .vertical_content_alignment(VerticalAlignment::Center)
+                    .on_click(context.message(SettingsMessage::CloseWindow))
+                    .content(
+                        FontIcon::new()
+                            .glyph("\u{E8BB}")
+                            .font_size(10.0)
+                            .foreground(Brush::from(primary_text_color())),
+                    ),
             );
         let top_nav = Border::new()
             .padding(Thickness::new(12.0, 14.0, 10.0, 10.0))
@@ -525,9 +547,9 @@ impl Component for SettingsWindow {
             Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
         };
         let help_btn = Border::new()
-            .width(28.0)
-            .height(28.0)
-            .corner_radius(CornerRadius::uniform(14.0))
+            .width(24.0)
+            .height(24.0)
+            .corner_radius(CornerRadius::uniform(12.0))
             .background(Brush::from(help_bg))
             .border_thickness(Thickness::uniform(1.0))
             .border_brush(Brush::from(help_border))
@@ -537,8 +559,8 @@ impl Component for SettingsWindow {
                 Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(26.0)
-                    .height(26.0)
+                    .width(22.0)
+                    .height(22.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(zero_padding_overrides())
                     .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -582,11 +604,14 @@ impl Component for SettingsWindow {
                     .content(TextBlock::new().text("Done").font_size(12.0)),
             ));
 
-        let root_alpha = glass_surface_alpha(tint, is_light, cfg.reduce_transparency, false);
-        let root_bg = if is_light {
-            Color::argb(root_alpha, 0xFF, 0xFF, 0xFF)
+        let root_bg = if cfg.reduce_transparency {
+            if is_light {
+                Color::rgb(0xF5, 0xF5, 0xF7)
+            } else {
+                Color::rgb(0x16, 0x18, 0x1F)
+            }
         } else {
-            Color::argb(root_alpha, 0x16, 0x18, 0x1F)
+            Color::argb(0x00, 0x00, 0x00, 0x00)
         };
         Border::new()
             .background(Brush::from(root_bg))
@@ -602,9 +627,22 @@ impl Component for SettingsWindow {
         if self.native_window.is_none() {
             self.native_window = host::claim_matching_window("Navi Settings");
             if let Some(win) = self.native_window {
-                let is_light = self.services.snapshot_config().theme.is_light();
+                let cfg = self.services.snapshot_config();
+                let is_light = cfg.theme.is_light();
                 host::configure_settings_window(win, !is_light);
                 host::set_window_class_background(win, is_light);
+                host::apply_live_acrylic_backdrop(
+                    win,
+                    cfg.glass_tint,
+                    is_light,
+                    cfg.reduce_transparency,
+                );
+                let main_raw = self.services.main_window_hwnd();
+                if main_raw != 0 {
+                    // SAFETY: main browser HWND stored by active `ChronosNaviApp`.
+                    let owner = unsafe { NativeWindow::from_raw(main_raw as *mut _) };
+                    host::set_window_owner(win, owner);
+                }
                 if !self.is_visible {
                     host::hide_floating_popup_window(win);
                 }
@@ -695,16 +733,32 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::SetGlassTint(tint) => {
                 let clamped = tint.clamp(0.0, 1.0);
-                self.services.update_config(|c| c.glass_tint = clamped);
+                self.services.update_config(|c| {
+                    c.glass_tint = clamped;
+                    c.reduce_transparency = false;
+                });
+                let cfg = self.services.snapshot_config();
+                if let Some(win) = self.native_window {
+                    host::apply_live_acrylic_backdrop(win, clamped, cfg.theme.is_light(), false);
+                }
                 let pct = (clamped * 100.0).round() as u32;
                 self.status_message = Some(format!("Liquid Glass tint set to {pct}%."));
             }
             SettingsMessage::SetTheme(theme) => {
                 self.services.update_config(|c| c.theme = theme);
+                let cfg = self.services.snapshot_config();
                 let is_light = theme.is_light();
                 if let Some(win) = self.native_window {
                     host::set_window_dark_titlebar(win, !is_light);
                     host::set_window_class_background(win, is_light);
+                    host::apply_live_acrylic_backdrop(
+                        win,
+                        cfg.glass_tint,
+                        is_light,
+                        cfg.reduce_transparency,
+                    );
+                    host::bring_window_to_top_no_activate(win);
+                    host::set_foreground_window(win);
                 } else {
                     host::set_titlebar_dark_by_title("Navi Settings", !is_light);
                 }
@@ -1373,6 +1427,10 @@ impl Component for SettingsWindow {
             }
             SettingsMessage::ToggleReduceTransparency(v) => {
                 self.services.update_config(|c| c.reduce_transparency = v);
+                let cfg = self.services.snapshot_config();
+                if let Some(win) = self.native_window {
+                    host::apply_live_acrylic_backdrop(win, cfg.glass_tint, cfg.theme.is_light(), v);
+                }
                 self.status_message = Some(if v {
                     "Reduced glass transparency for higher contrast.".to_owned()
                 } else {
@@ -1461,7 +1519,16 @@ impl Component for SettingsWindow {
                         .is_none_or(|prev| now.duration_since(prev).as_millis() >= 16);
                 if should_commit {
                     self.last_glass_tick = Some(now);
-                    self.services.update_config(|c| c.glass_tint = clamped);
+                    self.services.update_config(|c| {
+                        c.glass_tint = clamped;
+                        if c.reduce_transparency {
+                            c.reduce_transparency = false;
+                        }
+                    });
+                    if let Some(win) = self.native_window {
+                        let is_light = self.services.snapshot_config().theme.is_light();
+                        host::apply_live_acrylic_backdrop(win, clamped, is_light, false);
+                    }
                     let pct = (clamped * 100.0).round() as u32;
                     self.status_message = Some(format!("Liquid Glass opacity set to {pct}%."));
                 }
@@ -1884,6 +1951,7 @@ impl SettingsWindow {
                         pct as f64
                     })
                     .is_enabled(!cfg.reduce_transparency)
+                    .resource_overrides(safari_slider_blue_overrides())
                     .horizontal_alignment(HorizontalAlignment::Stretch)
                     .on_value_changed(context.callback(SettingsMessage::SetGlassTintSlider)),
                 Grid::new()
@@ -4676,13 +4744,13 @@ fn setting_card(rows: Vec<View>) -> View {
         .collect();
     let (bg, border) = if settings_is_light() {
         (
-            Color::argb(0x94, 0xFF, 0xFF, 0xFF),
-            Color::argb(0x98, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x28, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x70, 0xFF, 0xFF, 0xFF),
         )
     } else {
         (
-            Color::argb(0x88, 0x24, 0x26, 0x2E),
-            Color::argb(0x3C, 0xFF, 0xFF, 0xFF),
+            Color::argb(0x24, 0x22, 0x24, 0x2C),
+            Color::argb(0x30, 0xFF, 0xFF, 0xFF),
         )
     };
     Border::new()
@@ -4974,6 +5042,22 @@ fn layout_choice_card(
         .into()
 }
 
+fn safari_slider_blue_overrides() -> ResourceOverrides {
+    ResourceOverrides::new()
+        .set("SliderTrackValueFill", Color::rgb(0x00, 0x7A, 0xFF))
+        .set(
+            "SliderTrackValueFillPointerOver",
+            Color::rgb(0x0A, 0x84, 0xFF),
+        )
+        .set("SliderTrackValueFillPressed", Color::rgb(0x00, 0x62, 0xCC))
+        .set("SliderThumbBackground", Color::rgb(0x00, 0x7A, 0xFF))
+        .set(
+            "SliderThumbBackgroundPointerOver",
+            Color::rgb(0x0A, 0x84, 0xFF),
+        )
+        .set("SliderThumbBackgroundPressed", Color::rgb(0x00, 0x62, 0xCC))
+}
+
 fn tab_strip_button_overrides() -> ResourceOverrides {
     ResourceOverrides::new()
         .set(
@@ -5209,31 +5293,67 @@ fn theme_thumbnail_tile(
         1 => Border::new()
             .background(Brush::from(Color::rgb(0xF2, 0xF4, 0xF8)))
             .content(
-                StackPanel::new().spacing(4.0).children((
-                    Border::new()
-                        .height(14.0)
-                        .background(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF))),
-                    Border::new()
-                        .height(24.0)
-                        .margin(Thickness::new(8.0, 2.0, 8.0, 0.0))
-                        .corner_radius(CornerRadius::uniform(4.0))
-                        .background(Brush::from(Color::rgb(0xE3, 0xEB, 0xFF))),
-                )),
+                Grid::new()
+                    .rows([GridLength::Pixel(14.0), GridLength::Star(1.0)])
+                    .children((
+                        Border::new()
+                            .grid_row(0)
+                            .background(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF)))
+                            .padding(Thickness::new(14.0, 3.0, 14.0, 3.0))
+                            .content(
+                                Border::new()
+                                    .corner_radius(CornerRadius::uniform(4.0))
+                                    .background(Brush::from(Color::rgb(0xE6, 0xE8, 0xEE))),
+                            ),
+                        Grid::new()
+                            .grid_row(1)
+                            .columns([GridLength::Pixel(20.0), GridLength::Star(1.0)])
+                            .children((
+                                Border::new()
+                                    .grid_column(0)
+                                    .background(Brush::from(Color::rgb(0xE9, 0xEC, 0xF2)))
+                                    .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
+                                    .border_brush(Brush::from(Color::rgb(0xD2, 0xD6, 0xDF))),
+                                Border::new()
+                                    .grid_column(1)
+                                    .margin(Thickness::uniform(5.0))
+                                    .corner_radius(CornerRadius::uniform(4.0))
+                                    .background(Brush::from(Color::rgb(0xDF, 0xE8, 0xFF))),
+                            )),
+                    )),
             )
             .into(),
         _ => Border::new()
             .background(Brush::from(Color::rgb(0x18, 0x1A, 0x22)))
             .content(
-                StackPanel::new().spacing(4.0).children((
-                    Border::new()
-                        .height(14.0)
-                        .background(Brush::from(Color::rgb(0x28, 0x2B, 0x36))),
-                    Border::new()
-                        .height(24.0)
-                        .margin(Thickness::new(8.0, 2.0, 8.0, 0.0))
-                        .corner_radius(CornerRadius::uniform(4.0))
-                        .background(Brush::from(Color::rgb(0x2D, 0x35, 0x4E))),
-                )),
+                Grid::new()
+                    .rows([GridLength::Pixel(14.0), GridLength::Star(1.0)])
+                    .children((
+                        Border::new()
+                            .grid_row(0)
+                            .background(Brush::from(Color::rgb(0x28, 0x2B, 0x36)))
+                            .padding(Thickness::new(14.0, 3.0, 14.0, 3.0))
+                            .content(
+                                Border::new()
+                                    .corner_radius(CornerRadius::uniform(4.0))
+                                    .background(Brush::from(Color::rgb(0x3A, 0x3E, 0x4C))),
+                            ),
+                        Grid::new()
+                            .grid_row(1)
+                            .columns([GridLength::Pixel(20.0), GridLength::Star(1.0)])
+                            .children((
+                                Border::new()
+                                    .grid_column(0)
+                                    .background(Brush::from(Color::rgb(0x20, 0x23, 0x2D)))
+                                    .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
+                                    .border_brush(Brush::from(Color::rgb(0x34, 0x38, 0x46))),
+                                Border::new()
+                                    .grid_column(1)
+                                    .margin(Thickness::uniform(5.0))
+                                    .corner_radius(CornerRadius::uniform(4.0))
+                                    .background(Brush::from(Color::rgb(0x2D, 0x35, 0x4E))),
+                            )),
+                    )),
             )
             .into(),
     };

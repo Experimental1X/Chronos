@@ -27,14 +27,27 @@ fn main() -> AppResult<()> {
     platform::runtime::prepare(&options)?;
 
     let services = state::AppServices::new(options.data_dir.clone());
-    let cef_runtime = engine::CefRuntime::initialize(
+    let Some(cef_runtime) = engine::CefRuntime::initialize(
         &options,
         Arc::clone(&services.blocker),
         Arc::clone(&services.ledger),
-    )?;
+    )?
+    else {
+        std::process::exit(0);
+    };
     let cef = cef_runtime.controller();
     let result = app::run(options, cef, services);
 
+    // Ensure hidden secondary windows are destroyed and attach a 2-second
+    // exit watchdog so no zombie `chronos-navi.exe` process can ever linger.
+    window::host::destroy_all_secondary_windows();
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        std::process::exit(0);
+    });
     cef_runtime.shutdown();
+    if result.is_ok() {
+        std::process::exit(0);
+    }
     result
 }

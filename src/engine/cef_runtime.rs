@@ -710,6 +710,19 @@ mod imp {
             }
         }
 
+        fn handle_app_relaunch(&self, url: Option<String>) {
+            crate::window::host::restore_and_focus_main_window();
+            let target_url = url.unwrap_or_else(|| crate::state::START_PAGE_TOKEN.to_owned());
+            let first_win = self
+                .listeners
+                .lock()
+                .ok()
+                .and_then(|g| g.keys().copied().min());
+            if let Some(wid) = first_win {
+                self.emit(wid, EngineEvent::OpenTabRequested { url: target_url });
+            }
+        }
+
         fn create_browser_on_ui(self: &Arc<Self>, req: PendingTab) {
             prepare_host_window_multi(req.parent, &[], true);
             let parent = cef::sys::HWND(req.parent.as_raw().cast());
@@ -1176,6 +1189,27 @@ mod imp {
         impl BrowserProcessHandler {
             fn on_context_initialized(&self) {
                 self.shared.mark_context_ready();
+            }
+
+            fn on_already_running_app_relaunch(
+                &self,
+                command_line: Option<&mut CommandLine>,
+                _current_directory: Option<&CefString>,
+            ) -> ::std::os::raw::c_int {
+                let mut url_to_open: Option<String> = None;
+                if let Some(cmd) = command_line {
+                    let raw = CefString::from(&cmd.command_line_string()).to_string();
+                    for tok in raw.split_whitespace().skip(1) {
+                        let clean = tok.trim_matches('"');
+                        if !clean.is_empty() && !clean.starts_with('-') {
+                            url_to_open = Some(clean.to_owned());
+                            break;
+                        }
+                    }
+                }
+                self.shared.handle_app_relaunch(url_to_open);
+                // Always return 1 (true) so CEF never falls back to a stock Chromium window.
+                1
             }
         }
     }
@@ -1663,7 +1697,10 @@ mod imp {
         impl Task {
             fn execute(&self) {
                 if let Some(host) = self.browser.host() {
-                    let info = WindowInfo::default();
+                    let info = WindowInfo {
+                        window_name: CefString::from("Chronos Navi Inspector"),
+                        ..Default::default()
+                    };
                     let settings = BrowserSettings::default();
                     host.show_dev_tools(Some(&info), None, Some(&settings), None);
                 }
@@ -1910,7 +1947,7 @@ mod imp {
             options: &Options,
             blocker: Arc<PrivacyBlocker>,
             ledger: Arc<PrivacyLedger>,
-        ) -> AppResult<Self> {
+        ) -> AppResult<Option<Self>> {
             let _ = api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
             std::fs::create_dir_all(&options.data_dir)?;
             std::fs::create_dir_all(options.profile_path())?;
@@ -1947,14 +1984,15 @@ mod imp {
                 std::ptr::null_mut(),
             );
             if ok != 1 {
-                return Err(AppError::Engine("cef::initialize returned failure".into()));
+                // Process Singleton handed launch off to the already-running Chronos Navi instance.
+                return Ok(None);
             }
 
             let controller = Arc::new(CefController {
                 inner: Arc::clone(&shared),
             });
 
-            Ok(Self { shared, controller })
+            Ok(Some(Self { shared, controller }))
         }
 
         pub fn controller(&self) -> Arc<CefController> {
@@ -2036,14 +2074,14 @@ mod imp {
             _options: &Options,
             _blocker: Arc<PrivacyBlocker>,
             _ledger: Arc<PrivacyLedger>,
-        ) -> AppResult<Self> {
-            Ok(Self {
+        ) -> AppResult<Option<Self>> {
+            Ok(Some(Self {
                 controller: Arc::new(CefController {
                     inner: Arc::new(CefShared {
                         next_window_id: AtomicU64::new(1),
                     }),
                 }),
-            })
+            }))
         }
 
         pub fn controller(&self) -> Arc<CefController> {

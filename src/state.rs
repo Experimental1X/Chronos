@@ -1250,6 +1250,7 @@ pub struct AppServices {
     pub settings_control: Arc<Mutex<SettingsWindowControl>>,
     pub active_tab_url: Arc<Mutex<String>>,
     pub open_site_hosts: Arc<Mutex<Vec<String>>>,
+    pub main_window_hwnd: Arc<std::sync::atomic::AtomicIsize>,
 }
 
 impl std::fmt::Debug for AppServices {
@@ -1282,6 +1283,7 @@ impl AppServices {
             settings_control: Arc::new(Mutex::new(SettingsWindowControl::default())),
             active_tab_url: Arc::new(Mutex::new(START_PAGE_TOKEN.to_owned())),
             open_site_hosts: Arc::new(Mutex::new(Vec::new())),
+            main_window_hwnd: Arc::new(std::sync::atomic::AtomicIsize::new(0)),
         }
     }
 
@@ -1433,6 +1435,16 @@ impl AppServices {
         if let Ok(mut guard) = self.open_site_hosts.lock() {
             *guard = hosts;
         }
+    }
+
+    pub fn set_main_window_hwnd(&self, hwnd: isize) {
+        self.main_window_hwnd
+            .store(hwnd, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn main_window_hwnd(&self) -> isize {
+        self.main_window_hwnd
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn open_site_hosts(&self) -> Vec<String> {
@@ -1818,10 +1830,13 @@ pub fn discover_rich_extensions(user_data_dir: &Path) -> Vec<DiscoveredExtension
     };
     for ext in found {
         let lower_id = ext.id.trim().to_ascii_lowercase();
-        let norm_id = lower_id
-            .strip_suffix(".crx")
-            .unwrap_or(&lower_id)
-            .to_owned();
+        let without_crx = lower_id.strip_suffix(".crx").unwrap_or(&lower_id);
+        let prefix = without_crx.split('_').next().unwrap_or(without_crx);
+        let norm_id = if prefix.len() > 32 {
+            prefix[..32].to_owned()
+        } else {
+            prefix.to_owned()
+        };
         let replace = match best_by_id.get(&norm_id) {
             None => true,
             Some(existing) => {

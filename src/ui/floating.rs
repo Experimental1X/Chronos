@@ -642,7 +642,13 @@ impl Component for FloatingDownloadsWindow {
                             self.enter_anim = 0.0;
                             self.opacity_anim = 0.0;
                             self.anim_started = false;
-                            host::move_floating_popup_pos(win, a.x, a.y - 8);
+                            host::apply_live_acrylic_backdrop(
+                                win,
+                                self.snapshot.glass_tint,
+                                self.snapshot.is_light,
+                                self.snapshot.reduce_transparency,
+                            );
+                            host::move_floating_popup_pos(win, a.x, a.y - 14);
                             host::show_floating_popup_window(win, true);
                             self.popup_shown = true;
                             self.opened_at = Instant::now();
@@ -1101,6 +1107,12 @@ impl Component for FloatingSuggestionsWindow {
                     if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
                         if self.paint_wait_ticks >= 2 {
+                            host::apply_live_acrylic_backdrop(
+                                win,
+                                self.snapshot.glass_tint,
+                                self.snapshot.is_light,
+                                self.snapshot.reduce_transparency,
+                            );
                             host::set_floating_popup_alpha(win, 255);
                             host::show_floating_popup_window(win, true);
                             self.popup_shown = true;
@@ -1985,9 +1997,9 @@ impl Component for FloatingToolbarPopoverWindow {
                 let slide_offset_px = if self.snapshot.reduce_motion {
                     0
                 } else if is_bottom_caret {
-                    8
+                    14
                 } else {
-                    -8
+                    -14
                 };
                 let hello_busy = matches!(
                     self.snapshot.content,
@@ -2090,6 +2102,12 @@ impl Component for FloatingToolbarPopoverWindow {
                                 self.opacity_anim = 0.0;
                                 self.anim_started = false;
                             }
+                            host::apply_live_acrylic_backdrop(
+                                win,
+                                self.snapshot.glass_tint,
+                                self.snapshot.is_light,
+                                self.snapshot.reduce_transparency,
+                            );
                             host::move_floating_popup_pos(win, a.x, a.y + slide_offset_px);
                             host::show_floating_popup_window(win, self.snapshot.no_activate);
                             if !self.snapshot.no_activate {
@@ -2154,13 +2172,13 @@ impl Component for FloatingToolbarPopoverWindow {
                         let elapsed = self.anim_start_instant.elapsed().as_secs_f64();
                         let a = self.snapshot.anchor;
                         if let Some(win) = self.popup_hwnd {
-                            let slide_t = cubic_bezier_ease_out((elapsed / 0.16).clamp(0.0, 1.0));
+                            let slide_t = cubic_bezier_ease_out((elapsed / 0.22).clamp(0.0, 1.0));
                             let cur_y = a.y
                                 + slide_offset_px
                                 + ((-slide_offset_px) as f64 * slide_t).round() as i32;
                             host::move_floating_popup_pos(win, a.x, cur_y);
                         }
-                        let op_t = (elapsed / 0.18).clamp(0.0, 1.0);
+                        let op_t = (elapsed / 0.22).clamp(0.0, 1.0);
                         self.opacity_anim = cubic_bezier_ease_out(op_t);
                         if elapsed >= 0.22 {
                             self.enter_anim = 1.0;
@@ -2236,9 +2254,9 @@ fn popup_glass_alpha(tint: f64, is_light: bool, reduce_transparency: bool) -> u8
     }
     let t = tint.clamp(0.0, 1.0);
     let frac = if is_light {
-        0.18 + 0.68 * t
+        0.10 + 0.26 * t
     } else {
-        0.16 + 0.70 * t
+        0.08 + 0.24 * t
     };
-    (frac * 255.0).round().clamp(36.0, 232.0) as u8
+    (frac * 255.0).round().clamp(20.0, 104.0) as u8
 }

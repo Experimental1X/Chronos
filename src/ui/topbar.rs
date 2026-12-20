@@ -322,17 +322,15 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         let group_btn =
             square_icon_button(GLYPH_TAB_GROUP, glyph_fg, true, callbacks.on_create_group);
         let new_group_pill = floating_glass_circle_frosted(group_btn, light, false);
-        let mut header_right_btns: Vec<(Key, View)> =
-            vec![(Key::from("sb-new-group"), new_group_pill)];
-        if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
-            header_right_btns.push((Key::from("sb-toggle"), sidebar_toggle_pill()));
-        }
-        let header_right_group = StackPanel::new()
-            .orientation(Orientation::Horizontal)
-            .spacing(6.0)
-            .vertical_alignment(VerticalAlignment::Center)
-            .grid_column(1)
-            .keyed_children(header_right_btns);
+        let sb_toggle_view: View = if model.toolbar.is_visible(ToolbarItemId::Sidebar) {
+            Border::new()
+                .grid_column(0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .content(sidebar_toggle_pill())
+                .into()
+        } else {
+            Border::new().grid_column(0).into()
+        };
         let sb_title_text = if model.is_private {
             "Chronos Navi Private"
         } else {
@@ -340,21 +338,26 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
         };
         let sb_title = TextBlock::new()
             .text(sb_title_text)
-            .font_size(13.5)
+            .font_size(13.0)
             .font_weight(FontWeight::SEMI_BOLD)
             .foreground(Brush::from(glyph_fg))
             .vertical_alignment(VerticalAlignment::Center)
-            .grid_column(0);
+            .grid_column(1);
+        let new_group_wrap = Border::new()
+            .grid_column(2)
+            .vertical_alignment(VerticalAlignment::Center)
+            .content(new_group_pill);
         let sidebar_header_slot = Border::new()
             .width(crate::ui::sidebar::SIDEBAR_WIDTH_DIPS)
-            .padding(Thickness::new(14.0, 0.0, 10.0, 0.0))
+            .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
             .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
             .border_brush(Brush::from(sb_divider))
             .vertical_alignment(VerticalAlignment::Stretch)
             .content(
                 Grid::new()
-                    .columns([GridLength::Star(1.0), GridLength::Auto])
-                    .children((sb_title, header_right_group)),
+                    .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
+                    .column_spacing(8.0)
+                    .children((sb_toggle_view, sb_title, new_group_wrap)),
             );
         StackPanel::new()
             .orientation(Orientation::Horizontal)
@@ -1103,8 +1106,8 @@ fn page_menu_button(active: bool, on_click: Callback<()>) -> View {
         .into();
     let mut wrap = Border::new()
         .width(32.0)
-        .height(24.0)
-        .corner_radius(CornerRadius::uniform(12.0))
+        .height(22.0)
+        .corner_radius(CornerRadius::uniform(11.0))
         .vertical_alignment(VerticalAlignment::Center);
     if active {
         wrap = wrap

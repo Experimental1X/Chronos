@@ -693,18 +693,18 @@ impl ChronosNaviApp {
         self.pending_sidebar_visible = None;
         self.sidebar_visible = visible;
         self.sidebar_anim_start_visible = visible;
+        self.sidebar_transition_phase = None;
         if visible {
-            // Lay out sidebar visible at -SIDEBAR_WIDTH_DIPS on frame 0, then start
-            // the 200ms spring glide on the next AnimTick so layout never swallows it.
+            // Start partially visible so the left 240px never flashes as an empty blank shell,
+            // then spring-glide smoothly to 1.0.
+            self.sidebar_anim = 0.28;
+            self.sidebar_anim_from = 0.28;
+            self.sidebar_anim_started = Some(Instant::now());
+        } else {
+            // Collapse sidebar synchronously at frame 0 so CEF expands to x = 0 with zero gutter.
             self.sidebar_anim = 0.0;
             self.sidebar_anim_from = 0.0;
             self.sidebar_anim_started = None;
-            self.sidebar_transition_phase =
-                Some(SidebarTransitionPhase::PendingPaint(Instant::now()));
-        } else {
-            self.sidebar_transition_phase = None;
-            self.sidebar_anim_from = self.sidebar_anim;
-            self.sidebar_anim_started = Some(Instant::now());
         }
         // Resize active CEF HWND immediately on both open and close so closing
         // expands CEF to full width right away with zero 240px dark gutter.
@@ -1100,25 +1100,59 @@ impl ChronosNaviApp {
             SuggestionTarget,
         )> = Vec::new();
 
-        // Score candidates strictly by priority tier:
-        // Tier 0: exact host match, Tier 1: host prefix match (e.g. `fi` -> `filecr.com`),
-        // Tier 2: title prefix match, Tier 3: substring match.
+        // Score candidates strictly by priority tier so bare-domain / root-path host prefix
+        // matches (e.g. `goo` -> `https://www.google.com`) always outrank search-result URLs
+        // (`/search?q=...`) and title-only matches.
+        let is_root_url = |url_lo: &str| -> bool {
+            let after_scheme = url_lo
+                .split_once("://")
+                .map(|(_, rest)| rest)
+                .unwrap_or(url_lo);
+            match after_scheme.find('/') {
+                None => !after_scheme.contains('?'),
+                Some(idx) => {
+                    let path = &after_scheme[idx..];
+                    path == "/" || path.is_empty()
+                }
+            }
+        };
+        let is_search_url = |url_lo: &str| -> bool {
+            url_lo.contains("/search?")
+                || url_lo.contains("/search/")
+                || url_lo.contains("?q=")
+                || url_lo.contains("&q=")
+                || url_lo.contains("?query=")
+        };
         let score_candidate = |title: &str, url: &str| -> Option<u8> {
             let host = extract_clean_domain(url).to_ascii_lowercase();
             let norm_host = host.strip_prefix("www.").unwrap_or(&host);
             let title_lo = title.to_ascii_lowercase();
             let url_lo = url.to_ascii_lowercase();
+            let root = is_root_url(&url_lo);
+            let search = is_search_url(&url_lo);
             if !norm_host.is_empty() && norm_host == needle {
-                Some(0)
+                if root {
+                    Some(0)
+                } else if !search {
+                    Some(1)
+                } else {
+                    Some(5)
+                }
             } else if !norm_host.is_empty() && norm_host.starts_with(&needle) {
-                Some(1)
-            } else if title_lo.starts_with(&needle) {
-                Some(2)
+                if root {
+                    Some(2)
+                } else if !search {
+                    Some(3)
+                } else {
+                    Some(5)
+                }
+            } else if title_lo.starts_with(&needle) && !search {
+                Some(4)
             } else if norm_host.contains(&needle)
                 || title_lo.contains(&needle)
                 || url_lo.contains(&needle)
             {
-                Some(3)
+                Some(if search { 7 } else { 6 })
             } else {
                 None
             }
@@ -1138,7 +1172,8 @@ impl ChronosNaviApp {
             }
         }
         if cfg.include_navi_suggestions {
-            let favorites: [(&str, &str); 4] = [
+            let favorites: [(&str, &str); 5] = [
+                ("Google", "https://www.google.com"),
                 ("DuckDuckGo Search", "https://duckduckgo.com"),
                 ("YouTube", "https://www.youtube.com"),
                 ("GitHub", "https://github.com"),
@@ -1264,12 +1299,7 @@ impl ChronosNaviApp {
 
         let chrome_height_dips = cfg.tab_bar_mode.top_chrome_height();
         let y = (chrome_height_dips * scale).round() as i32;
-        let sidebar_reserved = match self.sidebar_transition_phase {
-            Some(SidebarTransitionPhase::PendingPaint(_) | SidebarTransitionPhase::Animating) => {
-                self.sidebar_anim_start_visible
-            }
-            _ => self.sidebar_visible,
-        };
+        let sidebar_reserved = self.sidebar_visible;
         let sb_w = if sidebar_reserved {
             ui::sidebar::SIDEBAR_WIDTH_DIPS
         } else {
@@ -1365,7 +1395,14 @@ impl ChronosNaviApp {
                     }),
                 );
                 let init_cfg = self.services.snapshot_config();
+                self.services.set_main_window_hwnd(win.as_isize());
                 window::host::set_window_class_background(win, init_cfg.theme.is_light());
+                window::host::apply_live_acrylic_backdrop(
+                    win,
+                    init_cfg.glass_tint,
+                    init_cfg.theme.is_light(),
+                    init_cfg.reduce_transparency,
+                );
                 self.services.prune_history();
                 if !self.tabs.is_private_window()
                     && !self
@@ -2703,6 +2740,7 @@ impl Drop for ChronosNaviApp {
         self.close_floating_downloads_popup();
         self.close_floating_suggestions_popup();
         self.close_floating_toolbar_popover();
+        window::host::destroy_all_secondary_windows();
         self.cef.unregister_window(self.window_id);
         if let Some(hwnd) = self.native_window.take() {
             window::host::release_window(hwnd);
@@ -3169,7 +3207,7 @@ impl Component for ChronosNaviApp {
             View::empty()
         };
 
-        let sidebar_offset = if self.sidebar_visible || self.sidebar_anim > 0.01 {
+        let sidebar_offset = if self.sidebar_visible {
             ui::sidebar::SIDEBAR_WIDTH_DIPS
         } else {
             0.0
@@ -4526,6 +4564,14 @@ impl Component for ChronosNaviApp {
                     self.last_config_version = cfg.version;
                     self.cef.set_download_dir(&cfg.download_dir);
                     let is_light = cfg.theme.is_light();
+                    if let Some(win) = self.native_window {
+                        window::host::apply_live_acrylic_backdrop(
+                            win,
+                            cfg.glass_tint,
+                            is_light,
+                            cfg.reduce_transparency,
+                        );
+                    }
                     if is_light != self.last_is_light {
                         self.last_is_light = is_light;
                         if let Some(win) = self.native_window {

@@ -1203,6 +1203,9 @@ unsafe extern "system" fn borderless_wndproc(
         WM_ERASEBKGND => {
             return 1;
         }
+        WM_CLOSE => {
+            destroy_all_secondary_windows();
+        }
         WM_MOUSEACTIVATE => {
             return MA_ACTIVATE;
         }
@@ -3400,4 +3403,220 @@ pub fn set_window_class_background(window: NativeWindow, is_light: bool) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = (window, is_light);
+}
+
+/// Applies a live Windows 11 DWM Acrylic backdrop (`SetWindowCompositionAttribute`)
+/// with dynamic tint opacity driven by the 0%..=100% Liquid Glass slider.
+pub fn apply_live_acrylic_backdrop(
+    window: NativeWindow,
+    tint: f64,
+    is_light: bool,
+    reduce_transparency: bool,
+) {
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        #[repr(C)]
+        struct AccentPolicy {
+            accent_state: u32,
+            accent_flags: u32,
+            gradient_color: u32,
+            animation_id: u32,
+        }
+        #[repr(C)]
+        struct WindowCompositionAttribData {
+            attrib: u32,
+            pv_data: *mut core::ffi::c_void,
+            cb_data: usize,
+        }
+        const WCA_ACCENT_POLICY: u32 = 19;
+        const ACCENT_DISABLED: u32 = 0;
+        const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+
+        let t = tint.clamp(0.0, 1.0);
+        // 0% Clear -> 0.08, 50% Medium -> 0.45, 100% Tinted -> 0.85.
+        let alpha_f = if reduce_transparency {
+            1.0
+        } else if t <= 0.5 {
+            0.08 + (t / 0.5) * 0.37
+        } else {
+            0.45 + ((t - 0.5) / 0.5) * 0.40
+        };
+        let alpha = (alpha_f.clamp(0.08, 1.0) * 255.0).round() as u32;
+        let (r, g, b): (u32, u32, u32) = if is_light {
+            (0xFF, 0xFF, 0xFF)
+        } else {
+            (0x1C, 0x1C, 0x22)
+        };
+        // ABGR layout expected by AccentPolicy.gradient_color.
+        let abgr = (alpha << 24) | (b << 16) | (g << 8) | r;
+        let mut policy = AccentPolicy {
+            accent_state: if reduce_transparency {
+                ACCENT_DISABLED
+            } else {
+                ACCENT_ENABLE_ACRYLICBLURBEHIND
+            },
+            accent_flags: 2,
+            gradient_color: abgr,
+            animation_id: 0,
+        };
+        let mut data = WindowCompositionAttribData {
+            attrib: WCA_ACCENT_POLICY,
+            pv_data: (&raw mut policy).cast(),
+            cb_data: core::mem::size_of::<AccentPolicy>(),
+        };
+
+        type SetWcaFn = unsafe extern "system" fn(
+            *mut core::ffi::c_void,
+            *mut WindowCompositionAttribData,
+        ) -> i32;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetModuleHandleA(name: *const u8) -> *mut core::ffi::c_void;
+            fn GetProcAddress(
+                module: *mut core::ffi::c_void,
+                proc_name: *const u8,
+            ) -> *mut core::ffi::c_void;
+        }
+        // SAFETY: `user32.dll` is always loaded in GUI processes; calling
+        // `SetWindowCompositionAttribute` with a valid `WindowCompositionAttribData`
+        // updates the live DWM acrylic tint opacity on the HWND.
+        unsafe {
+            let user32 = GetModuleHandleA(b"user32.dll\0".as_ptr());
+            if !user32.is_null() {
+                let sym = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr());
+                if !sym.is_null() {
+                    let set_wca: SetWcaFn = core::mem::transmute(sym);
+                    let _ = set_wca(window.as_raw(), &raw mut data);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (window, tint, is_light, reduce_transparency);
+}
+
+/// Sets the Win32 owner (`GWLP_HWNDPARENT`) of a secondary window (such as
+/// `Navi Settings`) so it always stays above the main browser window.
+pub fn set_window_owner(child: NativeWindow, owner: NativeWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        if !child.is_valid() || !owner.is_valid() || child.as_isize() == owner.as_isize() {
+            return;
+        }
+        const GWLP_HWNDPARENT: i32 = -8;
+        // SAFETY: both HWNDs are valid top-level windows owned by this process.
+        unsafe {
+            let _ = SetWindowLongPtrW(child.as_raw(), GWLP_HWNDPARENT, owner.as_isize());
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (child, owner);
+}
+
+/// Raises a window to the top of the Z-order without stealing focus.
+pub fn bring_window_to_top_no_activate(window: NativeWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        const SWP_NOMOVE: u32 = 0x0002;
+        const SWP_NOSIZE: u32 = 0x0001;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        // SAFETY: `window` is a valid HWND owned by this process.
+        unsafe {
+            let _ = SetWindowPos(
+                window.as_raw(),
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
+
+/// Restores (`SW_RESTORE`) and focuses the existing main Chronos Navi window
+/// when a second `.exe` launch is intercepted by CEF Process Singleton.
+pub fn restore_and_focus_main_window() {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+        }
+        if let Some(win) = find_window_by_title("Chronos Navi") {
+            // SAFETY: `win` is a live top-level HWND owned by this process.
+            unsafe {
+                let _ = ShowWindow(win.as_raw(), SW_RESTORE);
+                let _ = SetForegroundWindow(win.as_raw());
+            }
+        }
+    }
+}
+
+/// Explicitly destroys all hidden or visible secondary windows (`Navi Settings`,
+/// floating popovers, downloads, suggestions) owned by this process so closing
+/// the main browser window guarantees a clean exit with zero zombie processes.
+pub fn destroy_all_secondary_windows() {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+        }
+        struct DestroyCtx {
+            pid: u32,
+            targets: Vec<*mut core::ffi::c_void>,
+        }
+        unsafe extern "system" fn enum_proc(hwnd: *mut core::ffi::c_void, lparam: isize) -> i32 {
+            // SAFETY: `lparam` points to `DestroyCtx` on caller's stack.
+            let ctx = unsafe { &mut *(lparam as *mut DestroyCtx) };
+            let mut wpid: u32 = 0;
+            // SAFETY: valid HWND passed by `EnumWindows`.
+            unsafe {
+                GetWindowThreadProcessId(hwnd, &raw mut wpid);
+            }
+            if wpid != ctx.pid {
+                return 1;
+            }
+            let mut buf = [0u16; 256];
+            // SAFETY: valid HWND and stack buffer.
+            let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+            if len <= 0 {
+                return 1;
+            }
+            let title = String::from_utf16_lossy(&buf[..len as usize]);
+            if title == "Navi Settings"
+                || title.starts_with("ChronosNaviDownloadsPopup_")
+                || title.starts_with("ChronosNaviSuggestionsPopup_")
+                || title.starts_with("ChronosNaviToolbarPopover-")
+            {
+                ctx.targets.push(hwnd);
+            }
+            1
+        }
+        let pid = std::process::id();
+        let mut ctx = DestroyCtx {
+            pid,
+            targets: Vec::new(),
+        };
+        // SAFETY: `EnumWindows` invokes `enum_proc` synchronously with valid stack context.
+        unsafe {
+            let _ = EnumWindows(Some(enum_proc), (&raw mut ctx) as isize);
+            for hwnd in ctx.targets {
+                let _ = ShowWindow(hwnd, 0);
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+    }
 }
