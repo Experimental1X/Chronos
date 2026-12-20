@@ -838,7 +838,6 @@ fn build_address_pill(
             .element_ref(address_ref)
             .text(model.url.clone())
             .placeholder_text(placeholder)
-            .foreground(Brush::from(capsule_fg))
             .background(Brush::from(Color::argb(0, 0, 0, 0)))
             .border_thickness(Thickness::uniform(0.0))
             .vertical_alignment(VerticalAlignment::Center)

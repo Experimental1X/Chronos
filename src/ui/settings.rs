@@ -4292,11 +4292,10 @@ fn glass_surface_alpha(
 }
 
 fn schedule_settings_cfg_tick(context: &ComponentContext<SettingsWindow>, delay_ms: u64) {
-    let sender = context.sender();
-    std::thread::spawn(move || {
-        if delay_ms > 0 {
+    let _task = context.spawn_background(move |token| {
+        if !token.is_cancelled() && delay_ms > 0 {
             std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         }
-        let _ = sender.send(SettingsMessage::ConfigureWindowTick);
+        SettingsMessage::ConfigureWindowTick
     });
 }
