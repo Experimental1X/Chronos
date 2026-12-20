@@ -484,7 +484,6 @@ impl Component for SettingsWindow {
                     .content(
                         FontIcon::new()
                             .glyph("\u{E8BB}")
-                            .font_size(10.0)
                             .foreground(Brush::from(primary_text_color())),
                     ),
             );
@@ -1951,7 +1950,6 @@ impl SettingsWindow {
                         pct as f64
                     })
                     .is_enabled(!cfg.reduce_transparency)
-                    .resource_overrides(safari_slider_blue_overrides())
                     .horizontal_alignment(HorizontalAlignment::Stretch)
                     .on_value_changed(context.callback(SettingsMessage::SetGlassTintSlider)),
                 Grid::new()
@@ -5040,22 +5038,6 @@ fn layout_choice_card(
                 ),
         )
         .into()
-}
-
-fn safari_slider_blue_overrides() -> ResourceOverrides {
-    ResourceOverrides::new()
-        .set("SliderTrackValueFill", Color::rgb(0x00, 0x7A, 0xFF))
-        .set(
-            "SliderTrackValueFillPointerOver",
-            Color::rgb(0x0A, 0x84, 0xFF),
-        )
-        .set("SliderTrackValueFillPressed", Color::rgb(0x00, 0x62, 0xCC))
-        .set("SliderThumbBackground", Color::rgb(0x00, 0x7A, 0xFF))
-        .set(
-            "SliderThumbBackgroundPointerOver",
-            Color::rgb(0x0A, 0x84, 0xFF),
-        )
-        .set("SliderThumbBackgroundPressed", Color::rgb(0x00, 0x62, 0xCC))
 }
 
 fn tab_strip_button_overrides() -> ResourceOverrides {

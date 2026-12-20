@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use crate::app::Options;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::privacy::{PrivacyBlocker, PrivacyLedger};
 use crate::tabs::TabId;
 use crate::window::{NativeWindow, ShortcutAction};
