@@ -667,38 +667,44 @@ impl Component for SettingsWindow {
                 ),
                 ("Ctrl + ,", "Open or focus Navi Settings"),
             ];
-            let mut items: Vec<View> = vec![
-                Grid::new()
-                    .columns([GridLength::Star(1.0), GridLength::Auto])
-                    .children((
-                        TextBlock::new()
-                            .text("Chronos Navi Help & Keyboard Shortcuts")
-                            .font_size(15.0)
-                            .font_weight(FontWeight::SEMI_BOLD)
-                            .foreground(Brush::from(primary_text_color()))
-                            .vertical_alignment(VerticalAlignment::Center)
-                            .grid_column(0),
-                        Button::new()
-                            .width(68.0)
-                            .height(26.0)
-                            .style(ButtonStyle::Accent)
-                            .resource_overrides(safari_blue_accent_overrides())
-                            .on_click(context.message(SettingsMessage::ShowHelp))
-                            .content(TextBlock::new().text("Close").font_size(11.0))
-                            .grid_column(1),
-                    ))
-                    .into(),
-                TextBlock::new()
-                    .text("All changes in Navi Settings apply live across windows. Tracker blocking, Passwords Vault, and Liquid Glass work 100% locally with zero cloud telemetry.")
-                    .font_size(11.5)
-                    .text_wrapping(TextWrapping::Wrap)
-                    .foreground(Brush::from(secondary_text_color()))
-                    .into(),
-            ];
-            for (keys, desc) in shortcut_rows {
-                items.push(
+            let mut items: Vec<(Key, View)> = vec![
+                (
+                    Key::from("help-hdr"),
                     Grid::new()
-                        .columns([GridLength::Pixels(156.0), GridLength::Star(1.0)])
+                        .columns([GridLength::Star(1.0), GridLength::Auto])
+                        .children((
+                            TextBlock::new()
+                                .text("Chronos Navi Help & Keyboard Shortcuts")
+                                .font_size(15.0)
+                                .font_weight(FontWeight::SEMI_BOLD)
+                                .foreground(Brush::from(primary_text_color()))
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .grid_column(0),
+                            Button::new()
+                                .width(68.0)
+                                .height(26.0)
+                                .style(ButtonStyle::Accent)
+                                .resource_overrides(safari_blue_accent_overrides())
+                                .grid_column(1)
+                                .on_click(context.message(SettingsMessage::ShowHelp))
+                                .content(TextBlock::new().text("Close").font_size(11.0)),
+                        )),
+                ),
+                (
+                    Key::from("help-sub"),
+                    TextBlock::new()
+                        .text("All changes in Navi Settings apply live across windows. Tracker blocking, Passwords Vault, and Liquid Glass work 100% locally with zero cloud telemetry.")
+                        .font_size(11.5)
+                        .text_wrapping(TextWrapping::Wrap)
+                        .foreground(Brush::from(secondary_text_color()))
+                        .into(),
+                ),
+            ];
+            for (idx, (keys, desc)) in shortcut_rows.into_iter().enumerate() {
+                items.push((
+                    Key::from(format!("help-row-{idx}")),
+                    Grid::new()
+                        .columns([GridLength::Pixel(156.0), GridLength::Star(1.0)])
                         .column_spacing(10.0)
                         .children((
                             TextBlock::new()
@@ -712,9 +718,8 @@ impl Component for SettingsWindow {
                                 .font_size(11.5)
                                 .foreground(Brush::from(primary_text_color()))
                                 .grid_column(1),
-                        ))
-                        .into(),
-                );
+                        )),
+                ));
             }
             Border::new()
                 .horizontal_alignment(HorizontalAlignment::Stretch)
@@ -732,7 +737,7 @@ impl Component for SettingsWindow {
                         .border_thickness(Thickness::uniform(1.0))
                         .border_brush(Brush::from(card_border))
                         .padding(Thickness::uniform(18.0))
-                        .content(StackPanel::new().spacing(10.0).children(items)),
+                        .content(StackPanel::new().spacing(10.0).keyed_children(items)),
                 )
                 .into()
         } else {
