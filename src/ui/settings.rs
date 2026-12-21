@@ -5490,7 +5490,7 @@ fn render_liquid_glass_preview_stage(
                     h_align: HorizontalAlignment,
                     v_align: VerticalAlignment,
                     margin: Thickness|
-     -> Border {
+     -> View {
         Border::new()
             .width(outer_sz)
             .height(outer_sz)
