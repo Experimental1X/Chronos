@@ -919,7 +919,11 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
 
     let _ = tab_card_count;
     let hero_active = model.hero.is_some();
-    let surface_opacity = if anim > 0.005 || hero_active { 1.0 } else { 0.0 };
+    let surface_opacity = if anim > 0.005 || hero_active {
+        1.0
+    } else {
+        0.0
+    };
     let overview_surface = Border::new()
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)

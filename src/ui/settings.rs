@@ -654,11 +654,17 @@ impl Component for SettingsWindow {
                 Color::argb(0x36, 0xFF, 0xFF, 0xFF)
             };
             let shortcut_rows = [
-                ("Ctrl + T / Ctrl + W", "Open a new tab or close the active tab"),
+                (
+                    "Ctrl + T / Ctrl + W",
+                    "Open a new tab or close the active tab",
+                ),
                 ("Ctrl + L", "Focus the Smart Search & URL bar"),
                 ("Ctrl + Shift + L", "Toggle the Golden Gate Sidebar"),
                 ("Ctrl + Shift + O", "Open Tab Overview hero grid"),
-                ("Ctrl + Shift + N", "Open an isolated Private Browsing window"),
+                (
+                    "Ctrl + Shift + N",
+                    "Open an isolated Private Browsing window",
+                ),
                 ("Ctrl + ,", "Open or focus Navi Settings"),
             ];
             let mut items: Vec<View> = vec![

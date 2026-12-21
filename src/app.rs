@@ -884,15 +884,15 @@ impl ChronosNaviApp {
             let active_id = self.tabs.active_tab_id();
             let (hero_snap, cleanup_snap) =
                 if let Some(fresh) = self.capture_transition_snapshot(active_id) {
-                (Some(fresh), true)
-            } else {
-                let cached = self
-                    .tabs
-                    .tab_by_id(active_id)
-                    .and_then(|t| t.thumbnail_path.clone())
-                    .filter(|p| validate_bmp_snapshot(p));
-                (cached, false)
-            };
+                    (Some(fresh), true)
+                } else {
+                    let cached = self
+                        .tabs
+                        .tab_by_id(active_id)
+                        .and_then(|t| t.thumbnail_path.clone())
+                        .filter(|p| validate_bmp_snapshot(p));
+                    (cached, false)
+                };
             self.snap_chrome_tint();
             self.popover_anim = 0.0;
             self.popover_anim_started = None;
