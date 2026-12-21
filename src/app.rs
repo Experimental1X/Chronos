@@ -32,14 +32,13 @@ use crate::tabs::{
 use crate::ui;
 use crate::ui::floating::{
     DOWNLOADS_POPUP_TITLE_PREFIX, FloatingAnchor, FloatingDownloadItem, FloatingDownloadsAction,
-    FloatingDownloadsInput, FloatingDownloadsState, FloatingDownloadsWindow,
+    FloatingDownloadsInput, FloatingDownloadsState, FloatingDownloadsWindow, FloatingSidebarAction,
+    FloatingSidebarFavoriteEntry, FloatingSidebarGroupEntry, FloatingSidebarHistoryEntry,
+    FloatingSidebarInput, FloatingSidebarState, FloatingSidebarTabEntry, FloatingSidebarWindow,
     FloatingSuggestionItem, FloatingSuggestionsAction, FloatingSuggestionsInput,
     FloatingSuggestionsState, FloatingSuggestionsWindow, FloatingToolbarAction,
     FloatingToolbarContent, FloatingToolbarPopoverInput, FloatingToolbarPopoverState,
-    FloatingToolbarPopoverWindow, FloatingVaultCard, FloatingVaultCred,
-    FloatingSidebarAction, FloatingSidebarFavoriteEntry, FloatingSidebarGroupEntry,
-    FloatingSidebarHistoryEntry, FloatingSidebarInput, FloatingSidebarState,
-    FloatingSidebarTabEntry, FloatingSidebarWindow, SIDEBAR_POPUP_TITLE_PREFIX,
+    FloatingToolbarPopoverWindow, FloatingVaultCard, FloatingVaultCred, SIDEBAR_POPUP_TITLE_PREFIX,
     SUGGESTIONS_POPUP_TITLE_PREFIX, TOOLBAR_POPOVER_TITLE_PREFIX,
 };
 use crate::ui::popovers::PopoverKind;
@@ -2731,7 +2730,6 @@ impl ChronosNaviApp {
     fn sync_floating_toolbar_popover(&mut self, context: &ComponentContext<Self>) {
         let Some(content) = self.build_floating_toolbar_content(self.active_popover) else {
             self.close_floating_toolbar_popover();
-        self.close_floating_sidebar_popup();
             return;
         };
         let cfg = self.services.snapshot_config();
@@ -2965,6 +2963,7 @@ impl Drop for ChronosNaviApp {
         self.close_floating_downloads_popup();
         self.close_floating_suggestions_popup();
         self.close_floating_toolbar_popover();
+        self.close_floating_sidebar_popup();
         window::host::destroy_all_secondary_windows();
         self.cef.unregister_window(self.window_id);
         if let Some(hwnd) = self.native_window.take() {

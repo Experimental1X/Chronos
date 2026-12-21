@@ -2337,7 +2337,6 @@ fn popup_glass_alpha(tint: f64, is_light: bool, reduce_transparency: bool) -> u8
     (frac * 255.0).round().clamp(20.0, 104.0) as u8
 }
 
-
 // ============================================================================
 // Floating Liquid Glass Sidebar Overlay (keeps CEF permanently at full width)
 // ============================================================================
@@ -2464,29 +2463,30 @@ impl Component for FloatingSidebarWindow {
     type Message = FloatingSidebarMsg;
 
     fn create(input: &Self::Input, context: &ComponentContext<Self>) -> Self {
-        let snapshot = input
-            .state
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_else(|_| FloatingSidebarState {
-                version: 0,
-                visible: false,
-                should_close: false,
-                owner_window: None,
-                top_chrome_dips: 52.0,
-                is_private: false,
-                is_light: false,
-                vertical_tabs_mode: false,
-                glass_tint: 0.40,
-                reduce_transparency: false,
-                reduce_motion: false,
-                vault_unlocked: false,
-                total_blocked: 0,
-                tabs: Vec::new(),
-                groups: Vec::new(),
-                favorites: Vec::new(),
-                history: Vec::new(),
-            });
+        let snapshot =
+            input
+                .state
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| FloatingSidebarState {
+                    version: 0,
+                    visible: false,
+                    should_close: false,
+                    owner_window: None,
+                    top_chrome_dips: 52.0,
+                    is_private: false,
+                    is_light: false,
+                    vertical_tabs_mode: false,
+                    glass_tint: 0.40,
+                    reduce_transparency: false,
+                    reduce_motion: false,
+                    vault_unlocked: false,
+                    total_blocked: 0,
+                    tabs: Vec::new(),
+                    groups: Vec::new(),
+                    favorites: Vec::new(),
+                    history: Vec::new(),
+                });
         schedule_sidebar_poll(context, 16);
         Self {
             window_title: input.window_title.clone(),
