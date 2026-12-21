@@ -10,8 +10,8 @@ use windows_reactor::{
     ComponentContext, ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt,
     GridLength, HorizontalAlignment, Image, Key, LayoutControl, Orientation, PasswordBox,
     PasswordRevealMode, ResourceOverrides, ResourceValue, ScrollBarVisibility, ScrollViewer,
-    StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness,
-    VerticalAlignment, View, ViewContext, WindowBackdrop, WindowVisuals,
+    StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness, VerticalAlignment,
+    View, ViewContext, WindowBackdrop, WindowVisuals,
 };
 
 use crate::engine::process;
@@ -2275,9 +2275,10 @@ impl SettingsWindow {
                 GridLength::Star(1.0),
             ])
             .keyed_children(step_buttons);
-        let custom_apple_slider = Grid::new()
-            .height(26.0)
-            .children((track_visual, thumb_visual, step_hit_grid));
+        let custom_apple_slider =
+            Grid::new()
+                .height(26.0)
+                .children((track_visual, thumb_visual, step_hit_grid));
         let glass_slider_row: View = StackPanel::new()
             .spacing(4.0)
             .opacity(slider_opacity)
