@@ -1599,7 +1599,7 @@ pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
 #[derive(Clone)]
 struct CachedQrBmp {
     actual_size: f64,
-    bmp_path: PathBuf,
+    bmp_path: std::path::PathBuf,
 }
 
 fn qr_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, CachedQrBmp>> {
