@@ -2303,7 +2303,7 @@ impl SettingsWindow {
                 .children((track_visual, thumb_visual, step_hit_grid));
         let tick_label_btn = |label: &'static str,
                               align: HorizontalAlignment,
-                              col: usize,
+                              col: i32,
                               val: f64,
                               enabled: bool,
                               on_click: windows_reactor::Callback<()>|

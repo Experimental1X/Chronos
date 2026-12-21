@@ -2397,7 +2397,7 @@ pub struct FloatingSidebarState {
     pub history: Vec<FloatingSidebarHistoryEntry>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FloatingSidebarAction {
     NewTab,
     NewPrivateWindow,
@@ -2412,10 +2412,17 @@ pub enum FloatingSidebarAction {
     DeleteBookmark(String),
 }
 
+#[derive(Clone)]
 pub struct FloatingSidebarInput {
     pub window_title: String,
     pub state: Arc<Mutex<FloatingSidebarState>>,
     pub on_action: Arc<dyn Fn(FloatingSidebarAction) + Send + Sync>,
+}
+
+impl PartialEq for FloatingSidebarInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.window_title == other.window_title && Arc::ptr_eq(&self.state, &other.state)
+    }
 }
 
 pub struct FloatingSidebarWindow {
