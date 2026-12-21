@@ -3331,8 +3331,8 @@ impl Component for ChronosNaviApp {
         let full_bleed_transition = Border::new()
             .grid_row(2)
             .grid_column(0)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
-            .vertical_alignment(VerticalAlignment::Stretch)
+            .horizontal_alignment(windows_reactor::HorizontalAlignment::Stretch)
+            .vertical_alignment(windows_reactor::VerticalAlignment::Stretch)
             .content(transition_overlay);
 
         let main_pane = Grid::new()
