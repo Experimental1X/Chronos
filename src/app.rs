@@ -37,6 +37,9 @@ use crate::ui::floating::{
     FloatingSuggestionsState, FloatingSuggestionsWindow, FloatingToolbarAction,
     FloatingToolbarContent, FloatingToolbarPopoverInput, FloatingToolbarPopoverState,
     FloatingToolbarPopoverWindow, FloatingVaultCard, FloatingVaultCred,
+    FloatingSidebarAction, FloatingSidebarFavoriteEntry, FloatingSidebarGroupEntry,
+    FloatingSidebarHistoryEntry, FloatingSidebarInput, FloatingSidebarState,
+    FloatingSidebarTabEntry, FloatingSidebarWindow, SIDEBAR_POPUP_TITLE_PREFIX,
     SUGGESTIONS_POPUP_TITLE_PREFIX, TOOLBAR_POPOVER_TITLE_PREFIX,
 };
 use crate::ui::popovers::PopoverKind;
@@ -137,6 +140,7 @@ pub enum FloatingCommand {
     ActivateSuggestion(SuggestionTarget),
     RefocusAddressBar,
     Toolbar(FloatingToolbarAction),
+    Sidebar(FloatingSidebarAction),
     DismissOverlay,
 }
 
@@ -352,6 +356,7 @@ pub struct ChronosNaviApp {
     downloads_popup_state: Option<Arc<Mutex<FloatingDownloadsState>>>,
     suggestions_popup_state: Option<Arc<Mutex<FloatingSuggestionsState>>>,
     toolbar_popover_state: Option<Arc<Mutex<FloatingToolbarPopoverState>>>,
+    sidebar_popup_state: Option<Arc<Mutex<FloatingSidebarState>>>,
     floating_tx: Sender<FloatingCommand>,
     floating_rx: Arc<Mutex<Receiver<FloatingCommand>>>,
     sidebar_anim: f64,
@@ -495,6 +500,12 @@ impl ChronosNaviApp {
 
     fn capture_tab_thumbnail(&mut self, tab_id: TabId) {
         if self.tabs.is_private_window() {
+            return;
+        }
+        if let Some(tab) = self.tabs.tab_by_id(tab_id)
+            && tab.is_loading
+            && (tab.url.starts_with("http://") || tab.url.starts_with("https://"))
+        {
             return;
         }
         let hwnd = self.tabs.tab_by_id(tab_id).and_then(|t| t.cef_window);
@@ -739,6 +750,7 @@ impl ChronosNaviApp {
             self.sidebar_anim_from = self.sidebar_anim;
             self.sidebar_anim_started = Some(Instant::now());
         }
+        self.sync_floating_sidebar_popup(context);
         self.sync_viewports(context);
         self.ensure_animation_loop(context);
     }
@@ -807,11 +819,6 @@ impl ChronosNaviApp {
         ) {
             return;
         }
-        if let Some(tid) = select_tab {
-            self.tabs.switch_to(tid);
-            self.address_editing = false;
-            self.sync_address_from_active();
-        }
         let target_id = select_tab.unwrap_or_else(|| self.tabs.active_tab_id());
         let card_index = self.overview_card_index_for(target_id);
         let hero_snap = self
@@ -822,9 +829,11 @@ impl ChronosNaviApp {
         self.clear_overview_phase();
         self.popover_anim_started = None;
         self.popover_anim = 1.0;
+        // Defer tab switch + toolbar URL pill update until Hero zoom-in completes so the
+        // address bar updates in lockstep with the page swap and inactive CEF tabs stay hidden.
         self.overview_phase = Some(OverviewTransitionPhase::Exiting {
             started: Instant::now(),
-            target_tab: None,
+            target_tab: select_tab,
             snapshot_path: hero_snap,
             cleanup_snapshot: false,
             card_index,
@@ -878,6 +887,7 @@ impl ChronosNaviApp {
             self.sidebar_anim_started = None;
             self.sidebar_transition_phase = None;
             self.pending_sidebar_visible = None;
+            self.sync_floating_sidebar_popup(context);
             self.clear_overview_phase();
         }
         let was_floating = matches!(
@@ -885,7 +895,7 @@ impl ChronosNaviApp {
             PopoverKind::SearchSuggestions | PopoverKind::StartPageEdit
         );
         let changed = self.active_popover != next;
-        if changed || next == PopoverKind::None {
+        if changed && next != PopoverKind::None {
             let next_seq = self.popover_seq.fetch_add(1, Ordering::SeqCst) + 1;
             self.popover_window_seq = next_seq;
         }
@@ -1349,14 +1359,10 @@ impl ChronosNaviApp {
 
         let chrome_height_dips = cfg.tab_bar_mode.top_chrome_height();
         let y = (chrome_height_dips * scale).round() as i32;
-        let sidebar_reserved = self.sidebar_visible;
-        let sb_w = if sidebar_reserved {
-            ui::sidebar::SIDEBAR_WIDTH_DIPS
-        } else {
-            0.0
-        };
-        let sidebar_px = (sb_w * scale).round() as i32;
-        let (left_inset_px, right_inset_px) = (sidebar_px, 0);
+        // Keep CEF permanently at full width (`x = 0, w = W`) while the Liquid Glass
+        // sidebar floats cleanly in its own overlay window (zero resize lag, zero right-edge
+        // dark band, and zero duplicated logo).
+        let (left_inset_px, right_inset_px) = (0, 0);
 
         let (total_w, total_h) = if let Some((cw, ch)) = window::host::client_rect_pixels(parent)
             && cw > 0
@@ -1428,6 +1434,7 @@ impl ChronosNaviApp {
                 DOWNLOADS_POPUP_TITLE_PREFIX,
                 SUGGESTIONS_POPUP_TITLE_PREFIX,
                 TOOLBAR_POPOVER_TITLE_PREFIX,
+                SIDEBAR_POPUP_TITLE_PREFIX,
             ]);
             if let Some(win) = claimed {
                 let top_h = self
@@ -1534,6 +1541,9 @@ impl ChronosNaviApp {
         let overlay_open = overview_hides_cef || hide_cef_for_transition;
         self.cef
             .sync_window_viewports(self.window_id, parent, &specs, overlay_open);
+        if self.sidebar_visible || self.sidebar_popup_state.is_some() {
+            self.sync_floating_sidebar_popup(context);
+        }
     }
 
     fn navigate_tab(&mut self, tab_id: TabId, raw_target: &str, context: &ComponentContext<Self>) {
@@ -2395,11 +2405,10 @@ impl ChronosNaviApp {
         if let Some(state) = self.toolbar_popover_state.as_ref()
             && let Ok(mut guard) = state.lock()
         {
-            guard.visible = false;
-            guard.version = guard.version.wrapping_add(1);
-        }
-        if let Some(win) = window::host::find_window_by_title(&self.toolbar_popover_title()) {
-            window::host::hide_floating_popup_window(win);
+            if guard.visible {
+                guard.visible = false;
+                guard.version = guard.version.wrapping_add(1);
+            }
         }
     }
 
@@ -2722,6 +2731,7 @@ impl ChronosNaviApp {
     fn sync_floating_toolbar_popover(&mut self, context: &ComponentContext<Self>) {
         let Some(content) = self.build_floating_toolbar_content(self.active_popover) else {
             self.close_floating_toolbar_popover();
+        self.close_floating_sidebar_popup();
             return;
         };
         let cfg = self.services.snapshot_config();
@@ -2800,6 +2810,153 @@ impl ChronosNaviApp {
             on_action,
         };
         let _ = context.open_window(View::component::<FloatingToolbarPopoverWindow>(input));
+    }
+    fn sidebar_popup_title(&self) -> String {
+        format!("{SIDEBAR_POPUP_TITLE_PREFIX}-{}", self.window_id)
+    }
+
+    fn close_floating_sidebar_popup(&mut self) {
+        if let Some(state) = self.sidebar_popup_state.take()
+            && let Ok(mut guard) = state.lock()
+        {
+            guard.visible = false;
+            guard.should_close = true;
+            guard.version = guard.version.wrapping_add(1);
+        }
+        window::host::close_window_by_title(&self.sidebar_popup_title());
+    }
+
+    fn sync_floating_sidebar_popup(&mut self, context: &ComponentContext<Self>) {
+        if !self.sidebar_visible && self.sidebar_popup_state.is_none() {
+            return;
+        }
+        let cfg = self.services.snapshot_config();
+        let active_id = self.tabs.active_tab_id();
+        let tabs: Vec<FloatingSidebarTabEntry> = self
+            .tabs
+            .tabs()
+            .iter()
+            .map(|t| {
+                let grp = t.group_id.and_then(|gid| self.tabs.group_by_id(gid));
+                FloatingSidebarTabEntry {
+                    id: t.id,
+                    title: t.display_title().to_owned(),
+                    is_active: t.id == active_id,
+                    group_name: grp.map(|g| g.name.clone()),
+                    group_rgb: grp.map(|g| g.color.rgb()),
+                    favicon_path: t.favicon_path.clone(),
+                }
+            })
+            .collect();
+        let groups: Vec<FloatingSidebarGroupEntry> = self
+            .tabs
+            .groups()
+            .iter()
+            .map(|g| FloatingSidebarGroupEntry {
+                id: g.id,
+                name: g.name.clone(),
+                rgb: g.color.rgb(),
+                collapsed: g.collapsed,
+            })
+            .collect();
+        let mut favorites = vec![FloatingSidebarFavoriteEntry {
+            title: "Start Page".to_owned(),
+            url: START_PAGE_TOKEN.to_owned(),
+            favicon_path: None,
+            delete_url: None,
+        }];
+        for bm in &cfg.bookmarks {
+            if bm.url.trim().eq_ignore_ascii_case(START_PAGE_TOKEN) {
+                continue;
+            }
+            let label = if bm.folder == BookmarkFolder::ReadingList {
+                format!("Reading List: {}", bm.title)
+            } else {
+                bm.title.clone()
+            };
+            favorites.push(FloatingSidebarFavoriteEntry {
+                title: label,
+                url: bm.url.clone(),
+                favicon_path: self.favicon_for_url(&bm.url),
+                delete_url: Some(bm.url.clone()),
+            });
+        }
+        let history: Vec<FloatingSidebarHistoryEntry> = self
+            .history
+            .iter()
+            .take(8)
+            .map(|(title, url)| FloatingSidebarHistoryEntry {
+                title: title.clone(),
+                url: url.clone(),
+                favicon_path: self.favicon_for_url(url),
+            })
+            .collect();
+        let total_blocked = self.services.ledger.total_blocked();
+        let top_chrome_dips = cfg.tab_bar_mode.top_chrome_height();
+        let vertical_tabs_mode = cfg.tab_bar_mode == TabBarMode::Vertical;
+        let is_private = self.tabs.is_private_window();
+        let is_light = cfg.theme.is_light();
+        let vault_unlocked = self.services.vault.is_unlocked();
+
+        let reuse_existing = self
+            .sidebar_popup_state
+            .as_ref()
+            .is_some_and(|st| st.lock().is_ok_and(|g| !g.should_close));
+        if reuse_existing
+            && let Some(state) = self.sidebar_popup_state.as_ref()
+            && let Ok(mut guard) = state.lock()
+        {
+            guard.visible = self.sidebar_visible;
+            guard.owner_window = self.native_window;
+            guard.top_chrome_dips = top_chrome_dips;
+            guard.is_private = is_private;
+            guard.is_light = is_light;
+            guard.vertical_tabs_mode = vertical_tabs_mode;
+            guard.glass_tint = cfg.glass_tint;
+            guard.reduce_transparency = cfg.reduce_transparency;
+            guard.reduce_motion = cfg.reduce_motion;
+            guard.vault_unlocked = vault_unlocked;
+            guard.total_blocked = total_blocked;
+            guard.tabs = tabs;
+            guard.groups = groups;
+            guard.favorites = favorites;
+            guard.history = history;
+            guard.version = guard.version.wrapping_add(1);
+            return;
+        }
+
+        let shared = Arc::new(Mutex::new(FloatingSidebarState {
+            version: 1,
+            visible: self.sidebar_visible,
+            should_close: false,
+            owner_window: self.native_window,
+            top_chrome_dips,
+            is_private,
+            is_light,
+            vertical_tabs_mode,
+            glass_tint: cfg.glass_tint,
+            reduce_transparency: cfg.reduce_transparency,
+            reduce_motion: cfg.reduce_motion,
+            vault_unlocked,
+            total_blocked,
+            tabs,
+            groups,
+            favorites,
+            history,
+        }));
+        self.sidebar_popup_state = Some(Arc::clone(&shared));
+        let tx = Mutex::new(self.floating_tx.clone());
+        let on_action: Arc<dyn Fn(FloatingSidebarAction) + Send + Sync> = Arc::new(move |action| {
+            if let Ok(guard) = tx.lock() {
+                let _ = guard.send(FloatingCommand::Sidebar(action));
+            }
+        });
+        let input = FloatingSidebarInput {
+            window_title: self.sidebar_popup_title(),
+            state: shared,
+            on_action,
+        };
+        let _ = context.open_window(View::component::<FloatingSidebarWindow>(input));
     }
 }
 
@@ -2880,6 +3037,7 @@ impl Component for ChronosNaviApp {
             downloads_popup_state: None,
             suggestions_popup_state: None,
             toolbar_popover_state: None,
+            sidebar_popup_state: None,
             floating_tx,
             floating_rx,
             sidebar_anim: if cfg.tab_bar_mode == TabBarMode::Vertical {
@@ -3244,7 +3402,7 @@ impl Component for ChronosNaviApp {
             },
         );
 
-        let sidebar_view = self.build_sidebar_view(&cfg, site_report.total_blocked, context);
+        let sidebar_view = View::empty();
         let popover_view = self.build_active_popover(active_url, &site_report, &cfg, context);
 
         let any_connected = active_tab.is_some_and(|t| t.cef_window.is_some());
@@ -3275,13 +3433,9 @@ impl Component for ChronosNaviApp {
             View::empty()
         };
 
-        let sidebar_offset = if self.sidebar_transition_phase.is_some() {
-            ui::sidebar::SIDEBAR_WIDTH_DIPS * self.sidebar_anim.clamp(0.0, 1.0)
-        } else if self.sidebar_visible {
-            ui::sidebar::SIDEBAR_WIDTH_DIPS
-        } else {
-            0.0
-        };
+        // Sidebar floats in its own Liquid Glass overlay window so main_pane and
+        // tab_strip never shift or trigger CEF resize lag.
+        let sidebar_offset = 0.0_f64;
 
         let top_bar_wrap = Border::new()
             .grid_row(0)
@@ -4463,6 +4617,29 @@ impl Component for ChronosNaviApp {
                         self.update(msg, context);
                         self.sync_floating_toolbar_popover(context);
                     }
+                    FloatingCommand::Sidebar(act) => {
+                        let msg = match act {
+                            FloatingSidebarAction::NewTab => Message::NewTab(None),
+                            FloatingSidebarAction::NewPrivateWindow => Message::NewPrivateWindow,
+                            FloatingSidebarAction::CreateGroup => Message::CreateGroupForActiveTab,
+                            FloatingSidebarAction::ToggleSidebar => Message::ToggleSidebar,
+                            FloatingSidebarAction::OpenSettings => {
+                                Message::OpenSettings(SettingsPane::General)
+                            }
+                            FloatingSidebarAction::SelectTab(id) => Message::SelectTab(id),
+                            FloatingSidebarAction::CloseTab(id) => Message::CloseTab(id),
+                            FloatingSidebarAction::ToggleGroup(gid) => {
+                                Message::ToggleGroupCollapsed(gid)
+                            }
+                            FloatingSidebarAction::Navigate(url) => Message::NavigateActive(url),
+                            FloatingSidebarAction::OpenNewTab(url) => Message::NewTab(Some(url)),
+                            FloatingSidebarAction::DeleteBookmark(url) => {
+                                Message::DeleteBookmark(url)
+                            }
+                        };
+                        self.update(msg, context);
+                        self.sync_floating_sidebar_popup(context);
+                    }
                     FloatingCommand::DismissOverlay => {
                         self.update(Message::DismissOverlay, context);
                     }
@@ -4773,6 +4950,7 @@ impl Component for ChronosNaviApp {
 }
 
 impl ChronosNaviApp {
+    #[allow(dead_code)]
     fn build_sidebar_view(
         &self,
         cfg: &crate::state::BrowserConfigData,

@@ -834,11 +834,13 @@ impl Component for SettingsWindow {
                                     self.open_anim = 0.0;
                                     self.open_anim_started = Some(std::time::Instant::now());
                                 }
+                                self.bind_main_window_owner(win);
                                 host::show_and_focus_settings_window(win);
                             } else {
                                 self.is_visible = false;
                                 self.open_anim_started = None;
                                 self.closing_started = None;
+                                self.restore_main_window_focus();
                                 host::hide_floating_popup_window(win);
                             }
                         } else if !self.is_visible
@@ -871,6 +873,7 @@ impl Component for SettingsWindow {
                             self.closing_started = None;
                             self.is_visible = false;
                             self.open_anim = 1.0;
+                            self.restore_main_window_focus();
                             host::disable_window_transitions(win);
                             host::hide_floating_popup_window(win);
                         } else {
@@ -1966,6 +1969,7 @@ impl Component for SettingsWindow {
                             .native_window
                             .or_else(|| host::find_window_by_title("Navi Settings"));
                         if let Some(win) = target {
+                            self.restore_main_window_focus();
                             host::disable_window_transitions(win);
                             host::hide_floating_popup_window(win);
                         }
@@ -1992,6 +1996,24 @@ impl Drop for SettingsWindow {
 }
 
 impl SettingsWindow {
+    fn bind_main_window_owner(&self, win: NativeWindow) {
+        let main_raw = self.services.main_window_hwnd();
+        if main_raw != 0 {
+            // SAFETY: main browser HWND stored by active `ChronosNaviApp`.
+            let owner = unsafe { NativeWindow::from_raw(main_raw as *mut _) };
+            host::set_window_owner(win, owner);
+        }
+    }
+
+    fn restore_main_window_focus(&self) {
+        let main_raw = self.services.main_window_hwnd();
+        if main_raw != 0 {
+            // SAFETY: main browser HWND stored by active `ChronosNaviApp`.
+            let owner = unsafe { NativeWindow::from_raw(main_raw as *mut _) };
+            host::restore_focus_to_window(owner);
+        }
+    }
+
     fn render_general(&self, cfg: &BrowserConfigData, context: &mut ViewContext<Self>) -> View {
         let engines: Vec<&str> = SearchEngine::ALL.iter().map(|e| e.display_name()).collect();
         let startups: Vec<&str> = StartupBehavior::ALL
@@ -2279,66 +2301,75 @@ impl SettingsWindow {
             Grid::new()
                 .height(26.0)
                 .children((track_visual, thumb_visual, step_hit_grid));
+        let tick_label_btn = |label: &'static str,
+                              align: HorizontalAlignment,
+                              col: usize,
+                              val: f64,
+                              enabled: bool,
+                              on_click: windows_reactor::Callback<()>|
+         -> View {
+            let _ = val;
+            Grid::new()
+                .height(24.0)
+                .grid_column(col)
+                .children((
+                    TextBlock::new()
+                        .text(label)
+                        .font_size(11.0)
+                        .foreground(Brush::from(secondary_text_color()))
+                        .horizontal_alignment(align)
+                        .vertical_alignment(VerticalAlignment::Center),
+                    Button::new()
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .height(24.0)
+                        .horizontal_alignment(HorizontalAlignment::Stretch)
+                        .is_enabled(enabled)
+                        .style(ButtonStyle::Subtle)
+                        .resource_overrides(zero_padding_overrides())
+                        .on_click(on_click)
+                        .content(View::empty()),
+                ))
+                .into()
+        };
         let glass_slider_row: View = StackPanel::new()
             .spacing(4.0)
+            .margin(Thickness::new(0.0, 0.0, 0.0, 6.0))
             .opacity(slider_opacity)
             .children((
                 custom_apple_slider,
                 Grid::new()
+                    .margin(Thickness::new(0.0, 2.0, 0.0, 2.0))
                     .columns([
                         GridLength::Star(1.0),
                         GridLength::Star(1.0),
                         GridLength::Star(1.0),
                     ])
                     .children((
-                        Button::new()
-                            .min_width(0.0)
-                            .min_height(0.0)
-                            .height(22.0)
-                            .is_enabled(!cfg.reduce_transparency)
-                            .style(ButtonStyle::Subtle)
-                            .resource_overrides(zero_padding_overrides())
-                            .horizontal_alignment(HorizontalAlignment::Left)
-                            .grid_column(0)
-                            .on_click(context.message(SettingsMessage::SetGlassTint(0.0)))
-                            .content(
-                                TextBlock::new()
-                                    .text("Clear (0%)")
-                                    .font_size(11.0)
-                                    .foreground(Brush::from(secondary_text_color())),
-                            ),
-                        Button::new()
-                            .min_width(0.0)
-                            .min_height(0.0)
-                            .height(22.0)
-                            .is_enabled(!cfg.reduce_transparency)
-                            .style(ButtonStyle::Subtle)
-                            .resource_overrides(zero_padding_overrides())
-                            .horizontal_alignment(HorizontalAlignment::Center)
-                            .grid_column(1)
-                            .on_click(context.message(SettingsMessage::SetGlassTint(0.50)))
-                            .content(
-                                TextBlock::new()
-                                    .text("Medium (50%)")
-                                    .font_size(11.0)
-                                    .foreground(Brush::from(secondary_text_color())),
-                            ),
-                        Button::new()
-                            .min_width(0.0)
-                            .min_height(0.0)
-                            .height(22.0)
-                            .is_enabled(!cfg.reduce_transparency)
-                            .style(ButtonStyle::Subtle)
-                            .resource_overrides(zero_padding_overrides())
-                            .horizontal_alignment(HorizontalAlignment::Right)
-                            .grid_column(2)
-                            .on_click(context.message(SettingsMessage::SetGlassTint(1.0)))
-                            .content(
-                                TextBlock::new()
-                                    .text("Tinted (100%)")
-                                    .font_size(11.0)
-                                    .foreground(Brush::from(secondary_text_color())),
-                            ),
+                        tick_label_btn(
+                            "Clear (0%)",
+                            HorizontalAlignment::Left,
+                            0,
+                            0.0,
+                            !cfg.reduce_transparency,
+                            context.message(SettingsMessage::SetGlassTint(0.0)),
+                        ),
+                        tick_label_btn(
+                            "Medium (50%)",
+                            HorizontalAlignment::Center,
+                            1,
+                            0.50,
+                            !cfg.reduce_transparency,
+                            context.message(SettingsMessage::SetGlassTint(0.50)),
+                        ),
+                        tick_label_btn(
+                            "Tinted (100%)",
+                            HorizontalAlignment::Right,
+                            2,
+                            1.0,
+                            !cfg.reduce_transparency,
+                            context.message(SettingsMessage::SetGlassTint(1.0)),
+                        ),
                     )),
             ))
             .into();

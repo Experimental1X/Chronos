@@ -433,6 +433,7 @@ pub fn build_privacy_report(model: PrivacyPopoverModel) -> View {
                 .text("Blocked Trackers")
                 .font_size(11.0)
                 .font_weight(FontWeight::SEMI_BOLD)
+                .margin(Thickness::new(0.0, 6.0, 0.0, 2.0))
                 .into(),
         );
         for (domain, category, count) in model.report.blocked_domains.iter().take(12) {
@@ -2443,6 +2444,7 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
                 TextBlock::new()
                     .text(subtitle)
                     .font_size(11.0)
+                    .margin(Thickness::new(0.0, 2.0, 0.0, 2.0))
                     .foreground(Brush::from(sub_color))
                     .text_wrapping(TextWrapping::Wrap),
             ))

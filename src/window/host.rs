@@ -2496,6 +2496,45 @@ pub fn hide_floating_popup_window(popup: NativeWindow) {
     }
 }
 
+/// Moves a floating popup window off-screen at its exact target `(width, height)`
+/// and shows it with `SW_SHOWNOACTIVATE` so WinUI 3's XAML compositor lays out
+/// and commits populated content to DirectComposition BEFORE the window glides
+/// into the visible viewport (eliminating the empty frosted/dark slab flash).
+pub fn move_floating_popup_offscreen(popup: NativeWindow, width: i32, height: i32) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (popup, width, height);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !popup.is_valid() {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+        }
+        let hwnd = popup.as_raw();
+        let final_w = width.max(120);
+        let final_h = height.max(60);
+        let window_id = WinUiWindowId {
+            Value: popup.as_isize() as usize as u64,
+        };
+        if let Ok(aw) = AppWindow::GetFromWindowId(window_id) {
+            let _ = aw.MoveAndResize(RectInt32 {
+                X: -32000,
+                Y: -32000,
+                Width: final_w,
+                Height: final_h,
+            });
+        }
+        // SAFETY: valid top-level WinUI 3 HWND owned by this process.
+        unsafe {
+            ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
+        }
+    }
+}
+
 /// Repositions and resizes an already-configured floating popup window via `AppWindow`
 /// while hidden so DWM never shears or warps the popup.
 pub fn reposition_floating_popup_window(
@@ -3528,6 +3567,50 @@ pub fn set_window_owner(child: NativeWindow, owner: NativeWindow) {
     let _ = (child, owner);
 }
 
+/// Restores foreground + active focus to `window` (used right before hiding
+/// `Navi Settings` so Windows never dumps focus to File Explorer or another app).
+pub fn restore_focus_to_window(window: NativeWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+            fn SetActiveWindow(hwnd: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+        }
+        // SAFETY: `window` is a valid top-level HWND owned by this process.
+        unsafe {
+            let _ = SetForegroundWindow(window.as_raw());
+            let _ = SetActiveWindow(window.as_raw());
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
+
+/// Returns `true` when `window` is visible and not minimized (`IsIconic == 0`).
+pub fn is_window_visible_on_screen(window: NativeWindow) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return false;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn IsIconic(hwnd: *mut core::ffi::c_void) -> i32;
+        }
+        // SAFETY: `window` is a valid top-level HWND.
+        unsafe { IsWindowVisible(window.as_raw()) != 0 && IsIconic(window.as_raw()) == 0 }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        false
+    }
+}
+
 /// Raises a window to the top of the Z-order without stealing focus.
 pub fn bring_window_to_top_no_activate(window: NativeWindow) {
     #[cfg(target_os = "windows")]
@@ -3627,6 +3710,8 @@ unsafe extern "system" fn settings_live_drag_wndproc(
     l_param: isize,
 ) -> isize {
     const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    const SC_MOVE: usize = 0xF010;
     const HTCAPTION: usize = 2;
     const VK_LBUTTON: i32 = 0x01;
     const SWP_NOSIZE: u32 = 0x0001;
@@ -3639,9 +3724,12 @@ unsafe extern "system" fn settings_live_drag_wndproc(
         return 0;
     };
 
-    // Intercept caption drag and move the live frosted Acrylic HWND directly via
-    // `SetWindowPos` so Windows never draws a hollow wireframe drag outline.
-    if msg == WM_NCLBUTTONDOWN && w_param == HTCAPTION {
+    // Intercept both caption clicks and WinUI `InputNonClientPointerSource` SC_MOVE
+    // drags and move the live frosted Acrylic HWND directly via `SetWindowPos` so
+    // Windows never draws a hollow white wireframe drag outline.
+    let is_caption_drag = (msg == WM_NCLBUTTONDOWN && w_param == HTCAPTION)
+        || (msg == WM_SYSCOMMAND && (w_param & 0xFFF0) == SC_MOVE);
+    if is_caption_drag {
         #[link(name = "user32")]
         unsafe extern "system" {
             fn GetCursorPos(pt: *mut WinPoint) -> i32;

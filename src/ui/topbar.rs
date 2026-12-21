@@ -728,10 +728,10 @@ fn build_address_pill(
                 .into(),
         ));
     } else {
-        // Reserve fixed 28px space on the left so centered Start Page prompt balances trailing icons.
+        // Reserve fixed 52px space on the left so centered Start Page prompt balances trailing icons.
         leading_items.push((
             Key::from("add-bookmark-spacer"),
-            Border::new().width(28.0).height(24.0).into(),
+            Border::new().width(52.0).height(24.0).into(),
         ));
     }
     if model.has_active_url && !unfocused_domain {
@@ -774,10 +774,10 @@ fn build_address_pill(
     } else {
         Color::rgb(0xF5, 0xF5, 0xF7)
     };
-    let muted_fg = if light {
-        Color::rgb(0x6E, 0x6E, 0x73)
+    let start_placeholder_fg = if light {
+        Color::argb(0x99, 0x1D, 0x1D, 0x1F)
     } else {
-        Color::rgb(0x98, 0x98, 0x9F)
+        Color::argb(0xB0, 0xFF, 0xFF, 0xFF)
     };
     let address_center: View = if unfocused_start {
         let start_prompt = StackPanel::new()
@@ -786,27 +786,35 @@ fn build_address_pill(
             .horizontal_alignment(HorizontalAlignment::Center)
             .vertical_alignment(VerticalAlignment::Center)
             .children((
-                fluent_icon(GLYPH_SEARCH, 12.5),
+                Border::new()
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .content(fluent_icon(GLYPH_SEARCH, 12.5)),
                 TextBlock::new()
                     .text(placeholder)
                     .font_size(13.0)
-                    .foreground(Brush::from(muted_fg))
+                    .foreground(Brush::from(start_placeholder_fg))
                     .max_lines(1)
                     .text_trimming(TextTrimming::CharacterEllipsis)
                     .vertical_alignment(VerticalAlignment::Center),
             ));
-        Button::new()
-            .min_width(0.0)
-            .min_height(0.0)
+        Grid::new()
             .height(28.0)
             .horizontal_alignment(HorizontalAlignment::Stretch)
-            .horizontal_content_alignment(HorizontalAlignment::Center)
             .vertical_alignment(VerticalAlignment::Center)
-            .style(ButtonStyle::Subtle)
-            .resource_overrides(zero_padding_overrides())
-            .on_click(on_begin_address_edit)
             .grid_column(1)
-            .content(start_prompt)
+            .children((
+                start_prompt,
+                Button::new()
+                    .min_width(0.0)
+                    .min_height(0.0)
+                    .height(28.0)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .style(ButtonStyle::Subtle)
+                    .resource_overrides(zero_padding_overrides())
+                    .on_click(on_begin_address_edit)
+                    .content(View::empty()),
+            ))
             .into()
     } else if unfocused_domain {
         let centered_label = StackPanel::new()
