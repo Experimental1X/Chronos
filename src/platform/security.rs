@@ -449,6 +449,45 @@ fn to_wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+static HELLO_AVAIL_CACHE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static HELLO_PROBE_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Starts a one-shot background probe for Windows Hello availability so UI clicks
+/// never block on `UserConsentVerifier::CheckAvailabilityAsync().join()`.
+pub fn warm_windows_hello_availability() {
+    use std::sync::atomic::Ordering;
+    if HELLO_PROBE_STARTED
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        let _ = std::thread::Builder::new()
+            .name("chronos-hello-probe".to_owned())
+            .spawn(|| {
+                let code = match check_windows_hello_availability() {
+                    HelloAvailability::Available => 1,
+                    HelloAvailability::NotConfigured => 2,
+                    HelloAvailability::Unavailable => 3,
+                };
+                HELLO_AVAIL_CACHE.store(code, Ordering::SeqCst);
+            });
+    }
+}
+
+/// Non-blocking cached Windows Hello availability check for UI-thread popover builds.
+pub fn cached_windows_hello_availability() -> HelloAvailability {
+    use std::sync::atomic::Ordering;
+    match HELLO_AVAIL_CACHE.load(Ordering::SeqCst) {
+        1 => HelloAvailability::Available,
+        2 => HelloAvailability::NotConfigured,
+        3 => HelloAvailability::Unavailable,
+        _ => {
+            warm_windows_hello_availability();
+            HelloAvailability::Unavailable
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,3 +521,4 @@ mod tests {
         }
     }
 }
+

@@ -214,6 +214,7 @@ pub enum Message {
     DownloadReveal(String),
     DownloadClearCompleted,
     AnimTick,
+    RefreshTabThumbnail(TabId),
     DismissOverlay,
     OpenSettings(SettingsPane),
     NewPrivateWindow,
@@ -418,12 +419,51 @@ fn validate_bmp_snapshot(path: &std::path::Path) -> bool {
     let Ok(bytes) = std::fs::read(path) else {
         return false;
     };
-    if bytes.len() <= 1024 || bytes.len() < 26 || &bytes[0..2] != b"BM" {
+    if bytes.len() <= 1024 || bytes.len() < 54 || &bytes[0..2] != b"BM" {
         return false;
     }
+    let data_offset = u32::from_le_bytes([bytes[10], bytes[11], bytes[12], bytes[13]]) as usize;
     let width = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
-    let height = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]);
-    width > 0 && height != 0
+    let height = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]).abs();
+    let bpp = u16::from_le_bytes([bytes[28], bytes[29]]) as usize;
+    if width <= 0 || height <= 0 || (bpp != 24 && bpp != 32) || data_offset >= bytes.len() {
+        return false;
+    }
+    let bpp_bytes = bpp / 8;
+    let stride = ((width as usize * bpp_bytes) + 3) & !3;
+    if data_offset + stride * (height as usize) > bytes.len() {
+        return false;
+    }
+    // Sample a 6x6 grid across the bitmap and reject uniform/solid blank grey captures.
+    let mut first_rgb: Option<(u8, u8, u8)> = None;
+    let mut varied = false;
+    for gy in 1..=6usize {
+        let row = ((height as usize) * gy) / 7;
+        let row_off = data_offset + row * stride;
+        for gx in 1..=6usize {
+            let col = ((width as usize) * gx) / 7;
+            let px = row_off + col * bpp_bytes;
+            if px + 2 >= bytes.len() {
+                continue;
+            }
+            let rgb = (bytes[px + 2], bytes[px + 1], bytes[px]);
+            if let Some(base) = first_rgb {
+                if rgb.0.abs_diff(base.0) > 8
+                    || rgb.1.abs_diff(base.1) > 8
+                    || rgb.2.abs_diff(base.2) > 8
+                {
+                    varied = true;
+                    break;
+                }
+            } else {
+                first_rgb = Some(rgb);
+            }
+        }
+        if varied {
+            break;
+        }
+    }
+    varied
 }
 
 fn alloc_tab_id() -> TabId {
@@ -686,7 +726,11 @@ impl ChronosNaviApp {
         }
         let reduce_motion = self.services.snapshot_config().reduce_motion;
         let active_id = self.tabs.active_tab_id();
-        let snap = if reduce_motion {
+        let is_start_page = self
+            .tabs
+            .tab_by_id(active_id)
+            .is_some_and(|t| t.url == START_PAGE_TOKEN);
+        let snap = if reduce_motion || is_start_page {
             None
         } else {
             self.capture_transition_snapshot(active_id)
@@ -849,8 +893,9 @@ impl ChronosNaviApp {
         let mut overview_enter_idx = 0usize;
         if next == PopoverKind::TabOverview && self.active_popover != PopoverKind::TabOverview {
             let active_id = self.tabs.active_tab_id();
-            // Keep any existing valid cached thumbnail visible on frame 1 so cards like
-            // GitHub never blank out while missing thumbnails are populated.
+            // Refresh the active tab's thumbnail right before entering Tab Overview so
+            // JS-heavy sites (e.g. YouTube) replace any early skeleton preview.
+            self.capture_tab_thumbnail(active_id);
             self.capture_missing_tab_thumbnails();
             self.tab_overview_search.clear();
             overview_enter_idx = self.overview_card_index_for(active_id);
@@ -1683,6 +1728,12 @@ impl ChronosNaviApp {
                         }
                         self.capture_tab_thumbnail(tab_id);
                         self.refresh_chrome_tint(context);
+                        let _task = context.spawn_background(move |token| {
+                            if !token.is_cancelled() {
+                                std::thread::sleep(Duration::from_millis(1500));
+                            }
+                            Message::RefreshTabThumbnail(tab_id)
+                        });
                     }
                 }
             }
@@ -2366,10 +2417,7 @@ impl ChronosNaviApp {
     }
 
     fn toolbar_popover_title(&self) -> String {
-        format!(
-            "{TOOLBAR_POPOVER_TITLE_PREFIX}-{}-{}",
-            self.window_id, self.popover_window_seq
-        )
+        format!("{TOOLBAR_POPOVER_TITLE_PREFIX}-{}", self.window_id)
     }
 
     fn close_floating_toolbar_popover(&mut self) {
@@ -2702,7 +2750,7 @@ impl ChronosNaviApp {
 
     fn sync_floating_toolbar_popover(&mut self, context: &ComponentContext<Self>) {
         let Some(content) = self.build_floating_toolbar_content(self.active_popover) else {
-            self.destroy_floating_toolbar_popover();
+            self.close_floating_toolbar_popover();
             return;
         };
         let cfg = self.services.snapshot_config();
@@ -3280,12 +3328,19 @@ impl Component for ChronosNaviApp {
             View::empty()
         };
 
+        let full_bleed_transition = Border::new()
+            .grid_row(2)
+            .grid_column(0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .vertical_alignment(VerticalAlignment::Stretch)
+            .content(transition_overlay);
+
         let main_pane = Grid::new()
             .element_ref(&self.viewport_ref)
             .grid_row(2)
             .grid_column(0)
             .margin(Thickness::new(sidebar_offset, 0.0, 0.0, 0.0))
-            .children((viewport_placeholder, transition_overlay, popover_view));
+            .children((viewport_placeholder, popover_view));
 
         let row0_h = cfg.tab_bar_mode.top_bar_height();
         let row1_h = cfg.tab_bar_mode.tab_strip_height();
@@ -3321,6 +3376,7 @@ impl Component for ChronosNaviApp {
                 top_bar_wrap,
                 tab_strip_wrap,
                 main_pane,
+                full_bleed_transition,
                 sidebar_view,
             ));
         Border::new()
@@ -4265,6 +4321,14 @@ impl Component for ChronosNaviApp {
                     });
                 } else {
                     self.anim_running = false;
+                }
+            }
+            Message::RefreshTabThumbnail(tab_id) => {
+                if tab_id == self.tabs.active_tab_id()
+                    && self.active_popover != PopoverKind::TabOverview
+                    && self.viewport_transition.is_none()
+                {
+                    self.capture_tab_thumbnail(tab_id);
                 }
             }
             Message::DismissOverlay => {

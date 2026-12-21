@@ -844,12 +844,7 @@ mod imp {
 
             let mut ordered_tabs = tabs_snapshot;
             ordered_tabs.sort_by_key(|(_, _, _, vis)| !*vis);
-            let waiting_for_new_tab = !overlay_open && !specs.is_empty() && active_cefs.is_empty();
-
             for (id, browser_opt, bounds, visible) in ordered_tabs {
-                if !visible && waiting_for_new_tab {
-                    continue;
-                }
                 let Some(browser) = browser_opt else {
                     continue;
                 };

@@ -2001,9 +2001,9 @@ impl Component for FloatingToolbarPopoverWindow {
                 let slide_offset_px = if self.snapshot.reduce_motion {
                     0
                 } else if is_bottom_caret {
-                    10
+                    12
                 } else {
-                    -10
+                    -12
                 };
                 let hello_busy = matches!(
                     self.snapshot.content,
@@ -2110,7 +2110,7 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.paint_wait_ticks = 0;
                         self.pending_content_swap = content_changed;
                         self.enter_anim = 0.0;
-                        self.opacity_anim = 0.45;
+                        self.opacity_anim = 0.55;
                         self.anim_started = false;
                     } else if anchor_changed && self.popup_shown {
                         // Reposition in-place without hiding/re-animating (prevents
@@ -2145,7 +2145,7 @@ impl Component for FloatingToolbarPopoverWindow {
                                 self.anim_started = true;
                             } else {
                                 self.enter_anim = 0.0;
-                                self.opacity_anim = 0.45;
+                                self.opacity_anim = 0.55;
                                 self.anim_started = false;
                             }
                             host::apply_live_acrylic_backdrop(
@@ -2219,7 +2219,7 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.anim_started = true;
                         self.anim_start_instant = Instant::now();
                         self.enter_anim = 0.05;
-                        self.opacity_anim = 0.50;
+                        self.opacity_anim = 0.58;
                         host::log_perf_event(&format!("t_anim_started seq={}", self.seq));
                     } else {
                         let elapsed = self.anim_start_instant.elapsed().as_secs_f64();
@@ -2234,7 +2234,7 @@ impl Component for FloatingToolbarPopoverWindow {
                                 + ((-slide_offset_px) as f64 * p).round() as i32;
                             host::move_floating_popup_pos(win, a.x, cur_y);
                         }
-                        self.opacity_anim = (0.45 + 0.55 * p).clamp(0.0, 1.0);
+                        self.opacity_anim = (0.55 + 0.45 * p).clamp(0.0, 1.0);
                         self.enter_anim = p;
                         let target_secs = if self.snapshot.reduce_motion {
                             crate::ui::motion::REDUCE_MOTION_SECS

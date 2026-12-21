@@ -2431,6 +2431,7 @@ fn popover_header(title: &str, subtitle: &str, on_close: Callback<()>) -> View {
             .into()
     } else {
         StackPanel::new()
+            .spacing(4.0)
             .grid_column(0)
             .children((
                 TextBlock::new()

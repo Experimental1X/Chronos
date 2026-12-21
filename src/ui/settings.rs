@@ -5353,13 +5353,13 @@ fn render_liquid_glass_preview_stage(
         Color::rgb(0x14, 0x1A, 0x30)
     };
     let blob_peach = Border::new()
-        .width(74.0)
-        .height(74.0)
-        .corner_radius(CornerRadius::uniform(37.0))
-        .background(Brush::from(Color::argb(0xD8, 0xFF, 0x9F, 0x7A)))
+        .width(52.0)
+        .height(52.0)
+        .corner_radius(CornerRadius::uniform(26.0))
+        .background(Brush::from(Color::argb(0x88, 0xFF, 0x9F, 0x7A)))
         .horizontal_alignment(HorizontalAlignment::Left)
         .vertical_alignment(VerticalAlignment::Top)
-        .margin(Thickness::new(14.0, 8.0, 0.0, 0.0));
+        .margin(Thickness::new(8.0, 6.0, 0.0, 0.0));
     let blob_sky = Border::new()
         .width(84.0)
         .height(84.0)
@@ -5441,7 +5441,7 @@ fn render_liquid_glass_preview_stage(
         .background(Brush::from(card_bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(rim_col))
-        .padding(Thickness::new(12.0, 6.0, 12.0, 6.0))
+        .padding(Thickness::new(18.0, 6.0, 18.0, 6.0))
         .content(
             TextBlock::new()
                 .text(if reduce_transparency {
@@ -5453,6 +5453,7 @@ fn render_liquid_glass_preview_stage(
                 })
                 .font_size(11.0)
                 .foreground(Brush::from(text_col))
+                .horizontal_alignment(HorizontalAlignment::Center)
                 .vertical_alignment(VerticalAlignment::Center),
         );
 

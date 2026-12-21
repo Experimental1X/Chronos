@@ -93,7 +93,8 @@ impl VaultManager {
 
     /// Returns the current status without prompting for credentials.
     pub fn status(&self) -> VaultStatus {
-        let hello_available = check_windows_hello_availability() == HelloAvailability::Available;
+        let hello_available = crate::platform::security::cached_windows_hello_availability()
+            == HelloAvailability::Available;
         let Ok(guard) = self.inner.lock() else {
             return VaultStatus::Uninitialized;
         };

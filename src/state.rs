@@ -1270,6 +1270,7 @@ impl AppServices {
         let ledger = Arc::new(PrivacyLedger::default());
         ledger.set_blocker_enabled(loaded_cfg.blocker_enabled);
         ledger.set_https_only_enabled(loaded_cfg.https_only_enabled);
+        crate::platform::security::warm_windows_hello_availability();
         let vault = VaultManager::new(&user_data_dir);
         Self {
             config: Arc::new(Mutex::new(loaded_cfg)),
