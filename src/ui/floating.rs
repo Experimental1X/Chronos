@@ -1881,15 +1881,14 @@ impl Component for FloatingToolbarPopoverWindow {
         } else {
             1.0
         };
-        // Render at full opacity off-screen before reveal so DirectComposition commits
-        // populated XAML content with zero empty slab flash, then animate 0.20 -> 1.0
-        // on open and 1.0 -> 0.0 on close.
+        // Keep populated XAML visible (>= 0.88) while the Acrylic HWND is on screen
+        // so closing never hides the menu text into an empty grey/frosted slab.
         let content_opacity = if self.popup_shown {
-            self.opacity_anim.clamp(0.0, 1.0)
+            self.opacity_anim.clamp(0.88, 1.0)
         } else {
             1.0
         };
-        let glide = (12.0 * (1.0 - anim_p)).max(0.0);
+        let glide = (6.0 * (1.0 - anim_p)).max(0.0);
         let (pad_top, pad_bottom) = if is_bottom_caret {
             (0.0, glide)
         } else {
@@ -2017,9 +2016,9 @@ impl Component for FloatingToolbarPopoverWindow {
                 let slide_offset_px = if self.snapshot.reduce_motion {
                     0
                 } else if is_bottom_caret {
-                    16
+                    12
                 } else {
-                    -16
+                    10
                 };
                 let hello_busy = matches!(
                     self.snapshot.content,
@@ -2084,10 +2083,10 @@ impl Component for FloatingToolbarPopoverWindow {
                                 let close_p =
                                     crate::ui::motion::cubic_bezier(0.22, 1.0, 0.36, 1.0, t);
                                 let a = self.snapshot.anchor;
-                                let close_dy = if is_bottom_caret { 10.0 } else { -10.0 };
+                                let close_dy = 8.0_f64;
                                 let cur_y = a.y + (close_dy * close_p).round() as i32;
                                 host::move_floating_popup_pos(win, a.x, cur_y);
-                                self.opacity_anim = (1.0 - close_p).clamp(0.0, 1.0);
+                                self.opacity_anim = (1.0 - 0.12 * close_p).clamp(0.88, 1.0);
                                 self.enter_anim = (1.0 - close_p).clamp(0.0, 1.0);
                                 if elapsed >= close_dur {
                                     host::hide_floating_popup_window(win);
@@ -2237,25 +2236,25 @@ impl Component for FloatingToolbarPopoverWindow {
                     } else {
                         let elapsed = self.anim_start_instant.elapsed().as_secs_f64();
                         let a = self.snapshot.anchor;
-                        let dur = if self.snapshot.reduce_motion {
-                            crate::ui::motion::REDUCE_MOTION_SECS
-                        } else {
-                            crate::ui::motion::SPRING_POPOVER_OPEN_SECS
-                        };
-                        let t = (elapsed / dur).clamp(0.0, 1.0);
-                        let p = if self.snapshot.reduce_motion {
-                            t
-                        } else {
-                            crate::ui::motion::cubic_bezier(0.22, 1.0, 0.36, 1.0, t)
-                        };
+                        let p = crate::ui::motion::damped_spring(
+                            elapsed,
+                            0.78,
+                            0.075,
+                            self.snapshot.reduce_motion,
+                        );
                         if let Some(win) = self.popup_hwnd {
-                            let cur_y = a.y
+                            let raw_y = a.y
                                 + slide_offset_px
                                 + ((-slide_offset_px) as f64 * p).round() as i32;
+                            let cur_y = if is_bottom_caret {
+                                raw_y
+                            } else {
+                                raw_y.max(a.y - 2)
+                            };
                             host::move_floating_popup_pos(win, a.x, cur_y);
                         }
-                        self.opacity_anim = (0.20 + 0.80 * p).clamp(0.0, 1.0);
-                        self.enter_anim = p;
+                        self.opacity_anim = (0.88 + 0.12 * p.clamp(0.0, 1.0)).clamp(0.88, 1.0);
+                        self.enter_anim = p.clamp(0.0, 1.0);
                         let target_secs = if self.snapshot.reduce_motion {
                             crate::ui::motion::REDUCE_MOTION_SECS
                         } else {
@@ -2458,10 +2457,13 @@ impl FloatingSidebarWindow {
         if cw <= 0 || ch <= top_px {
             return None;
         }
-        let (sx, sy) = host::client_to_screen_point(owner, 0, top_px)?;
+        let inset_l = (8.0 * scale).round() as i32;
+        let inset_t = (6.0 * scale).round() as i32;
+        let inset_b = (8.0 * scale).round() as i32;
+        let (sx, sy) = host::client_to_screen_point(owner, inset_l, top_px + inset_t)?;
         let sb_w = (crate::ui::sidebar::SIDEBAR_WIDTH_DIPS * scale).round() as i32;
-        let sb_h = (ch - top_px).max(120);
-        Some((sx, sy, sb_w.min(cw), sb_h))
+        let sb_h = (ch - top_px - inset_t - inset_b).max(120);
+        Some((sx, sy, sb_w.min((cw - inset_l).max(120)), sb_h))
     }
 }
 
@@ -2639,10 +2641,12 @@ impl Component for FloatingSidebarWindow {
         let slide_x = if self.snapshot.reduce_motion || !self.popup_shown {
             0.0
         } else {
-            -36.0 * (1.0 - p)
+            -24.0 * (1.0 - p)
         };
+        // Keep sidebar content >= 0.88 while the Acrylic HWND is visible so closing
+        // never flashes an empty solid-charcoal box.
         let opacity = if self.popup_shown {
-            (0.85 * p + 0.15 * p * p).clamp(0.0, 1.0)
+            (0.88 + 0.12 * p).clamp(0.88, 1.0)
         } else {
             1.0
         };
@@ -2804,16 +2808,26 @@ impl Component for FloatingSidebarWindow {
                             host::move_floating_popup_pos(win, bx, by);
                         } else {
                             host::reposition_floating_popup_window(win, bx, by, bw, bh, true);
+                            host::bring_window_to_top_no_activate(win);
                         }
                         self.last_bounds = (bx, by, bw, bh);
                     }
                     if let Some(started) = self.anim_started {
-                        let dur = 0.220_f64;
+                        let dur = 0.260_f64;
                         let elapsed = started.elapsed().as_secs_f64();
-                        let t = (elapsed / dur).clamp(0.0, 1.0);
-                        let eased = crate::ui::motion::cubic_bezier(0.22, 1.0, 0.36, 1.0, t);
+                        let eased = crate::ui::motion::damped_spring(
+                            elapsed,
+                            0.82,
+                            0.075,
+                            self.snapshot.reduce_motion,
+                        );
                         let target = if self.snapshot.visible { 1.0 } else { 0.0 };
-                        self.anim_progress = self.anim_from + (target - self.anim_from) * eased;
+                        self.anim_progress =
+                            (self.anim_from + (target - self.anim_from) * eased).clamp(0.0, 1.0);
+                        if !self.snapshot.reduce_motion {
+                            let dx = (-24.0 * (1.0 - self.anim_progress)).round() as i32;
+                            host::move_floating_popup_pos(win, bx + dx, by);
+                        }
                         if elapsed >= dur {
                             self.anim_progress = target;
                             self.anim_from = target;
@@ -2821,6 +2835,8 @@ impl Component for FloatingSidebarWindow {
                             if !self.snapshot.visible {
                                 host::hide_floating_popup_window(win);
                                 self.popup_shown = false;
+                            } else {
+                                host::move_floating_popup_pos(win, bx, by);
                             }
                         }
                     }

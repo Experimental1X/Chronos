@@ -2361,6 +2361,15 @@ pub fn configure_floating_popup_window(
                 (&border_none as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
+            const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+            const DWMSBT_TRANSIENTWINDOW: u32 = 3;
+            let transient_backdrop = DWMSBT_TRANSIENTWINDOW;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&transient_backdrop as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
             let hr_corner = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -3486,13 +3495,14 @@ pub fn apply_live_acrylic_backdrop(
         const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
 
         let t = tint.clamp(0.0, 1.0);
-        // 0% Clear -> 0.08, 50% Medium -> 0.45, 100% Tinted -> 0.85.
+        // 0% Clear -> 0.08, 50% Medium -> 0.34, 100% Tinted -> 0.72 so live CEF
+        // webpages and Start Page wallpapers softly refract through Liquid Glass.
         let alpha_f = if reduce_transparency {
             1.0
         } else if t <= 0.5 {
-            0.08 + (t / 0.5) * 0.37
+            0.08 + (t / 0.5) * 0.26
         } else {
-            0.45 + ((t - 0.5) / 0.5) * 0.40
+            0.34 + ((t - 0.5) / 0.5) * 0.38
         };
         let alpha = (alpha_f.clamp(0.08, 1.0) * 255.0).round() as u32;
         let (r, g, b): (u32, u32, u32) = if is_light {
@@ -3569,6 +3579,39 @@ pub fn set_window_owner(child: NativeWindow, owner: NativeWindow) {
 
 /// Restores foreground + active focus to `window` (used right before hiding
 /// `Navi Settings` so Windows never dumps focus to File Explorer or another app).
+/// Cloaks or uncloaks a top-level WinUI 3 window via `DWMWA_CLOAK` so startup
+/// layout and initial frame painting complete atomically before the user sees it.
+pub fn set_window_cloaked(window: NativeWindow, cloaked: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_valid() {
+            return;
+        }
+        const DWMWA_CLOAK: u32 = 13;
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: *mut core::ffi::c_void,
+                attribute: u32,
+                pv_attribute: *const core::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+        let val: u32 = u32::from(cloaked);
+        // SAFETY: `window` is a valid top-level HWND owned by this process.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                window.as_raw(),
+                DWMWA_CLOAK,
+                (&val as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (window, cloaked);
+}
+
 pub fn restore_focus_to_window(window: NativeWindow) {
     #[cfg(target_os = "windows")]
     {

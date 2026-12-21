@@ -212,3 +212,24 @@ mod tests {
         assert!((download_bounce_y(0.05, true) - 0.0).abs() < 1e-6);
     }
 }
+
+/// Evaluates a damped harmonic spring (`DampingRatio < 1.0`, `Period` in seconds)
+/// matching WinUI 3 `CreateSpringVector3Animation` / Apple Golden Gate spring physics.
+pub fn damped_spring(
+    elapsed_secs: f64,
+    damping_ratio: f64,
+    period_secs: f64,
+    reduce_motion: bool,
+) -> f64 {
+    if reduce_motion {
+        return (elapsed_secs / REDUCE_MOTION_SECS).clamp(0.0, 1.0);
+    }
+    let t = elapsed_secs.max(0.0);
+    let zeta = damping_ratio.clamp(0.45, 0.99);
+    let omega = std::f64::consts::TAU / period_secs.max(0.02);
+    let omega_d = omega * (1.0 - zeta * zeta).sqrt();
+    let decay = (-zeta * omega * t).exp();
+    let sin_coeff = zeta / (1.0 - zeta * zeta).sqrt();
+    let val = 1.0 - decay * ((omega_d * t).cos() + sin_coeff * (omega_d * t).sin());
+    val.clamp(0.0, 1.04)
+}

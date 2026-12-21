@@ -356,6 +356,10 @@ pub struct ChronosNaviApp {
     suggestions_popup_state: Option<Arc<Mutex<FloatingSuggestionsState>>>,
     toolbar_popover_state: Option<Arc<Mutex<FloatingToolbarPopoverState>>>,
     sidebar_popup_state: Option<Arc<Mutex<FloatingSidebarState>>>,
+    startup_cloaked: bool,
+    startup_reveal_ticks: u8,
+    startup_fade_anim: f64,
+    startup_fade_started: Option<Instant>,
     floating_tx: Sender<FloatingCommand>,
     floating_rx: Arc<Mutex<Receiver<FloatingCommand>>>,
     sidebar_anim: f64,
@@ -550,6 +554,9 @@ impl ChronosNaviApp {
     }
 
     fn is_animating(&self) -> bool {
+        if self.startup_cloaked || self.startup_fade_started.is_some() {
+            return true;
+        }
         let target_sidebar = if self.sidebar_visible { 1.0 } else { 0.0 };
         (self.sidebar_anim - target_sidebar).abs() > 0.01
             || self.sidebar_transition_phase.is_some()
@@ -1476,6 +1483,11 @@ impl ChronosNaviApp {
                     let _ = context.open_window(View::component::<ui::settings::SettingsWindow>(
                         prewarm_input,
                     ));
+                }
+                if self.startup_cloaked {
+                    window::host::set_window_cloaked(win, true);
+                    self.startup_reveal_ticks = 0;
+                    self.ensure_animation_loop(context);
                 }
                 self.native_window = Some(win);
             }
@@ -2565,7 +2577,7 @@ impl ChronosNaviApp {
         let top_dips = if kind == PopoverKind::StartPageEdit {
             (client_h_dips - height_dips - 64.0).max(cfg.tab_bar_mode.top_bar_height() + 8.0)
         } else {
-            cfg.tab_bar_mode.top_bar_height() + 2.0
+            cfg.tab_bar_mode.top_bar_height() + 6.0
         };
         let caret_right_margin_dips =
             (left_dips + width_dips - target_center_dips - 7.0).clamp(18.0, width_dips - 32.0);
@@ -2825,6 +2837,9 @@ impl ChronosNaviApp {
     }
 
     fn sync_floating_sidebar_popup(&mut self, context: &ComponentContext<Self>) {
+        if self.startup_cloaked {
+            return;
+        }
         if !self.sidebar_visible && self.sidebar_popup_state.is_none() {
             return;
         }
@@ -3037,6 +3052,10 @@ impl Component for ChronosNaviApp {
             suggestions_popup_state: None,
             toolbar_popover_state: None,
             sidebar_popup_state: None,
+            startup_cloaked: true,
+            startup_reveal_ticks: 0,
+            startup_fade_anim: 0.0,
+            startup_fade_started: None,
             floating_tx,
             floating_rx,
             sidebar_anim: if cfg.tab_bar_mode == TabBarMode::Vertical {
@@ -3503,8 +3522,14 @@ impl Component for ChronosNaviApp {
                 full_bleed_transition,
                 sidebar_view,
             ));
+        let root_opacity = if self.startup_cloaked {
+            1.0
+        } else {
+            self.startup_fade_anim.clamp(0.0, 1.0)
+        };
         Border::new()
             .background(Brush::from(root_bg))
+            .opacity(root_opacity)
             .content(shell)
             .into()
     }
@@ -4171,6 +4196,37 @@ impl Component for ChronosNaviApp {
                     self.sidebar_anim_started = Some(Instant::now());
                     self.sidebar_transition_phase = Some(SidebarTransitionPhase::Animating);
                     need_viewport_sync = true;
+                }
+
+                if self.startup_cloaked
+                    && let Some(win) = self.native_window
+                {
+                    self.startup_reveal_ticks = self.startup_reveal_ticks.saturating_add(1);
+                    if self.startup_reveal_ticks >= 2 {
+                        self.startup_cloaked = false;
+                        let reduce_motion = self.services.snapshot_config().reduce_motion;
+                        if reduce_motion {
+                            self.startup_fade_anim = 1.0;
+                            self.startup_fade_started = None;
+                        } else {
+                            self.startup_fade_anim = 0.05;
+                            self.startup_fade_started = Some(Instant::now());
+                        }
+                        window::host::set_window_cloaked(win, false);
+                        if self.sidebar_visible {
+                            self.sync_floating_sidebar_popup(context);
+                        }
+                    }
+                } else if let Some(started) = self.startup_fade_started {
+                    let reduce_motion = self.services.snapshot_config().reduce_motion;
+                    let elapsed = started.elapsed().as_secs_f64();
+                    let dur = 0.160_f64;
+                    self.startup_fade_anim =
+                        ui::motion::ease_crossfade(elapsed, dur, reduce_motion);
+                    if elapsed >= dur || reduce_motion {
+                        self.startup_fade_anim = 1.0;
+                        self.startup_fade_started = None;
+                    }
                 }
 
                 let target_sidebar = if self.sidebar_visible { 1.0 } else { 0.0 };

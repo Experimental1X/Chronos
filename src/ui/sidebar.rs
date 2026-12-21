@@ -350,47 +350,43 @@ pub fn build(model: SidebarModel) -> View {
         .children((scroll, settings_footer));
 
     let tint = model.glass_tint.clamp(0.0, 1.0);
-    let alpha = glass_surface_alpha(tint, light, model.reduce_transparency);
+    let _ = glass_surface_alpha(tint, light, model.reduce_transparency);
+    // Keep the floating Liquid Glass card genuinely translucent so DWM Acrylic
+    // softly blurs both the Start Page wallpaper and live webpages behind it.
+    let alpha: u8 = if model.reduce_transparency {
+        0xFF
+    } else if light {
+        ((0.28 + 0.30 * tint) * 255.0).round().clamp(64.0, 152.0) as u8
+    } else {
+        ((0.18 + 0.28 * tint) * 255.0).round().clamp(42.0, 122.0) as u8
+    };
     let sidebar_bg = if model.is_private {
         Color::argb(alpha, 0x22, 0x18, 0x34)
     } else if light {
-        Color::argb(alpha, 0xFF, 0xFF, 0xFF)
+        Color::argb(alpha, 0xF8, 0xF9, 0xFC)
     } else {
-        Color::argb(alpha, 0x1C, 0x1C, 0x22)
+        Color::argb(alpha, 0x1A, 0x1C, 0x22)
     };
-    let rim_alpha = if model.reduce_transparency {
-        if light { 0x34 } else { 0x28 }
+    let sidebar_border = if model.reduce_transparency {
+        if light {
+            Color::argb(0x34, 0x00, 0x00, 0x00)
+        } else {
+            Color::argb(0x28, 0xFF, 0xFF, 0xFF)
+        }
     } else if light {
-        (128.0 * (1.0 - 0.35 * tint)).round().clamp(48.0, 128.0) as u8
+        Color::argb(0x66, 0xFF, 0xFF, 0xFF)
     } else {
-        (72.0 * (1.0 - 0.40 * tint)).round().clamp(24.0, 72.0) as u8
-    };
-    let sidebar_border = Color::argb(rim_alpha, 0xFF, 0xFF, 0xFF);
-
-    // Glide across the full 240 DIP sidebar width over the 200ms spring curve.
-    let slide_x = if anim >= 0.995 {
-        0.0
-    } else {
-        -SIDEBAR_WIDTH_DIPS * (1.0 - anim)
-    };
-    let surface_opacity = if model.visible || anim > 0.005 {
-        (0.85 + 0.15 * anim.clamp(0.0, 1.0)).clamp(0.0, 1.0)
-    } else {
-        0.0
+        Color::argb(0x38, 0xFF, 0xFF, 0xFF)
     };
 
+    let _ = anim;
     Border::new()
-        .width(SIDEBAR_WIDTH_DIPS)
-        .opacity(surface_opacity)
-        .margin(Thickness::new(slide_x, 0.0, 0.0, 0.0))
-        .horizontal_alignment(HorizontalAlignment::Left)
+        .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
+        .corner_radius(CornerRadius::uniform(14.0))
         .background(Brush::from(sidebar_bg))
-        .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
+        .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(sidebar_border))
-        .grid_row(1)
-        .grid_row_span(2)
-        .grid_column(0)
         .content(sidebar_layout)
         .into()
 }

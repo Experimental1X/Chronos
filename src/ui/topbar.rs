@@ -347,11 +347,10 @@ pub fn build_interactive(model: &TopBarModel, callbacks: TopBarCallbacks) -> Vie
             .grid_column(2)
             .vertical_alignment(VerticalAlignment::Center)
             .content(new_group_pill);
+        let _ = sb_divider;
         let sidebar_header_slot = Border::new()
             .width(crate::ui::sidebar::SIDEBAR_WIDTH_DIPS)
             .padding(Thickness::new(10.0, 0.0, 10.0, 0.0))
-            .border_thickness(Thickness::new(0.0, 0.0, 1.0, 0.0))
-            .border_brush(Brush::from(sb_divider))
             .vertical_alignment(VerticalAlignment::Stretch)
             .content(
                 Grid::new()

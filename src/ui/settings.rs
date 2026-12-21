@@ -408,41 +408,45 @@ impl Component for SettingsWindow {
                     .vertical_alignment(VerticalAlignment::Center)
                     .content(glyph_view);
 
-                let btn = Button::new()
-                    .min_width(68.0)
+                let tab_content = StackPanel::new()
+                    .spacing(4.0)
+                    .margin(Thickness::new(6.0, 5.0, 6.0, 6.0))
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .children((
+                        icon_slot,
+                        TextBlock::new()
+                            .text(pane.label())
+                            .font_size(11.0)
+                            .margin(Thickness::new(0.0, 0.0, 0.0, 1.0))
+                            .font_weight(if selected {
+                                FontWeight::SEMI_BOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .foreground(Brush::from(label_fg))
+                            .horizontal_alignment(HorizontalAlignment::Center)
+                            .vertical_alignment(VerticalAlignment::Center),
+                    ));
+                let hit_btn = Button::new()
+                    .min_width(0.0)
                     .min_height(0.0)
                     .width(78.0)
-                    .height(52.0)
+                    .height(54.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(tab_strip_button_overrides())
-                    .horizontal_content_alignment(HorizontalAlignment::Center)
-                    .vertical_content_alignment(VerticalAlignment::Center)
                     .on_click(context.message(SettingsMessage::SelectPane(pane)))
-                    .content(
-                        StackPanel::new()
-                            .spacing(4.0)
-                            .horizontal_alignment(HorizontalAlignment::Center)
-                            .vertical_alignment(VerticalAlignment::Center)
-                            .children((
-                                icon_slot,
-                                TextBlock::new()
-                                    .text(pane.label())
-                                    .font_size(11.0)
-                                    .font_weight(if selected {
-                                        FontWeight::SEMI_BOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .foreground(Brush::from(label_fg)),
-                            )),
-                    );
+                    .content(View::empty());
 
                 let card: View = Border::new()
+                    .width(78.0)
+                    .height(54.0)
+                    .margin(Thickness::new(0.0, 2.0, 0.0, 2.0))
                     .corner_radius(CornerRadius::uniform(10.0))
                     .background(Brush::from(bg))
                     .border_thickness(Thickness::uniform(if selected { 1.2 } else { 0.0 }))
                     .border_brush(Brush::from(border))
-                    .content(btn)
+                    .content(Grid::new().children((tab_content, hit_btn)))
                     .into();
                 (Key::from(pane.label()), card)
             })
@@ -531,7 +535,7 @@ impl Component for SettingsWindow {
                 )),
             );
         let top_nav = Border::new()
-            .padding(Thickness::new(12.0, 14.0, 10.0, 10.0))
+            .padding(Thickness::new(12.0, 12.0, 10.0, 10.0))
             .background(Brush::from(nav_bg))
             .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
             .border_brush(Brush::from(nav_border))
@@ -5478,29 +5482,75 @@ fn render_liquid_glass_preview_stage(
     } else {
         Color::rgb(0x14, 0x1A, 0x30)
     };
-    let blob_peach = Border::new()
-        .width(52.0)
-        .height(52.0)
-        .corner_radius(CornerRadius::uniform(26.0))
-        .background(Brush::from(Color::argb(0x88, 0xFF, 0x9F, 0x7A)))
-        .horizontal_alignment(HorizontalAlignment::Left)
-        .vertical_alignment(VerticalAlignment::Top)
-        .margin(Thickness::new(8.0, 6.0, 0.0, 0.0));
-    let blob_sky = Border::new()
-        .width(84.0)
-        .height(84.0)
-        .corner_radius(CornerRadius::uniform(42.0))
-        .background(Brush::from(Color::argb(0xCC, 0x38, 0xB6, 0xFF)))
-        .horizontal_alignment(HorizontalAlignment::Center)
-        .vertical_alignment(VerticalAlignment::Center);
-    let blob_indigo = Border::new()
-        .width(76.0)
-        .height(76.0)
-        .corner_radius(CornerRadius::uniform(38.0))
-        .background(Brush::from(Color::argb(0xD4, 0x6C, 0x5C, 0xE7)))
-        .horizontal_alignment(HorizontalAlignment::Right)
-        .vertical_alignment(VerticalAlignment::Bottom)
-        .margin(Thickness::new(0.0, 0.0, 16.0, 8.0));
+    let soft_orb = |outer_sz: f64,
+                    inner_sz: f64,
+                    r: u8,
+                    g: u8,
+                    b: u8,
+                    h_align: HorizontalAlignment,
+                    v_align: VerticalAlignment,
+                    margin: Thickness|
+     -> Border {
+        Border::new()
+            .width(outer_sz)
+            .height(outer_sz)
+            .corner_radius(CornerRadius::uniform(outer_sz / 2.0))
+            .background(Brush::from(Color::argb(0x2A, r, g, b)))
+            .horizontal_alignment(h_align)
+            .vertical_alignment(v_align)
+            .margin(margin)
+            .content(
+                Border::new()
+                    .width(inner_sz)
+                    .height(inner_sz)
+                    .corner_radius(CornerRadius::uniform(inner_sz / 2.0))
+                    .background(Brush::from(Color::argb(0x4A, r, g, b)))
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center),
+            )
+    };
+    let blob_peach = soft_orb(
+        82.0,
+        46.0,
+        0xFF,
+        0x9F,
+        0x7A,
+        HorizontalAlignment::Left,
+        VerticalAlignment::Top,
+        Thickness::new(4.0, -8.0, 0.0, 0.0),
+    );
+    let blob_sky = soft_orb(
+        112.0,
+        66.0,
+        0x38,
+        0xB6,
+        0xFF,
+        HorizontalAlignment::Center,
+        VerticalAlignment::Center,
+        Thickness::uniform(0.0),
+    );
+    let blob_indigo = soft_orb(
+        98.0,
+        58.0,
+        0x6C,
+        0x5C,
+        0xE7,
+        HorizontalAlignment::Right,
+        VerticalAlignment::Bottom,
+        Thickness::new(0.0, 0.0, 10.0, -6.0),
+    );
+    let frost_veil_alpha = if reduce_transparency {
+        0xCC
+    } else {
+        ((0.28 + 0.36 * t) * 255.0).round().clamp(64.0, 172.0) as u8
+    };
+    let frost_veil = Border::new()
+        .corner_radius(CornerRadius::uniform(12.0))
+        .background(Brush::from(if is_light {
+            Color::argb(frost_veil_alpha, 0xF5, 0xF7, 0xFC)
+        } else {
+            Color::argb(frost_veil_alpha, 0x16, 0x19, 0x24)
+        }));
 
     let mini_toolbar = Border::new()
         .height(30.0)
@@ -5595,7 +5645,13 @@ fn render_liquid_glass_preview_stage(
         .background(Brush::from(stage_bg))
         .border_thickness(Thickness::uniform(1.0))
         .border_brush(Brush::from(rim_col))
-        .content(Grid::new().children((blob_peach, blob_sky, blob_indigo, foreground_overlay)))
+        .content(Grid::new().children((
+            blob_peach,
+            blob_sky,
+            blob_indigo,
+            frost_veil,
+            foreground_overlay,
+        )))
         .into()
 }
 
