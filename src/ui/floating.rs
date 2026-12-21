@@ -1879,15 +1879,16 @@ impl Component for FloatingToolbarPopoverWindow {
         let anim_p = if self.popup_shown {
             self.enter_anim.clamp(0.0, 1.0)
         } else {
-            0.0
+            0.35
         };
+        // Keep populated XAML content visible BEFORE ShowWindow so DirectComposition
+        // never reveals an empty solid dark Acrylic slab on open.
         let content_opacity = if self.popup_shown {
-            self.opacity_anim.clamp(0.0, 1.0)
+            self.opacity_anim.clamp(0.75, 1.0)
         } else {
-            0.0
+            0.85
         };
-        let glide = (14.0 * (1.0 - anim_p)).max(0.0);
-        let inset_x = (6.0 * (1.0 - anim_p)).max(0.0);
+        let glide = (10.0 * (1.0 - anim_p)).max(0.0);
         let (pad_top, pad_bottom) = if is_bottom_caret {
             (0.0, glide)
         } else {
@@ -1898,7 +1899,7 @@ impl Component for FloatingToolbarPopoverWindow {
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .vertical_alignment(VerticalAlignment::Stretch)
             .opacity(content_opacity)
-            .margin(Thickness::new(inset_x, pad_top, inset_x, pad_bottom))
+            .margin(Thickness::new(0.0, pad_top, 0.0, pad_bottom))
             .content(layout)
             .into()
     }
@@ -2001,9 +2002,9 @@ impl Component for FloatingToolbarPopoverWindow {
                 let slide_offset_px = if self.snapshot.reduce_motion {
                     0
                 } else if is_bottom_caret {
-                    12
+                    14
                 } else {
-                    -12
+                    -14
                 };
                 let hello_busy = matches!(
                     self.snapshot.content,
@@ -2110,7 +2111,7 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.paint_wait_ticks = 0;
                         self.pending_content_swap = content_changed;
                         self.enter_anim = 0.0;
-                        self.opacity_anim = 0.55;
+                        self.opacity_anim = 0.80;
                         self.anim_started = false;
                     } else if anchor_changed && self.popup_shown {
                         // Reposition in-place without hiding/re-animating (prevents
@@ -2145,7 +2146,7 @@ impl Component for FloatingToolbarPopoverWindow {
                                 self.anim_started = true;
                             } else {
                                 self.enter_anim = 0.0;
-                                self.opacity_anim = 0.55;
+                                self.opacity_anim = 0.80;
                                 self.anim_started = false;
                             }
                             host::apply_live_acrylic_backdrop(
@@ -2219,7 +2220,7 @@ impl Component for FloatingToolbarPopoverWindow {
                         self.anim_started = true;
                         self.anim_start_instant = Instant::now();
                         self.enter_anim = 0.05;
-                        self.opacity_anim = 0.58;
+                        self.opacity_anim = 0.82;
                         host::log_perf_event(&format!("t_anim_started seq={}", self.seq));
                     } else {
                         let elapsed = self.anim_start_instant.elapsed().as_secs_f64();
@@ -2234,7 +2235,7 @@ impl Component for FloatingToolbarPopoverWindow {
                                 + ((-slide_offset_px) as f64 * p).round() as i32;
                             host::move_floating_popup_pos(win, a.x, cur_y);
                         }
-                        self.opacity_anim = (0.55 + 0.45 * p).clamp(0.0, 1.0);
+                        self.opacity_anim = (0.80 + 0.20 * p).clamp(0.0, 1.0);
                         self.enter_anim = p;
                         let target_secs = if self.snapshot.reduce_motion {
                             crate::ui::motion::REDUCE_MOTION_SECS

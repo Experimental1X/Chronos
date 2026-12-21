@@ -1559,58 +1559,60 @@ pub struct StartPageEditPopoverModel {
 pub fn build_start_page_edit(model: StartPageEditPopoverModel) -> View {
     let pal = PopoverPalette::for_theme(model.is_light);
     let mut swatches: Vec<(Key, View)> = Vec::new();
+    let clear_btn = ResourceOverrides::new()
+        .set("ButtonBackground", Color::argb(0x00, 0x00, 0x00, 0x00))
+        .set(
+            "ButtonBackgroundPointerOver",
+            Color::argb(0x28, 0xFF, 0xFF, 0xFF),
+        )
+        .set(
+            "ButtonBackgroundPressed",
+            Color::argb(0x40, 0xFF, 0xFF, 0xFF),
+        )
+        .set("ButtonBorderBrush", Color::argb(0x00, 0x00, 0x00, 0x00));
     for (idx, (col, active, on_click)) in model.background_swatches.into_iter().enumerate() {
         let border_col = if active {
-            Color::rgb(0x00, 0x7A, 0xFF)
+            if model.is_light {
+                Color::rgb(0x00, 0x7A, 0xFF)
+            } else {
+                Color::rgb(0xFF, 0xFF, 0xFF)
+            }
         } else {
             pal.card_border
         };
-        let swatch_overrides = ResourceOverrides::new()
-            .set(
-                "ButtonPadding",
-                ResourceValue::Thickness(Thickness::uniform(0.0)),
-            )
-            .set("ButtonBackground", col)
-            .set("ButtonBackgroundPointerOver", col)
-            .set("ButtonBackgroundPressed", col);
         let swatch = Border::new()
-            .width(34.0)
-            .height(26.0)
-            .corner_radius(CornerRadius::uniform(6.0))
+            .height(28.0)
+            .corner_radius(CornerRadius::uniform(7.0))
             .background(Brush::from(col))
             .border_thickness(Thickness::uniform(if active { 2.0 } else { 1.0 }))
             .border_brush(Brush::from(border_col))
-            .vertical_alignment(VerticalAlignment::Center)
+            .grid_column(idx as i32)
             .content(
                 Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(30.0)
-                    .height(22.0)
                     .horizontal_alignment(HorizontalAlignment::Stretch)
                     .vertical_alignment(VerticalAlignment::Stretch)
-                    .horizontal_content_alignment(HorizontalAlignment::Stretch)
-                    .vertical_content_alignment(VerticalAlignment::Stretch)
                     .style(ButtonStyle::Subtle)
-                    .resource_overrides(swatch_overrides)
+                    .resource_overrides(clear_btn.clone())
                     .on_click(on_click)
-                    .content(
-                        Border::new()
-                            .width(30.0)
-                            .height(22.0)
-                            .corner_radius(CornerRadius::uniform(4.0))
-                            .background(Brush::from(col)),
-                    ),
+                    .content(View::empty()),
             )
             .into();
         swatches.push((Key::from(idx), swatch));
     }
 
-    let swatch_row = StackPanel::new()
-        .orientation(Orientation::Horizontal)
-        .spacing(8.0)
-        .horizontal_alignment(HorizontalAlignment::Center)
-        .margin(Thickness::new(0.0, 2.0, 0.0, 2.0))
+    let swatch_row = Grid::new()
+        .columns([
+            GridLength::Star(1.0),
+            GridLength::Star(1.0),
+            GridLength::Star(1.0),
+            GridLength::Star(1.0),
+            GridLength::Star(1.0),
+            GridLength::Star(1.0),
+        ])
+        .column_spacing(6.0)
+        .margin(Thickness::new(0.0, 4.0, 0.0, 2.0))
         .keyed_children(swatches);
 
     let rows: Vec<View> = vec![

@@ -725,50 +725,21 @@ impl ChronosNaviApp {
             return;
         }
         let reduce_motion = self.services.snapshot_config().reduce_motion;
-        let active_id = self.tabs.active_tab_id();
-        let is_start_page = self
-            .tabs
-            .tab_by_id(active_id)
-            .is_some_and(|t| t.url == START_PAGE_TOKEN);
-        let snap = if reduce_motion || is_start_page {
-            None
-        } else {
-            self.capture_transition_snapshot(active_id)
-        };
+        self.pending_sidebar_visible = None;
+        self.sidebar_visible = visible;
+        self.sidebar_anim_start_visible = visible;
+        self.sidebar_transition_phase = None;
+        // NEVER hide live CEF HWNDs behind a snapshot on sidebar toggle — resize CEF
+        // cleanly once while the fixed-240px sidebar glides in/out smoothly.
         if reduce_motion {
-            self.pending_sidebar_visible = None;
-            self.sidebar_visible = visible;
-            self.sidebar_anim_start_visible = visible;
-            self.sidebar_transition_phase = None;
             self.sidebar_anim = if visible { 1.0 } else { 0.0 };
             self.sidebar_anim_from = self.sidebar_anim;
             self.sidebar_anim_started = None;
-            self.sync_viewports(context);
-        } else if let Some(path) = snap {
-            // Wait 1 painted frame (PendingPaint) with CEF still visible so WinUI decodes
-            // the BMP snapshot before hiding CEF and gliding the fixed-width 240px sidebar.
-            self.pending_sidebar_visible = Some(visible);
-            self.sidebar_anim_start_visible = visible;
-            self.sidebar_transition_phase =
-                Some(SidebarTransitionPhase::PendingPaint(Instant::now()));
-            self.start_viewport_transition(
-                ui::popovers::ViewportTransitionKind::SidebarSlide,
-                ui::motion::SPRING_FLUID_DURATION_MS + 96,
-                Some(path),
-                true,
-                context,
-            );
         } else {
-            // Snapshot capture failed or was blank: NEVER hide CEF behind a grey void —
-            // resize CEF cleanly in place while the fixed-width sidebar slides smoothly.
-            self.pending_sidebar_visible = None;
-            self.sidebar_visible = visible;
-            self.sidebar_anim_start_visible = visible;
-            self.sidebar_transition_phase = None;
             self.sidebar_anim_from = self.sidebar_anim;
             self.sidebar_anim_started = Some(Instant::now());
-            self.sync_viewports(context);
         }
+        self.sync_viewports(context);
         self.ensure_animation_loop(context);
     }
 
@@ -2503,7 +2474,7 @@ impl ChronosNaviApp {
                 (356.0, h)
             }
             PopoverKind::AddBookmark => (352.0, 245.0),
-            PopoverKind::StartPageEdit => (284.0, 326.0),
+            PopoverKind::StartPageEdit => (304.0, 332.0),
             _ => (352.0, 340.0),
         };
         let Some(parent) = self.native_window else {
@@ -3787,6 +3758,7 @@ impl Component for ChronosNaviApp {
                 });
                 self.reload_start_page_if_active();
                 self.refresh_chrome_tint(context);
+                self.sync_floating_toolbar_popover(context);
             }
             Message::SelectStartBackground(bg) => {
                 let _ = self.services.update_config(|cfg| {
@@ -3795,6 +3767,7 @@ impl Component for ChronosNaviApp {
                 });
                 self.reload_start_page_if_active();
                 self.refresh_chrome_tint(context);
+                self.sync_floating_toolbar_popover(context);
             }
             Message::TogglePip => {
                 if self.active_popover != PopoverKind::None {

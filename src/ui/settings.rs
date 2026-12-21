@@ -10,7 +10,7 @@ use windows_reactor::{
     ComponentContext, ContentControl, CornerRadius, FontIcon, FontWeight, Grid, GridChildExt,
     GridLength, HorizontalAlignment, Image, Key, LayoutControl, Orientation, PasswordBox,
     PasswordRevealMode, ResourceOverrides, ResourceValue, ScrollBarVisibility, ScrollViewer,
-    Slider, StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness,
+    StackPanel, Symbol, SymbolIcon, TextBlock, TextBox, TextWrapping, Thickness,
     VerticalAlignment, View, ViewContext, WindowBackdrop, WindowVisuals,
 };
 
@@ -471,10 +471,38 @@ impl Component for SettingsWindow {
         } else {
             Color::argb(0x24, 0xFF, 0xFF, 0xFF)
         };
+        let icon_fg = if is_light {
+            Color::rgb(0x1D, 0x1D, 0x1F)
+        } else {
+            Color::rgb(0xF5, 0xF5, 0xF7)
+        };
+        let circle_hit_overrides = ResourceOverrides::new()
+            .set(
+                "ButtonPadding",
+                ResourceValue::Thickness(Thickness::uniform(0.0)),
+            )
+            .set("ButtonBackground", Color::argb(0x00, 0x00, 0x00, 0x00))
+            .set(
+                "ButtonBackgroundPointerOver",
+                if is_light {
+                    Color::argb(0x18, 0x00, 0x00, 0x00)
+                } else {
+                    Color::argb(0x28, 0xFF, 0xFF, 0xFF)
+                },
+            )
+            .set(
+                "ButtonBackgroundPressed",
+                if is_light {
+                    Color::argb(0x28, 0x00, 0x00, 0x00)
+                } else {
+                    Color::argb(0x3C, 0xFF, 0xFF, 0xFF)
+                },
+            )
+            .set("ButtonBorderBrush", Color::argb(0x00, 0x00, 0x00, 0x00));
         let close_header_btn = Border::new()
-            .width(26.0)
-            .height(26.0)
-            .corner_radius(CornerRadius::uniform(13.0))
+            .width(28.0)
+            .height(28.0)
+            .corner_radius(CornerRadius::uniform(14.0))
             .background(Brush::from(close_pill_bg))
             .border_thickness(Thickness::uniform(1.0))
             .border_brush(Brush::from(nav_border))
@@ -483,17 +511,24 @@ impl Component for SettingsWindow {
             .vertical_alignment(VerticalAlignment::Top)
             .grid_column(1)
             .content(
-                Button::new()
-                    .min_width(0.0)
-                    .min_height(0.0)
-                    .width(24.0)
-                    .height(24.0)
-                    .style(ButtonStyle::Subtle)
-                    .resource_overrides(zero_padding_overrides())
-                    .horizontal_content_alignment(HorizontalAlignment::Center)
-                    .vertical_content_alignment(VerticalAlignment::Center)
-                    .on_click(context.message(SettingsMessage::CloseWindow))
-                    .content(FontIcon::new().glyph("\u{E8BB}")),
+                Grid::new().children((
+                    TextBlock::new()
+                        .text("×")
+                        .font_size(15.0)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .foreground(Brush::from(icon_fg))
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .vertical_alignment(VerticalAlignment::Center),
+                    Button::new()
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .width(28.0)
+                        .height(28.0)
+                        .style(ButtonStyle::Subtle)
+                        .resource_overrides(circle_hit_overrides.clone())
+                        .on_click(context.message(SettingsMessage::CloseWindow))
+                        .content(View::empty()),
+                )),
             );
         let top_nav = Border::new()
             .padding(Thickness::new(12.0, 14.0, 10.0, 10.0))
@@ -560,11 +595,6 @@ impl Component for SettingsWindow {
         } else {
             Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
         };
-        let help_fg = if is_light {
-            Color::rgb(0x1D, 0x1D, 0x1F)
-        } else {
-            Color::rgb(0xF5, 0xF5, 0xF7)
-        };
         let help_btn = Border::new()
             .width(28.0)
             .height(28.0)
@@ -575,25 +605,24 @@ impl Component for SettingsWindow {
             .vertical_alignment(VerticalAlignment::Center)
             .grid_column(1)
             .content(
-                Button::new()
-                    .min_width(0.0)
-                    .min_height(0.0)
-                    .width(28.0)
-                    .height(28.0)
-                    .style(ButtonStyle::Subtle)
-                    .resource_overrides(zero_padding_overrides())
-                    .horizontal_content_alignment(HorizontalAlignment::Center)
-                    .vertical_content_alignment(VerticalAlignment::Center)
-                    .on_click(context.message(SettingsMessage::ShowHelp))
-                    .content(
-                        TextBlock::new()
-                            .text("?")
-                            .font_size(13.0)
-                            .font_weight(FontWeight::SEMI_BOLD)
-                            .horizontal_alignment(HorizontalAlignment::Center)
-                            .vertical_alignment(VerticalAlignment::Center)
-                            .foreground(Brush::from(help_fg)),
-                    ),
+                Grid::new().children((
+                    TextBlock::new()
+                        .text("?")
+                        .font_size(13.0)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .foreground(Brush::from(icon_fg))
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .vertical_alignment(VerticalAlignment::Center),
+                    Button::new()
+                        .min_width(0.0)
+                        .min_height(0.0)
+                        .width(28.0)
+                        .height(28.0)
+                        .style(ButtonStyle::Subtle)
+                        .resource_overrides(circle_hit_overrides)
+                        .on_click(context.message(SettingsMessage::ShowHelp))
+                        .content(View::empty()),
+                )),
             );
 
         let footer = Grid::new()
@@ -2144,51 +2173,116 @@ impl SettingsWindow {
             format!("{pct}% Tinted")
         };
         let slider_opacity = if cfg.reduce_transparency { 0.45 } else { 1.0 };
-        let fill_star = if cfg.reduce_transparency {
+        let active_pct = if cfg.reduce_transparency {
             100.0
         } else {
-            (pct as f64).clamp(2.0, 100.0)
+            (pct as f64).clamp(0.0, 100.0)
         };
-        let rest_star = (100.0 - fill_star).max(0.001);
+        let fill_star = active_pct.max(0.5);
+        let rest_star = (100.0 - active_pct).max(0.5);
         let track_bg = if cfg.theme.is_light() {
-            Color::argb(0x24, 0x1D, 0x1D, 0x1F)
+            Color::argb(0x26, 0x00, 0x00, 0x00)
         } else {
-            Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+            Color::argb(0x38, 0xFF, 0xFF, 0xFF)
         };
-        let apple_blue_bar = Border::new()
-            .height(4.0)
-            .corner_radius(CornerRadius::uniform(2.0))
+        let thumb_border = if cfg.theme.is_light() {
+            Color::argb(0x28, 0x00, 0x00, 0x00)
+        } else {
+            Color::argb(0x44, 0x00, 0x00, 0x00)
+        };
+        let track_visual = Border::new()
+            .height(6.0)
+            .corner_radius(CornerRadius::uniform(3.0))
             .background(Brush::from(track_bg))
-            .margin(Thickness::new(2.0, 0.0, 2.0, 2.0))
+            .vertical_alignment(VerticalAlignment::Center)
+            .margin(Thickness::new(9.0, 0.0, 9.0, 0.0))
             .content(
                 Grid::new()
                     .columns([GridLength::Star(fill_star), GridLength::Star(rest_star)])
                     .children((
                         Border::new()
-                            .height(4.0)
-                            .corner_radius(CornerRadius::uniform(2.0))
+                            .height(6.0)
+                            .corner_radius(CornerRadius::uniform(3.0))
                             .background(Brush::from(Color::rgb(0x00, 0x7A, 0xFF)))
                             .grid_column(0),
                         View::empty(),
                     )),
             );
+        let thumb_visual = Grid::new()
+            .columns([
+                GridLength::Star(fill_star),
+                GridLength::Auto,
+                GridLength::Star(rest_star),
+            ])
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                View::empty(),
+                Border::new()
+                    .width(18.0)
+                    .height(18.0)
+                    .corner_radius(CornerRadius::uniform(9.0))
+                    .background(Brush::from(Color::rgb(0xFF, 0xFF, 0xFF)))
+                    .border_thickness(Thickness::uniform(1.0))
+                    .border_brush(Brush::from(thumb_border))
+                    .grid_column(1),
+                View::empty(),
+            ));
+        let step_overrides = ResourceOverrides::new()
+            .set(
+                "ButtonPadding",
+                ResourceValue::Thickness(Thickness::uniform(0.0)),
+            )
+            .set("ButtonBackground", Color::argb(0x00, 0x00, 0x00, 0x00))
+            .set(
+                "ButtonBackgroundPointerOver",
+                Color::argb(0x0C, 0x00, 0x7A, 0xFF),
+            )
+            .set(
+                "ButtonBackgroundPressed",
+                Color::argb(0x18, 0x00, 0x7A, 0xFF),
+            )
+            .set("ButtonBorderBrush", Color::argb(0x00, 0x00, 0x00, 0x00));
+        let mut step_buttons: Vec<(Key, View)> = Vec::with_capacity(11);
+        for step in 0..=10u32 {
+            let val = (step * 10) as f64;
+            step_buttons.push((
+                Key::from(format!("glass-step-{step}")),
+                Button::new()
+                    .min_width(0.0)
+                    .min_height(0.0)
+                    .height(26.0)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .is_enabled(!cfg.reduce_transparency)
+                    .style(ButtonStyle::Subtle)
+                    .resource_overrides(step_overrides.clone())
+                    .grid_column(step as i32)
+                    .on_click(context.message(SettingsMessage::SetGlassTintSlider(val)))
+                    .content(View::empty()),
+            ));
+        }
+        let step_hit_grid = Grid::new()
+            .columns([
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+                GridLength::Star(1.0),
+            ])
+            .keyed_children(step_buttons);
+        let custom_apple_slider = Grid::new()
+            .height(26.0)
+            .children((track_visual, thumb_visual, step_hit_grid));
         let glass_slider_row: View = StackPanel::new()
             .spacing(4.0)
             .opacity(slider_opacity)
             .children((
-                Slider::new()
-                    .minimum(0.0)
-                    .maximum(100.0)
-                    .step_frequency(1.0)
-                    .value(if cfg.reduce_transparency {
-                        100.0
-                    } else {
-                        pct as f64
-                    })
-                    .is_enabled(!cfg.reduce_transparency)
-                    .horizontal_alignment(HorizontalAlignment::Stretch)
-                    .on_value_changed(context.callback(SettingsMessage::SetGlassTintSlider)),
-                apple_blue_bar,
+                custom_apple_slider,
                 Grid::new()
                     .columns([
                         GridLength::Star(1.0),
@@ -5420,7 +5514,7 @@ fn render_liquid_glass_preview_stage(
                         .grid_column(1)
                         .content(
                             TextBlock::new()
-                                .text("chronos://start  ·  Liquid Glass Live Preview")
+                                .text("Chronos Navi  ·  Liquid Glass Live Preview")
                                 .font_size(10.5)
                                 .foreground(Brush::from(text_col))
                                 .horizontal_alignment(HorizontalAlignment::Center)
@@ -5458,13 +5552,13 @@ fn render_liquid_glass_preview_stage(
         );
 
     let foreground_overlay = StackPanel::new()
-        .spacing(6.0)
-        .margin(Thickness::new(12.0, 10.0, 12.0, 10.0))
+        .spacing(4.0)
+        .margin(Thickness::new(12.0, 8.0, 12.0, 8.0))
         .vertical_alignment(VerticalAlignment::Center)
         .children((mini_toolbar, mini_card));
 
     Border::new()
-        .height(110.0)
+        .height(94.0)
         .corner_radius(CornerRadius::uniform(12.0))
         .background(Brush::from(stage_bg))
         .border_thickness(Thickness::uniform(1.0))
