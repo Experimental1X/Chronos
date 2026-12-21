@@ -17,11 +17,15 @@ pub const SPRING_SNAPPY_DURATION_MS: u64 = 180;
 pub const SPRING_FLUID_DURATION_MS: u64 = 230;
 pub const SPRING_FLUID_DURATION_SECS: f64 = 0.230;
 
-/// Popover open / close curve presets.
-pub const SPRING_POPOVER_OPEN_MS: u64 = 240;
-pub const SPRING_POPOVER_OPEN_SECS: f64 = 0.240;
+/// Popover open / close curve presets (Golden Gate 220ms open / 130ms close).
+pub const SPRING_POPOVER_OPEN_MS: u64 = 220;
+pub const SPRING_POPOVER_OPEN_SECS: f64 = 0.220;
 pub const SPRING_POPOVER_CLOSE_MS: u64 = 130;
 pub const SPRING_POPOVER_CLOSE_SECS: f64 = 0.130;
+
+/// Tab Overview hero zoom duration (240ms cubic-bezier(0.16, 1.0, 0.3, 1.0)).
+pub const TAB_OVERVIEW_HERO_MS: u64 = 240;
+pub const TAB_OVERVIEW_HERO_SECS: f64 = 0.240;
 
 /// Crossfade preset for chrome tints, wallpapers, pane swaps, and hover glows.
 pub const EASE_CROSSFADE_MS: u64 = 240;
@@ -107,6 +111,15 @@ pub fn spring_popover_open(elapsed_secs: f64, reduce_motion: bool) -> f64 {
         return (elapsed_secs / REDUCE_MOTION_SECS).clamp(0.0, 1.0);
     }
     let t = (elapsed_secs / SPRING_POPOVER_OPEN_SECS).clamp(0.0, 1.0);
+    cubic_bezier(0.16, 1.0, 0.30, 1.0, t)
+}
+
+/// Evaluates the Tab Overview Hero Zoom (`CubicBezier(0.16, 1.0, 0.3, 1.0)`, `240ms`).
+pub fn tab_overview_hero(elapsed_secs: f64, reduce_motion: bool) -> f64 {
+    if reduce_motion {
+        return (elapsed_secs / REDUCE_MOTION_SECS).clamp(0.0, 1.0);
+    }
+    let t = (elapsed_secs / TAB_OVERVIEW_HERO_SECS).clamp(0.0, 1.0);
     cubic_bezier(0.16, 1.0, 0.30, 1.0, t)
 }
 

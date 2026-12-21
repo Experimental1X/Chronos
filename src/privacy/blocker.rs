@@ -110,8 +110,24 @@ const EMBEDDED_RULES: &str = r#"
 ||play.google.com/log
 ||jnn-pa.googleapis.com^
 ||youtube.com/api/stats/
+||youtube.com/pagead/
 ||youtube.com/ptracking
 ||youtube.com/youtubei/v1/log_event
+||improving.duckduckgo.com^
+||duckduckgo.com/t/
+||googleads.g.doubleclick.net^
+||static.doubleclick.net^
+||stats.g.doubleclick.net^
+||securepubads.g.doubleclick.net^
+||imasdk.googleapis.com^
+||s0.2mdn.net^
+||t.co/i/adsct
+||syndication.twitter.com^
+||collector.github.com^
+||rum.browser-intake-datadoghq.com^
+||cdn.cookielaw.org^
+||geolocation.onetrust.com^
+||metrika.yandex.ru^
 "#;
 
 /// Tracker category shown in the Privacy Report popover.

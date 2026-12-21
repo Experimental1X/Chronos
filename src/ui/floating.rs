@@ -140,6 +140,7 @@ pub struct FloatingDownloadsWindow {
     popup_hwnd: Option<NativeWindow>,
     popup_shown: bool,
     paint_wait_ticks: u8,
+    pending_content_swap: bool,
     enter_anim: f64,
     opacity_anim: f64,
     anim_started: bool,
@@ -165,6 +166,7 @@ impl Component for FloatingDownloadsWindow {
             popup_hwnd: None,
             popup_shown: false,
             paint_wait_ticks: 0,
+            pending_content_swap: false,
             enter_anim: 0.0,
             opacity_anim: 0.0,
             anim_started: false,
@@ -1999,9 +2001,9 @@ impl Component for FloatingToolbarPopoverWindow {
                 let slide_offset_px = if self.snapshot.reduce_motion {
                     0
                 } else if is_bottom_caret {
-                    16
+                    10
                 } else {
-                    -16
+                    -10
                 };
                 let hello_busy = matches!(
                     self.snapshot.content,
@@ -2106,8 +2108,9 @@ impl Component for FloatingToolbarPopoverWindow {
                         ));
                         self.popup_shown = false;
                         self.paint_wait_ticks = 0;
+                        self.pending_content_swap = content_changed;
                         self.enter_anim = 0.0;
-                        self.opacity_anim = 0.0;
+                        self.opacity_anim = 0.45;
                         self.anim_started = false;
                     } else if anchor_changed && self.popup_shown {
                         // Reposition in-place without hiding/re-animating (prevents
@@ -2123,9 +2126,9 @@ impl Component for FloatingToolbarPopoverWindow {
                         );
                     } else if !self.popup_shown {
                         self.paint_wait_ticks = self.paint_wait_ticks.saturating_add(1);
-                        // Wait 2 layout ticks so WinUI finishes UpdateLayout() with populated
-                        // children before revealing the HWND (prevents blank grey slabs).
-                        let required_ticks = 2;
+                        // Wait 4 layout ticks on menu swaps (e.g. Privacy Report -> Passwords)
+                        // so WinUI commits the new XAML tree to DirectComposition before reveal.
+                        let required_ticks = if self.pending_content_swap { 4 } else { 2 };
                         if self.paint_wait_ticks >= required_ticks {
                             if self.popover_seq.load(Ordering::SeqCst) != self.seq
                                 || !self.snapshot.visible
@@ -2135,13 +2138,14 @@ impl Component for FloatingToolbarPopoverWindow {
                                 return;
                             }
                             let a = self.snapshot.anchor;
+                            self.pending_content_swap = false;
                             if self.snapshot.reduce_motion {
                                 self.enter_anim = 1.0;
                                 self.opacity_anim = 1.0;
                                 self.anim_started = true;
                             } else {
                                 self.enter_anim = 0.0;
-                                self.opacity_anim = 0.0;
+                                self.opacity_anim = 0.45;
                                 self.anim_started = false;
                             }
                             host::apply_live_acrylic_backdrop(
@@ -2214,8 +2218,8 @@ impl Component for FloatingToolbarPopoverWindow {
                     if !self.anim_started {
                         self.anim_started = true;
                         self.anim_start_instant = Instant::now();
-                        self.enter_anim = 0.02;
-                        self.opacity_anim = 0.06;
+                        self.enter_anim = 0.05;
+                        self.opacity_anim = 0.50;
                         host::log_perf_event(&format!("t_anim_started seq={}", self.seq));
                     } else {
                         let elapsed = self.anim_start_instant.elapsed().as_secs_f64();
@@ -2230,7 +2234,7 @@ impl Component for FloatingToolbarPopoverWindow {
                                 + ((-slide_offset_px) as f64 * p).round() as i32;
                             host::move_floating_popup_pos(win, a.x, cur_y);
                         }
-                        self.opacity_anim = p;
+                        self.opacity_anim = (0.45 + 0.55 * p).clamp(0.0, 1.0);
                         self.enter_anim = p;
                         let target_secs = if self.snapshot.reduce_motion {
                             crate::ui::motion::REDUCE_MOTION_SECS
@@ -2249,7 +2253,7 @@ impl Component for FloatingToolbarPopoverWindow {
                     || self.opacity_anim < 1.0
                     || self.opened_at.elapsed() < Duration::from_millis(240)
                 {
-                    16
+                    8
                 } else {
                     28
                 };

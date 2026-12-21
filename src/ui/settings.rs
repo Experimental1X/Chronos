@@ -250,6 +250,7 @@ pub struct SettingsWindow {
     contact_phone_draft: String,
     other_form_key_draft: String,
     other_form_val_draft: String,
+    show_help_overlay: bool,
 }
 
 impl Component for SettingsWindow {
@@ -329,6 +330,7 @@ impl Component for SettingsWindow {
             contact_phone_draft: String::new(),
             other_form_key_draft: String::new(),
             other_form_val_draft: String::new(),
+            show_help_overlay: false,
         }
     }
 
@@ -558,10 +560,15 @@ impl Component for SettingsWindow {
         } else {
             Color::argb(0x2E, 0xFF, 0xFF, 0xFF)
         };
+        let help_fg = if is_light {
+            Color::rgb(0x1D, 0x1D, 0x1F)
+        } else {
+            Color::rgb(0xF5, 0xF5, 0xF7)
+        };
         let help_btn = Border::new()
-            .width(24.0)
-            .height(24.0)
-            .corner_radius(CornerRadius::uniform(12.0))
+            .width(28.0)
+            .height(28.0)
+            .corner_radius(CornerRadius::uniform(14.0))
             .background(Brush::from(help_bg))
             .border_thickness(Thickness::uniform(1.0))
             .border_brush(Brush::from(help_border))
@@ -571,8 +578,8 @@ impl Component for SettingsWindow {
                 Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(22.0)
-                    .height(22.0)
+                    .width(28.0)
+                    .height(28.0)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(zero_padding_overrides())
                     .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -581,11 +588,11 @@ impl Component for SettingsWindow {
                     .content(
                         TextBlock::new()
                             .text("?")
-                            .font_size(12.0)
+                            .font_size(13.0)
                             .font_weight(FontWeight::SEMI_BOLD)
                             .horizontal_alignment(HorizontalAlignment::Center)
                             .vertical_alignment(VerticalAlignment::Center)
-                            .foreground(Brush::from(primary_text_color())),
+                            .foreground(Brush::from(help_fg)),
                     ),
             );
 
@@ -630,6 +637,101 @@ impl Component for SettingsWindow {
         } else {
             (1.0 - self.open_anim.clamp(0.0, 1.0)) * 8.0
         };
+        let help_overlay: View = if self.show_help_overlay {
+            let scrim = if is_light {
+                Color::argb(0x66, 0x1D, 0x1D, 0x1F)
+            } else {
+                Color::argb(0x99, 0x00, 0x00, 0x00)
+            };
+            let card_bg = if is_light {
+                Color::rgb(0xFF, 0xFF, 0xFF)
+            } else {
+                Color::rgb(0x22, 0x24, 0x2C)
+            };
+            let card_border = if is_light {
+                Color::rgb(0xD2, 0xD2, 0xD7)
+            } else {
+                Color::argb(0x36, 0xFF, 0xFF, 0xFF)
+            };
+            let shortcut_rows = [
+                ("Ctrl + T / Ctrl + W", "Open a new tab or close the active tab"),
+                ("Ctrl + L", "Focus the Smart Search & URL bar"),
+                ("Ctrl + Shift + L", "Toggle the Golden Gate Sidebar"),
+                ("Ctrl + Shift + O", "Open Tab Overview hero grid"),
+                ("Ctrl + Shift + N", "Open an isolated Private Browsing window"),
+                ("Ctrl + ,", "Open or focus Navi Settings"),
+            ];
+            let mut items: Vec<View> = vec![
+                Grid::new()
+                    .columns([GridLength::Star(1.0), GridLength::Auto])
+                    .children((
+                        TextBlock::new()
+                            .text("Chronos Navi Help & Keyboard Shortcuts")
+                            .font_size(15.0)
+                            .font_weight(FontWeight::SEMI_BOLD)
+                            .foreground(Brush::from(primary_text_color()))
+                            .vertical_alignment(VerticalAlignment::Center)
+                            .grid_column(0),
+                        Button::new()
+                            .width(68.0)
+                            .height(26.0)
+                            .style(ButtonStyle::Accent)
+                            .resource_overrides(safari_blue_accent_overrides())
+                            .on_click(context.message(SettingsMessage::ShowHelp))
+                            .content(TextBlock::new().text("Close").font_size(11.0))
+                            .grid_column(1),
+                    ))
+                    .into(),
+                TextBlock::new()
+                    .text("All changes in Navi Settings apply live across windows. Tracker blocking, Passwords Vault, and Liquid Glass work 100% locally with zero cloud telemetry.")
+                    .font_size(11.5)
+                    .text_wrapping(TextWrapping::Wrap)
+                    .foreground(Brush::from(secondary_text_color()))
+                    .into(),
+            ];
+            for (keys, desc) in shortcut_rows {
+                items.push(
+                    Grid::new()
+                        .columns([GridLength::Pixels(156.0), GridLength::Star(1.0)])
+                        .column_spacing(10.0)
+                        .children((
+                            TextBlock::new()
+                                .text(keys)
+                                .font_size(11.5)
+                                .font_weight(FontWeight::SEMI_BOLD)
+                                .foreground(Brush::from(Color::rgb(0x00, 0x7A, 0xFF)))
+                                .grid_column(0),
+                            TextBlock::new()
+                                .text(desc)
+                                .font_size(11.5)
+                                .foreground(Brush::from(primary_text_color()))
+                                .grid_column(1),
+                        ))
+                        .into(),
+                );
+            }
+            Border::new()
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .vertical_alignment(VerticalAlignment::Stretch)
+                .background(Brush::from(scrim))
+                .grid_row(0)
+                .grid_row_span(3)
+                .content(
+                    Border::new()
+                        .width(480.0)
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .corner_radius(CornerRadius::uniform(14.0))
+                        .background(Brush::from(card_bg))
+                        .border_thickness(Thickness::uniform(1.0))
+                        .border_brush(Brush::from(card_border))
+                        .padding(Thickness::uniform(18.0))
+                        .content(StackPanel::new().spacing(10.0).children(items)),
+                )
+                .into()
+        } else {
+            View::empty()
+        };
         Border::new()
             .background(Brush::from(root_bg))
             .opacity(self.open_anim.clamp(0.0, 1.0))
@@ -637,7 +739,7 @@ impl Component for SettingsWindow {
             .content(
                 Grid::new()
                     .rows([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
-                    .children((top_nav, body_scroll, footer)),
+                    .children((top_nav, body_scroll, footer, help_overlay)),
             )
             .into()
     }
@@ -1771,6 +1873,7 @@ impl Component for SettingsWindow {
                     .spawn();
             }
             SettingsMessage::ShowHelp => {
+                self.show_help_overlay = !self.show_help_overlay;
                 let tip = match self.active_pane {
                     SettingsPane::General => {
                         "General: configure startup pages, downloads, theme, and Liquid Glass."
@@ -2030,6 +2133,34 @@ impl SettingsWindow {
             format!("{pct}% Tinted")
         };
         let slider_opacity = if cfg.reduce_transparency { 0.45 } else { 1.0 };
+        let fill_star = if cfg.reduce_transparency {
+            100.0
+        } else {
+            (pct as f64).clamp(2.0, 100.0)
+        };
+        let rest_star = (100.0 - fill_star).max(0.001);
+        let track_bg = if cfg.theme.is_light() {
+            Color::argb(0x24, 0x1D, 0x1D, 0x1F)
+        } else {
+            Color::argb(0x30, 0xFF, 0xFF, 0xFF)
+        };
+        let apple_blue_bar = Border::new()
+            .height(4.0)
+            .corner_radius(CornerRadius::uniform(2.0))
+            .background(Brush::from(track_bg))
+            .margin(Thickness::new(2.0, 0.0, 2.0, 2.0))
+            .content(
+                Grid::new()
+                    .columns([GridLength::Star(fill_star), GridLength::Star(rest_star)])
+                    .children((
+                        Border::new()
+                            .height(4.0)
+                            .corner_radius(CornerRadius::uniform(2.0))
+                            .background(Brush::from(Color::rgb(0x00, 0x7A, 0xFF)))
+                            .grid_column(0),
+                        View::empty(),
+                    )),
+            );
         let glass_slider_row: View = StackPanel::new()
             .spacing(4.0)
             .opacity(slider_opacity)
@@ -2046,6 +2177,7 @@ impl SettingsWindow {
                     .is_enabled(!cfg.reduce_transparency)
                     .horizontal_alignment(HorizontalAlignment::Stretch)
                     .on_value_changed(context.callback(SettingsMessage::SetGlassTintSlider)),
+                apple_blue_bar,
                 Grid::new()
                     .columns([
                         GridLength::Star(1.0),

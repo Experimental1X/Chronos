@@ -917,10 +917,9 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
                 .children((search_pill, scroll)),
         );
 
-    let _ = (&model.hero, tab_card_count, total_cards);
-    // Keep overview backdrop opaque while animating so fading out never reveals a grey void
-    // before the target tab's CEF HWND is shown.
-    let surface_opacity = if anim > 0.005 { 1.0 } else { 0.0 };
+    let _ = tab_card_count;
+    let hero_active = model.hero.is_some();
+    let surface_opacity = if anim > 0.005 || hero_active { 1.0 } else { 0.0 };
     let overview_surface = Border::new()
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .vertical_alignment(VerticalAlignment::Stretch)
@@ -929,7 +928,61 @@ pub fn build_tab_overview(model: TabOverviewPopoverModel) -> View {
         .padding(Thickness::new(28.0, 14.0, 28.0, 20.0))
         .content(layout);
 
-    overview_surface.into()
+    let hero_view: View = if let Some(hero) = model.hero
+        && let Some(path) = hero.snapshot_path.as_ref()
+        && let Ok(img) = Image::new().source_file(path)
+    {
+        let vw = model.viewport_width_dips.max(320.0);
+        let vh = model.viewport_height_dips.max(240.0);
+        let (cx, cy, cw, ch) = tab_overview_card_rect(vw, total_cards, hero.card_index);
+        let t = hero.progress.clamp(0.0, 1.0);
+        let (x, y, w, h, radius, hero_opacity) = if hero.entering {
+            let fade = if t > 0.82 {
+                (1.0 - (t - 0.82) / 0.18).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            (
+                cx * t,
+                cy * t,
+                vw + (cw - vw) * t,
+                vh + (ch - vh) * t,
+                12.0 * t,
+                fade,
+            )
+        } else {
+            (
+                cx * (1.0 - t),
+                cy * (1.0 - t),
+                cw + (vw - cw) * t,
+                ch + (vh - ch) * t,
+                12.0 * (1.0 - t),
+                1.0,
+            )
+        };
+        Border::new()
+            .horizontal_alignment(HorizontalAlignment::Left)
+            .vertical_alignment(VerticalAlignment::Top)
+            .margin(Thickness::new(x.max(0.0), y.max(0.0), 0.0, 0.0))
+            .width(w.max(48.0))
+            .height(h.max(48.0))
+            .corner_radius(CornerRadius::uniform(radius.clamp(0.0, 12.0)))
+            .opacity(hero_opacity)
+            .background(Brush::from(pal.overview_bg))
+            .content(
+                img.horizontal_alignment(HorizontalAlignment::Stretch)
+                    .vertical_alignment(VerticalAlignment::Stretch),
+            )
+            .into()
+    } else {
+        View::empty()
+    };
+
+    Grid::new()
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .vertical_alignment(VerticalAlignment::Stretch)
+        .children((overview_surface, hero_view))
+        .into()
 }
 
 fn tab_overview_card_rect(

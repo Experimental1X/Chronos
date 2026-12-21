@@ -681,7 +681,7 @@ impl ChronosNaviApp {
     }
 
     fn set_sidebar_visible(&mut self, visible: bool, context: &ComponentContext<Self>) {
-        if self.sidebar_visible == visible {
+        if self.sidebar_visible == visible && self.pending_sidebar_visible.is_none() {
             return;
         }
         let reduce_motion = self.services.snapshot_config().reduce_motion;
@@ -691,28 +691,39 @@ impl ChronosNaviApp {
         } else {
             self.capture_transition_snapshot(active_id)
         };
-        self.pending_sidebar_visible = None;
-        self.sidebar_visible = visible;
-        self.sidebar_anim_start_visible = visible;
-        self.sidebar_transition_phase = None;
         if reduce_motion {
+            self.pending_sidebar_visible = None;
+            self.sidebar_visible = visible;
+            self.sidebar_anim_start_visible = visible;
+            self.sidebar_transition_phase = None;
             self.sidebar_anim = if visible { 1.0 } else { 0.0 };
             self.sidebar_anim_from = self.sidebar_anim;
             self.sidebar_anim_started = None;
             self.sync_viewports(context);
-        } else {
-            // Snapshot Transition Bridge: keep CEF hidden for 230ms while resizing it
-            // immediately to its final bounds in the background (zero opposite-side black bands).
-            self.sidebar_anim_from = if visible { 0.12 } else { 1.0 };
-            self.sidebar_anim = self.sidebar_anim_from;
-            self.sidebar_anim_started = Some(Instant::now());
+        } else if let Some(path) = snap {
+            // Wait 1 painted frame (PendingPaint) with CEF still visible so WinUI decodes
+            // the BMP snapshot before hiding CEF and gliding the fixed-width 240px sidebar.
+            self.pending_sidebar_visible = Some(visible);
+            self.sidebar_anim_start_visible = visible;
+            self.sidebar_transition_phase =
+                Some(SidebarTransitionPhase::PendingPaint(Instant::now()));
             self.start_viewport_transition(
                 ui::popovers::ViewportTransitionKind::SidebarSlide,
-                ui::motion::SPRING_FLUID_DURATION_MS,
-                snap,
+                ui::motion::SPRING_FLUID_DURATION_MS + 96,
+                Some(path),
                 true,
                 context,
             );
+        } else {
+            // Snapshot capture failed or was blank: NEVER hide CEF behind a grey void —
+            // resize CEF cleanly in place while the fixed-width sidebar slides smoothly.
+            self.pending_sidebar_visible = None;
+            self.sidebar_visible = visible;
+            self.sidebar_anim_start_visible = visible;
+            self.sidebar_transition_phase = None;
+            self.sidebar_anim_from = self.sidebar_anim;
+            self.sidebar_anim_started = Some(Instant::now());
+            self.sync_viewports(context);
         }
         self.ensure_animation_loop(context);
     }
@@ -788,18 +799,24 @@ impl ChronosNaviApp {
         }
         let target_id = select_tab.unwrap_or_else(|| self.tabs.active_tab_id());
         let card_index = self.overview_card_index_for(target_id);
+        let hero_snap = self
+            .tabs
+            .tab_by_id(target_id)
+            .and_then(|t| t.thumbnail_path.clone())
+            .filter(|p| validate_bmp_snapshot(p));
         self.clear_overview_phase();
         self.popover_anim_started = None;
         self.popover_anim = 1.0;
         self.overview_phase = Some(OverviewTransitionPhase::Exiting {
             started: Instant::now(),
             target_tab: None,
-            snapshot_path: None,
+            snapshot_path: hero_snap,
             cleanup_snapshot: false,
             card_index,
         });
         self.snap_chrome_tint();
-        // Immediately show & resize target tab CEF HWND before dismissing Tab Overview.
+        // Keep ALL CEF HWNDs hidden during the 240ms Hero zoom-in so non-selected tabs
+        // never flash behind the zooming card; reveal target CEF only on completion.
         self.sync_viewports(context);
         self.ensure_animation_loop(context);
     }
@@ -864,15 +881,27 @@ impl ChronosNaviApp {
             self.popover_opened_at = Instant::now();
         }
         if changed && next == PopoverKind::TabOverview {
+            let active_id = self.tabs.active_tab_id();
+            let (hero_snap, cleanup_snap) =
+                if let Some(fresh) = self.capture_transition_snapshot(active_id) {
+                (Some(fresh), true)
+            } else {
+                let cached = self
+                    .tabs
+                    .tab_by_id(active_id)
+                    .and_then(|t| t.thumbnail_path.clone())
+                    .filter(|p| validate_bmp_snapshot(p));
+                (cached, false)
+            };
             self.snap_chrome_tint();
             self.popover_anim = 0.0;
             self.popover_anim_started = None;
-            // Render the persistent Tab Overview grid for 1 frame before hiding CEF
+            // Render the persistent Tab Overview grid + Hero for 1 frame before hiding CEF
             // so opening Tab Overview never flashes a 1-frame dark void.
             self.overview_phase = Some(OverviewTransitionPhase::EnteringPendingPaint {
                 started: Instant::now(),
-                snapshot_path: None,
-                cleanup_snapshot: false,
+                snapshot_path: hero_snap,
+                cleanup_snapshot: cleanup_snap,
                 card_index: overview_enter_idx,
             });
             self.ensure_animation_loop(context);
@@ -3227,7 +3256,9 @@ impl Component for ChronosNaviApp {
             View::empty()
         };
 
-        let sidebar_offset = if self.sidebar_visible {
+        let sidebar_offset = if self.sidebar_transition_phase.is_some() {
+            ui::sidebar::SIDEBAR_WIDTH_DIPS * self.sidebar_anim.clamp(0.0, 1.0)
+        } else if self.sidebar_visible {
             ui::sidebar::SIDEBAR_WIDTH_DIPS
         } else {
             0.0
@@ -4023,10 +4054,10 @@ impl Component for ChronosNaviApp {
                     }) => {
                         let reduce_motion = self.services.snapshot_config().reduce_motion;
                         let elapsed = started.elapsed();
-                        self.popover_anim =
-                            ui::motion::spring_fluid(elapsed.as_secs_f64(), reduce_motion);
+                        let grid_dur = if reduce_motion { 0.10 } else { 0.20 };
+                        self.popover_anim = (elapsed.as_secs_f64() / grid_dur).clamp(0.0, 1.0);
                         let dur = ui::motion::effective_duration(
-                            ui::motion::SPRING_FLUID_DURATION_MS,
+                            ui::motion::TAB_OVERVIEW_HERO_MS,
                             reduce_motion,
                         );
                         if elapsed >= dur {
@@ -4046,10 +4077,11 @@ impl Component for ChronosNaviApp {
                     }) => {
                         let reduce_motion = self.services.snapshot_config().reduce_motion;
                         let elapsed = started.elapsed();
-                        let prog = ui::motion::spring_fluid(elapsed.as_secs_f64(), reduce_motion);
-                        self.popover_anim = (1.0 - prog).clamp(0.0, 1.0);
+                        let fade_dur = if reduce_motion { 0.08 } else { 0.14 };
+                        self.popover_anim =
+                            (1.0 - (elapsed.as_secs_f64() / fade_dur)).clamp(0.0, 1.0);
                         let dur = ui::motion::effective_duration(
-                            ui::motion::SPRING_FLUID_DURATION_MS,
+                            ui::motion::TAB_OVERVIEW_HERO_MS,
                             reduce_motion,
                         );
                         if elapsed >= dur {
@@ -4059,7 +4091,7 @@ impl Component for ChronosNaviApp {
                                 self.sync_address_from_active();
                             }
                             self.popover_anim = 0.0;
-                            // Show & resize target CEF HWND first, then collapse overview after paint.
+                            // Reveal ONLY the selected tab's CEF HWND now that Hero zoom-in finished.
                             self.overview_phase =
                                 Some(OverviewTransitionPhase::ExitingPendingCleanup {
                                     started: Instant::now(),
@@ -4850,6 +4882,59 @@ impl ChronosNaviApp {
             self.window_size.width,
             (self.window_size.height - cfg.tab_bar_mode.top_chrome_height()).max(240.0),
         ));
+        let hero = if overview_active {
+            match &self.overview_phase {
+                Some(OverviewTransitionPhase::EnteringPendingPaint {
+                    snapshot_path,
+                    card_index,
+                    ..
+                }) => Some(ui::popovers::TabOverviewHeroModel {
+                    snapshot_path: snapshot_path.clone(),
+                    card_index: *card_index,
+                    progress: 0.0,
+                    entering: true,
+                }),
+                Some(OverviewTransitionPhase::Entering {
+                    started,
+                    snapshot_path,
+                    card_index,
+                    ..
+                }) => Some(ui::popovers::TabOverviewHeroModel {
+                    snapshot_path: snapshot_path.clone(),
+                    card_index: *card_index,
+                    progress: ui::motion::tab_overview_hero(
+                        started.elapsed().as_secs_f64(),
+                        cfg.reduce_motion,
+                    ),
+                    entering: true,
+                }),
+                Some(OverviewTransitionPhase::Exiting {
+                    started,
+                    snapshot_path,
+                    card_index,
+                    ..
+                }) => Some(ui::popovers::TabOverviewHeroModel {
+                    snapshot_path: snapshot_path.clone(),
+                    card_index: *card_index,
+                    progress: ui::motion::tab_overview_hero(
+                        started.elapsed().as_secs_f64(),
+                        cfg.reduce_motion,
+                    ),
+                    entering: false,
+                }),
+                Some(OverviewTransitionPhase::ExitingPendingCleanup { snapshot_path, .. }) => {
+                    Some(ui::popovers::TabOverviewHeroModel {
+                        snapshot_path: snapshot_path.clone(),
+                        card_index: 0,
+                        progress: 1.0,
+                        entering: false,
+                    })
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
         ui::popovers::build_tab_overview(ui::popovers::TabOverviewPopoverModel {
             anim_progress: if overview_active {
                 self.popover_anim
@@ -4862,7 +4947,7 @@ impl ChronosNaviApp {
             search_query: self.tab_overview_search.clone(),
             viewport_width_dips,
             viewport_height_dips,
-            hero: None,
+            hero,
             split_active: self.tabs.split_view().is_some(),
             on_search_changed: context.callback(Message::TabOverviewSearchChanged),
             on_new_tab: context.message(Message::NewTab(None)),

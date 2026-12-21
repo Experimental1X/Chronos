@@ -374,7 +374,7 @@ pub fn build(model: SidebarModel) -> View {
         -SIDEBAR_WIDTH_DIPS * (1.0 - anim)
     };
     let surface_opacity = if model.visible || anim > 0.005 {
-        anim.clamp(0.0, 1.0)
+        (0.75 + 0.25 * anim.clamp(0.0, 1.0)).clamp(0.0, 1.0)
     } else {
         0.0
     };

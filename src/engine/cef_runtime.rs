@@ -1513,13 +1513,15 @@ mod imp {
                 _request: Option<&mut Request>,
                 _is_navigation: ::std::os::raw::c_int,
                 _is_download: ::std::os::raw::c_int,
-                _request_initiator: Option<&CefString>,
+                request_initiator: Option<&CefString>,
                 _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
             ) -> Option<ResourceRequestHandler> {
+                let initiator = request_initiator.map(|s| s.to_string()).unwrap_or_default();
                 Some(ChronosResourceRequestHandler::new(
                     Arc::clone(&self.shared),
                     self.window_id,
                     self.tab_id,
+                    initiator,
                 ))
             }
         }
@@ -1530,13 +1532,14 @@ mod imp {
             shared: Arc<CefShared>,
             window_id: WindowId,
             tab_id: TabId,
+            initiator: String,
         }
 
         impl ResourceRequestHandler {
             fn on_before_resource_load(
                 &self,
                 _browser: Option<&mut Browser>,
-                _frame: Option<&mut Frame>,
+                frame: Option<&mut Frame>,
                 request: Option<&mut Request>,
                 _callback: Option<&mut Callback>,
             ) -> ReturnValue {
@@ -1607,8 +1610,21 @@ mod imp {
                         if tab_u.starts_with("http://") || tab_u.starts_with("https://") {
                             tab_u
                         } else {
-                            let fp = CefString::from(&req.first_party_for_cookies()).to_string();
-                            if fp.is_empty() { tab_u } else { fp }
+                            let frame_u = frame
+                                .as_ref()
+                                .map(|f| CefString::from(&f.url()).to_string())
+                                .unwrap_or_default();
+                            if frame_u.starts_with("http://") || frame_u.starts_with("https://") {
+                                frame_u
+                            } else if self.initiator.starts_with("http://")
+                                || self.initiator.starts_with("https://")
+                            {
+                                self.initiator.clone()
+                            } else {
+                                let fp =
+                                    CefString::from(&req.first_party_for_cookies()).to_string();
+                                if fp.is_empty() { tab_u } else { fp }
+                            }
                         }
                     };
                     if let BlockDecision::Block {
