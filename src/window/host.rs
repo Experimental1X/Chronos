@@ -4108,7 +4108,8 @@ pub fn animate_window_slide(
         }
         let raw_hwnd = window.as_isize();
         std::thread::spawn(move || {
-            let win = NativeWindow::from_raw(raw_hwnd as *mut core::ffi::c_void);
+            // SAFETY: `raw_hwnd` came from a validated top-level `NativeWindow`.
+            let win = unsafe { NativeWindow::from_raw(raw_hwnd as *mut core::ffi::c_void) };
             let start = Instant::now();
             let dur_secs = (duration_ms.max(16) as f64) / 1000.0;
             loop {
