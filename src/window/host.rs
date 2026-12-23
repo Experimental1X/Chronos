@@ -2302,7 +2302,7 @@ pub fn configure_floating_popup_window(
             {
                 let _ = overlapped.SetBorderAndTitleBar(false, false);
                 let _ = overlapped.SetIsResizable(false);
-                let _ = overlapped.SetIsAlwaysOnTop(true);
+                let _ = overlapped.SetIsAlwaysOnTop(false);
                 let _ = overlapped.SetIsMinimizable(false);
                 let _ = overlapped.SetIsMaximizable(false);
             }
@@ -2361,31 +2361,18 @@ pub fn configure_floating_popup_window(
                 (&border_none as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
-            const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-            const DWMSBT_TRANSIENTWINDOW: u32 = 3;
-            let transient_backdrop = DWMSBT_TRANSIENTWINDOW;
-            let _ = DwmSetWindowAttribute(
+            // Ensure HWND_NOTOPMOST so strict Win32 ownership (GWLP_HWNDPARENT)
+            // locks Z-order directly above main_hwnd and NEVER above other apps.
+            let hwnd_notopmost = (-2isize) as *mut core::ffi::c_void;
+            SetWindowPos(
                 hwnd,
-                DWMWA_SYSTEMBACKDROP_TYPE,
-                (&transient_backdrop as *const u32).cast(),
-                std::mem::size_of::<u32>() as u32,
+                hwnd_notopmost,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
-            let hr_corner = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_WINDOW_CORNER_PREFERENCE,
-                (&corner as *const u32).cast(),
-                std::mem::size_of::<u32>() as u32,
-            );
-            if hr_corner != 0 {
-                log_host_anim_debug(&format!(
-                    "configure_floating_popup_window DWMWA_WINDOW_CORNER_PREFERENCE hr=0x{hr_corner:08x}"
-                ));
-            }
-            if !apply_liquid_glass_frame(popup, BackdropKind::Acrylic) {
-                log_host_anim_debug(
-                    "configure_floating_popup_window apply_liquid_glass_frame(Acrylic) failed",
-                );
-            }
             set_window_dark_titlebar(popup, dark);
             if no_activate {
                 install_noactivate_subclass(hwnd);
@@ -2417,16 +2404,23 @@ pub fn show_floating_popup_window(popup: NativeWindow, no_activate: bool) {
         }
         #[link(name = "user32")]
         unsafe extern "system" {
+            fn SendMessageW(
+                hwnd: *mut core::ffi::c_void,
+                msg: u32,
+                wparam: usize,
+                lparam: isize,
+            ) -> isize;
             fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
         }
         let hwnd = popup.as_raw();
         // SAFETY: valid top-level WinUI 3 HWND owned by this process.
-        // Use Win32 ShowWindow directly (not AppWindow::Show) so WS_EX_LAYERED +
-        // LWA_ALPHA = 0 remains intact until the post-ShowWindow fade/slide begins.
         unsafe {
             if no_activate {
                 ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
+                // Notify WinUI's DesktopAcrylicBackdrop that the surface is active
+                // (WM_ACTIVATE = WA_ACTIVE) without stealing OS foreground focus.
+                let _ = SendMessageW(hwnd, 0x0006, 1, 0);
             } else {
                 ShowWindow(hwnd, 5); // SW_SHOW
                 let _ = SetForegroundWindow(hwnd);
@@ -3235,11 +3229,18 @@ unsafe extern "system" fn noactivate_popup_wndproc(
         return 0;
     };
 
+    const WM_ACTIVATE: u32 = 0x0006;
     if msg == WM_MOUSEACTIVATE {
         return MA_NOACTIVATE;
     }
-    if msg == WM_NCACTIVATE && w_param != 0 {
-        return 0;
+    if msg == WM_ACTIVATE && (w_param & 0xFFFF) == 0 {
+        let active_wparam = (w_param & !0xFFFF) | 1;
+        // SAFETY: forwarding WA_ACTIVE keeps DesktopAcrylicBackdrop live while inactive.
+        return unsafe { CallWindowProcW(prev_proc, hwnd, msg, active_wparam, l_param) };
+    }
+    if msg == WM_NCACTIVATE {
+        // SAFETY: keep non-client active state so WinUI Acrylic never falls back to solid.
+        return unsafe { CallWindowProcW(prev_proc, hwnd, msg, 1, l_param) };
     }
     if msg == WM_NCDESTROY {
         NOACTIVATE_SUBCLASSES.with(|cell| {
@@ -3472,11 +3473,50 @@ pub fn apply_live_acrylic_backdrop(
     is_light: bool,
     reduce_transparency: bool,
 ) {
+    apply_live_acrylic_backdrop_scaled(window, tint, is_light, reduce_transparency, 1.0);
+}
+
+/// Applies live DWM Acrylic blur behind `window` (working even when inactive /
+/// `WS_EX_NOACTIVATE`) with unmistakable translucency across `0%` (`0.04`),
+/// `50%` (`0.45`), and `100%` (`0.88`), scaled by `opacity_scale` (`0.0..=1.0`)
+/// so open/close springs smoothly fade the frosted glass surface itself.
+pub fn apply_live_acrylic_backdrop_scaled(
+    window: NativeWindow,
+    tint: f64,
+    is_light: bool,
+    reduce_transparency: bool,
+    opacity_scale: f64,
+) {
     #[cfg(target_os = "windows")]
     {
         if !window.is_valid() {
             return;
         }
+        #[repr(C)]
+        struct DwmMargins {
+            cx_left_width: i32,
+            cx_right_width: i32,
+            cy_top_height: i32,
+            cy_bottom_height: i32,
+        }
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmExtendFrameIntoClientArea(
+                hwnd: *mut core::ffi::c_void,
+                p_mar_inset: *const DwmMargins,
+            ) -> i32;
+        }
+        let margins = DwmMargins {
+            cx_left_width: -1,
+            cx_right_width: -1,
+            cy_top_height: -1,
+            cy_bottom_height: -1,
+        };
+        // SAFETY: valid top-level HWND owned by this process.
+        unsafe {
+            let _ = DwmExtendFrameIntoClientArea(window.as_raw(), &margins);
+        }
+
         #[repr(C)]
         struct AccentPolicy {
             accent_state: u32,
@@ -3495,16 +3535,17 @@ pub fn apply_live_acrylic_backdrop(
         const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
 
         let t = tint.clamp(0.0, 1.0);
-        // 0% Clear -> 0.08, 50% Medium -> 0.34, 100% Tinted -> 0.72 so live CEF
-        // webpages and Start Page wallpapers softly refract through Liquid Glass.
-        let alpha_f = if reduce_transparency {
+        let scale = opacity_scale.clamp(0.0, 1.0);
+        // 0% Clear -> 0.04, 50% Medium -> 0.45, 100% Tinted -> 0.88.
+        let base_alpha = if reduce_transparency {
             1.0
         } else if t <= 0.5 {
-            0.08 + (t / 0.5) * 0.26
+            0.04 + (t / 0.5) * 0.41
         } else {
-            0.34 + ((t - 0.5) / 0.5) * 0.38
+            0.45 + ((t - 0.5) / 0.5) * 0.43
         };
-        let alpha = (alpha_f.clamp(0.08, 1.0) * 255.0).round() as u32;
+        let alpha_f = (base_alpha * scale).clamp(0.0, 1.0);
+        let alpha = (alpha_f * 255.0).round() as u32;
         let (r, g, b): (u32, u32, u32) = if is_light {
             (0xFF, 0xFF, 0xFF)
         } else {
@@ -3513,7 +3554,7 @@ pub fn apply_live_acrylic_backdrop(
         // ABGR layout expected by AccentPolicy.gradient_color.
         let abgr = (alpha << 24) | (b << 16) | (g << 8) | r;
         let mut policy = AccentPolicy {
-            accent_state: if reduce_transparency {
+            accent_state: if reduce_transparency || scale <= 0.03 {
                 ACCENT_DISABLED
             } else {
                 ACCENT_ENABLE_ACRYLICBLURBEHIND
@@ -3934,4 +3975,185 @@ pub fn destroy_all_secondary_windows() {
             }
         }
     }
+}
+
+/// Installs a one-shot thread-local Win32 `WH_CBT` hook before `App::run_component`
+/// so the very first WinUI 3 top-level window is cloaked (`DWMWA_CLOAK = 1`) inside
+/// `CreateWindowExW` before DWM can composite an unstyled grey skeleton or white titlebar.
+pub fn install_startup_cloak_hook() {
+    #[cfg(target_os = "windows")]
+    {
+        use std::sync::atomic::{AtomicIsize, Ordering};
+
+        const WH_CBT: i32 = 5;
+        const HCBT_CREATEWND: i32 = 3;
+        const DWMWA_CLOAK: u32 = 13;
+        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+
+        static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
+
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetWindowsHookExW(
+                id_hook: i32,
+                lpfn: unsafe extern "system" fn(i32, usize, isize) -> isize,
+                hmod: *mut core::ffi::c_void,
+                dw_thread_id: u32,
+            ) -> *mut core::ffi::c_void;
+            fn CallNextHookEx(
+                hhk: *mut core::ffi::c_void,
+                n_code: i32,
+                wparam: usize,
+                lparam: isize,
+            ) -> isize;
+            fn UnhookWindowsHookEx(hhk: *mut core::ffi::c_void) -> i32;
+            fn GetClassNameW(
+                hwnd: *mut core::ffi::c_void,
+                lp_class_name: *mut u16,
+                n_max_count: i32,
+            ) -> i32;
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThreadId() -> u32;
+        }
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: *mut core::ffi::c_void,
+                attribute: u32,
+                pv_attribute: *const core::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+
+        unsafe extern "system" fn cbt_startup_cloak_proc(
+            code: i32,
+            wparam: usize,
+            lparam: isize,
+        ) -> isize {
+            if code == HCBT_CREATEWND {
+                let hwnd = wparam as *mut core::ffi::c_void;
+                let mut cls = [0u16; 64];
+                // SAFETY: `hwnd` is a newly created window handle on this thread.
+                let len = unsafe { GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32) };
+                if len > 0 {
+                    let name = String::from_utf16_lossy(&cls[..len as usize]);
+                    if name == "WinUIDesktopWin32WindowClass" {
+                        let one: u32 = 1;
+                        // SAFETY: valid top-level WinUI 3 HWND owned by this process.
+                        unsafe {
+                            let _ = DwmSetWindowAttribute(
+                                hwnd,
+                                DWMWA_CLOAK,
+                                (&one as *const u32).cast(),
+                                std::mem::size_of::<u32>() as u32,
+                            );
+                            let _ = DwmSetWindowAttribute(
+                                hwnd,
+                                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                                (&one as *const u32).cast(),
+                                std::mem::size_of::<u32>() as u32,
+                            );
+                        }
+                        let raw_hook = HOOK_HANDLE.swap(0, Ordering::SeqCst);
+                        if raw_hook != 0 {
+                            // SAFETY: valid HHOOK previously returned by SetWindowsHookExW.
+                            unsafe {
+                                let _ = UnhookWindowsHookEx(raw_hook as *mut core::ffi::c_void);
+                            }
+                        }
+                    }
+                }
+            }
+            // SAFETY: forwarding to the next hook in the chain.
+            unsafe { CallNextHookEx(core::ptr::null_mut(), code, wparam, lparam) }
+        }
+
+        // SAFETY: installing a thread-local CBT hook on the current UI thread.
+        unsafe {
+            let tid = GetCurrentThreadId();
+            let hook =
+                SetWindowsHookExW(WH_CBT, cbt_startup_cloak_proc, core::ptr::null_mut(), tid);
+            if !hook.is_null() {
+                HOOK_HANDLE.store(hook as isize, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+/// Runs a lock-free, 120Hz hardware-composited Win32 slide animation (`SetWindowPos` only,
+/// zero XAML tree rebuilds per frame) with guaranteed wall-clock completion so sidebars
+/// and popovers can never freeze mid-animation.
+#[allow(clippy::too_many_arguments)]
+pub fn animate_window_slide(
+    window: NativeWindow,
+    gen_counter: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    my_gen: u64,
+    from_x: i32,
+    from_y: i32,
+    to_x: i32,
+    to_y: i32,
+    duration_ms: u64,
+    is_open: bool,
+    hide_on_finish: bool,
+) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+
+        if !window.is_valid() {
+            return;
+        }
+        let raw_hwnd = window.as_isize();
+        std::thread::spawn(move || {
+            let win = NativeWindow::from_raw(raw_hwnd as *mut core::ffi::c_void);
+            let start = Instant::now();
+            let dur_secs = (duration_ms.max(16) as f64) / 1000.0;
+            loop {
+                if gen_counter.load(Ordering::SeqCst) != my_gen {
+                    return;
+                }
+                let elapsed = start.elapsed().as_secs_f64();
+                let t = (elapsed / dur_secs).clamp(0.0, 1.0);
+                let p = if is_open {
+                    crate::ui::motion::damped_spring(elapsed, 0.86, 0.055, false).clamp(0.0, 1.02)
+                } else {
+                    1.0 - (1.0 - t).powi(3)
+                };
+                let cur_x = if t >= 1.0 {
+                    to_x
+                } else {
+                    from_x + ((to_x - from_x) as f64 * p).round() as i32
+                };
+                let cur_y = if t >= 1.0 {
+                    to_y
+                } else {
+                    from_y + ((to_y - from_y) as f64 * p).round() as i32
+                };
+                move_floating_popup_pos(win, cur_x, cur_y);
+                if t >= 1.0 {
+                    if hide_on_finish && gen_counter.load(Ordering::SeqCst) == my_gen {
+                        hide_floating_popup_window(win);
+                    }
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (
+        window,
+        gen_counter,
+        my_gen,
+        from_x,
+        from_y,
+        to_x,
+        to_y,
+        duration_ms,
+        is_open,
+        hide_on_finish,
+    );
 }

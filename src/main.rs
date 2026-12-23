@@ -36,6 +36,7 @@ fn main() -> AppResult<()> {
         std::process::exit(0);
     };
     let cef = cef_runtime.controller();
+    window::host::install_startup_cloak_hook();
     let result = app::run(options, cef, services);
 
     // Ensure hidden secondary windows and CEF browsers are torn down and arm

@@ -3036,7 +3036,7 @@ impl Component for ChronosNaviApp {
             tabs: TabManager::new(initial_tab_id, initial_url, input.is_private),
             address_draft,
             address_editing: false,
-            sidebar_visible: cfg.tab_bar_mode == TabBarMode::Vertical,
+            sidebar_visible: false,
             active_popover: PopoverKind::None,
             tab_overview_search: String::new(),
             thumb_seq: 0,
@@ -3058,16 +3058,8 @@ impl Component for ChronosNaviApp {
             startup_fade_started: None,
             floating_tx,
             floating_rx,
-            sidebar_anim: if cfg.tab_bar_mode == TabBarMode::Vertical {
-                1.0
-            } else {
-                0.0
-            },
-            sidebar_anim_from: if cfg.tab_bar_mode == TabBarMode::Vertical {
-                1.0
-            } else {
-                0.0
-            },
+            sidebar_anim: 0.0,
+            sidebar_anim_from: 0.0,
             sidebar_anim_started: None,
             sidebar_anim_start_visible: cfg.tab_bar_mode == TabBarMode::Vertical,
             sidebar_transition_phase: None,
@@ -4202,7 +4194,7 @@ impl Component for ChronosNaviApp {
                     && let Some(win) = self.native_window
                 {
                     self.startup_reveal_ticks = self.startup_reveal_ticks.saturating_add(1);
-                    if self.startup_reveal_ticks >= 2 {
+                    if self.startup_reveal_ticks >= 4 {
                         self.startup_cloaked = false;
                         let reduce_motion = self.services.snapshot_config().reduce_motion;
                         if reduce_motion {

@@ -346,7 +346,7 @@ impl Component for SettingsWindow {
         context.window_visuals(
             WindowVisuals::new()
                 .backdrop(backdrop)
-                .client_size(940.0, 560.0)
+                .client_size(976.0, 560.0)
                 .theme(cfg.theme.to_window_theme()),
         );
         context.window_title("Navi Settings");
@@ -365,7 +365,8 @@ impl Component for SettingsWindow {
 
         let pane_tabs: Vec<(Key, View)> = SettingsPane::ALL
             .into_iter()
-            .map(|pane| {
+            .enumerate()
+            .map(|(col_idx, pane)| {
                 let selected = self.active_pane == pane;
                 let bg = if selected {
                     if is_light {
@@ -431,21 +432,23 @@ impl Component for SettingsWindow {
                 let hit_btn = Button::new()
                     .min_width(0.0)
                     .min_height(0.0)
-                    .width(78.0)
                     .height(54.0)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
                     .style(ButtonStyle::Subtle)
                     .resource_overrides(tab_strip_button_overrides())
                     .on_click(context.message(SettingsMessage::SelectPane(pane)))
                     .content(View::empty());
 
                 let card: View = Border::new()
-                    .width(78.0)
+                    .min_width(60.0)
                     .height(54.0)
                     .margin(Thickness::new(0.0, 2.0, 0.0, 2.0))
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
                     .corner_radius(CornerRadius::uniform(10.0))
                     .background(Brush::from(bg))
                     .border_thickness(Thickness::uniform(if selected { 1.2 } else { 0.0 }))
                     .border_brush(Brush::from(border))
+                    .grid_column(col_idx as i32)
                     .content(Grid::new().children((tab_content, hit_btn)))
                     .into();
                 (Key::from(pane.label()), card)
@@ -453,7 +456,12 @@ impl Component for SettingsWindow {
             .collect();
 
         let tint = cfg.glass_tint.clamp(0.0, 1.0);
-        let nav_alpha = glass_surface_alpha(tint, is_light, cfg.reduce_transparency, true);
+        let _ = glass_surface_alpha(tint, is_light, cfg.reduce_transparency, true);
+        let nav_alpha: u8 = if cfg.reduce_transparency {
+            0xFF
+        } else {
+            ((0.04 + 0.34 * tint) * 255.0).round().clamp(10.0, 108.0) as u8
+        };
         let rim_alpha = if is_light {
             ((1.0 - tint) * 80.0 + 72.0).round().clamp(52.0, 170.0) as u8
         } else {
@@ -546,12 +554,24 @@ impl Component for SettingsWindow {
                     .children((
                         Border::new()
                             .grid_column(0)
-                            .horizontal_alignment(HorizontalAlignment::Center)
+                            .margin(Thickness::new(4.0, 0.0, 8.0, 0.0))
+                            .horizontal_alignment(HorizontalAlignment::Stretch)
                             .content(
-                                StackPanel::new()
-                                    .orientation(Orientation::Horizontal)
-                                    .spacing(4.0)
-                                    .horizontal_alignment(HorizontalAlignment::Center)
+                                Grid::new()
+                                    .column_spacing(3.0)
+                                    .columns([
+                                        GridLength::Star(1.0),
+                                        GridLength::Star(1.0),
+                                        GridLength::Star(1.0),
+                                        GridLength::Star(1.0),
+                                        GridLength::Star(1.0),
+                                        GridLength::Star(1.0),
+                                        GridLength::Star(1.0),
+                                        GridLength::Star(1.0),
+                                        GridLength::Star(1.0),
+                                        GridLength::Star(1.0),
+                                        GridLength::Star(1.0),
+                                    ])
                                     .keyed_children(pane_tabs),
                             ),
                         close_header_btn,
